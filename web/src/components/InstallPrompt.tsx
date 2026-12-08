@@ -72,7 +72,7 @@ export function InstallPrompt() {
                         <p className="text-body font-semibold text-[var(--social-fg)]">
                             {t('install.title')}
                         </p>
-                        <p className="text-caption text-[var(--social-fg-muted)] mt-0.5">
+                        <p className="text-caption text-[var(--social-fg-muted)] mt-1">
                             {t('install.description')}
                         </p>
                     </div>
@@ -118,7 +118,7 @@ export function InstallPrompt() {
                     <p className="text-body font-semibold text-[var(--social-fg)]">
                         {t('install.title')}
                     </p>
-                    <p className="text-caption text-[var(--social-fg-muted)] mt-0.5">
+                    <p className="text-caption text-[var(--social-fg-muted)] mt-1">
                         {t('install.description')}
                     </p>
                 </div>

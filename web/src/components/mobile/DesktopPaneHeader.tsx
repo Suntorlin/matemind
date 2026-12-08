@@ -27,7 +27,7 @@ export function DesktopPaneHeader(props: {
         <PaneTitle avatar={props.avatar} title={props.title} titleCandidates={props.titleCandidates} subtitle={props.subtitle} />
     )
     return (
-        <header className="relative z-20 flex h-[72px] shrink-0 items-center gap-1.5 border-b border-[var(--social-border)] bg-[var(--social-surface)] pl-3 pr-4">
+        <header className="relative z-20 flex h-[72px] shrink-0 items-center gap-2 border-b border-[var(--social-border)] bg-[var(--social-canvas)] pl-3 pr-4">
             {props.onToggleList ? (
                 <IconButton size="sm" label={toggleLabel} onClick={props.onToggleList}>
                     <SidebarIcon className="h-[19px] w-[19px]" />
@@ -37,18 +37,18 @@ export function DesktopPaneHeader(props: {
                 <button
                     type="button"
                     onClick={props.onTitleClick}
-                    className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-1 pl-1.5 pr-2 text-left transition-colors hover:bg-[var(--social-hover)]"
+                    className="flex min-w-0 flex-1 items-center gap-3 rounded-xl py-1 pl-2 pr-2 text-left transition-colors hover:bg-[var(--social-hover)]"
                     title={props.titleLabel}
                 >
                     {identity}
                 </button>
             ) : (
-                <div className="flex min-w-0 flex-1 items-center gap-3 py-1 pl-1.5 pr-2">
+                <div className="flex min-w-0 flex-1 items-center gap-3 py-1 pl-2 pr-2">
                     {identity}
                 </div>
             )}
             {props.actions ? (
-                <div className="flex shrink-0 items-center gap-0.5">
+                <div className="flex shrink-0 items-center gap-1">
                     {props.actions}
                 </div>
             ) : null}

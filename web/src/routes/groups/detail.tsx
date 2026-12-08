@@ -39,6 +39,7 @@ import { HIT_AREA_CLASS } from '@/components/AssistantChat/hitArea'
 import { DictationBar, MobileComposerAction, MobileComposerToggle } from '@/components/AssistantChat/MobileComposerParts'
 import { getThinkEffortOptionsForFlavor, SessionSettingChips, type SessionThinkEffort } from '@/components/AssistantChat/SessionSettingChips'
 import { ActionTile } from '@/components/mobile/ActionTile'
+import { StatusText } from '@/components/ui/StatusText'
 import { cn } from '@/lib/utils'
 import { createAttachmentAdapter } from '@/lib/attachmentAdapter'
 import { isImageMimeType } from '@/lib/fileAttachments'
@@ -246,15 +247,15 @@ function MemberStatusLine(props: { session: SessionSummary | undefined; status: 
     ].filter(Boolean).join(' · ')
 
     return (
-        <span className="mt-0.5 flex min-w-0 items-center gap-1 text-footnote leading-snug text-[var(--social-fg-muted)]">
+        <span className="mt-1 flex min-w-0 items-center gap-1 text-footnote text-[var(--social-fg-muted)]">
             {status === 'pending' ? (
-                <span className="shrink-0 font-semibold text-[var(--social-badge)]">
+                <StatusText tone="caution" className="shrink-0">
                     {t('mobile.feed.pending', { n: session?.pendingRequestsCount ?? 0 })}
-                </span>
+                </StatusText>
             ) : status === 'working' ? (
                 <span className="inline-flex shrink-0 items-center font-semibold text-[var(--social-fg)]">
                     {t('mobile.feed.thinking')}
-                    <span className="typing-dots ml-0.5 inline-flex items-center" aria-hidden="true">
+                    <span className="typing-dots ml-1 inline-flex items-center" aria-hidden="true">
                         <span /><span /><span />
                     </span>
                 </span>
@@ -803,17 +804,17 @@ function GroupInfoSheet(props: {
 
     return (
         <BottomSheet open={props.open} onOpenChange={props.onOpenChange} title={t('groups.info.title')} hideTitle>
-            <div className="flex items-center gap-3.5 px-5 pb-5 pt-2">
+            <div className="flex items-center gap-3 px-5 pb-5 pt-2">
                 <GroupAvatar seed={props.groupId} members={memberSessions} size={48} />
                 <div className="min-w-0 flex-1">
-                    <FitText kind="title" lines={2} text={props.name} className="text-headline font-semibold leading-snug tracking-[-0.01em] text-[var(--social-fg)]" />
+                    <FitText kind="title" lines={2} text={props.name} className="text-headline font-semibold tracking-[-0.01em] text-[var(--social-fg)]" />
                     <FitText
                         kind="value"
                         text={t('groups.info.summary', { n: props.members.length, m: onlineCount })}
                         className="mt-1 text-footnote text-[var(--social-fg-muted)]"
                     />
                     {props.description ? (
-                        <FitText kind="preview" lines={2} text={props.description} className="mt-0.5 text-footnote text-[var(--social-fg-muted)]" />
+                        <FitText kind="preview" lines={2} text={props.description} className="mt-1 text-footnote text-[var(--social-fg-muted)]" />
                     ) : null}
                 </div>
             </div>
@@ -918,10 +919,10 @@ function MemberActionsSheet(props: {
         <BottomSheet open={Boolean(member)} onOpenChange={props.onOpenChange} title={title || t('groups.member.actions')} hideTitle>
             {member ? (
                 <>
-                    <div className="flex items-center gap-3.5 px-5 pb-4 pt-2">
+                    <div className="flex items-center gap-3 px-5 pb-4 pt-2">
                         <SessionAvatar session={{ id: member.sessionId ?? `member:${member.id}` }} size={44} ring={getMemberRing(status)} muted={status === 'offline' || status === 'finished'} />
                         <div className="min-w-0 flex-1">
-                            <FitText kind="title" lines={2} text={title} className="text-headline font-semibold leading-snug text-[var(--social-fg)]" />
+                            <FitText kind="title" lines={2} text={title} className="text-headline font-semibold text-[var(--social-fg)]" />
                             <MemberStatusLine session={session} status={status} />
                         </div>
                     </div>
@@ -989,7 +990,7 @@ function NoteEditorSheet(props: {
                             onChange={(event) => setDraft((value) => ({ ...value, content: event.target.value }))}
                             placeholder={t('groups.detail.notePlaceholder')}
                             rows={10}
-                            className={cn(DIALOG_INPUT_CLASS, 'min-h-[180px] resize-y leading-relaxed')}
+                            className={cn(DIALOG_INPUT_CLASS, 'min-h-[180px] resize-y leading-6')}
                         />
                     </FormField>
                     <FormField label={t('groups.detail.executor')} htmlFor={executorId} hint={t('groups.note.executorHint')}>
@@ -1073,10 +1074,10 @@ function PendingRequestsSheet(props: {
                                 <span className="shrink-0 text-caption text-[var(--social-fg-subtle)]">{formatTime(request.createdAt)}</span>
                             ) : null}
                         </div>
-                        <pre className="mx-4 mb-3 mt-2 max-h-52 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-[var(--social-muted)] px-3 py-2 font-mono text-caption leading-relaxed text-[var(--social-fg)]">
+                        <pre className="mx-4 mb-3 mt-2 max-h-52 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-[var(--social-muted)] px-3 py-2 font-mono text-caption leading-5 text-[var(--social-fg)]">
                             {formatPermissionArguments(request.arguments)}
                         </pre>
-                        <div className="flex justify-end gap-2 border-t border-[var(--social-border)] px-3 py-2.5">
+                        <div className="flex justify-end gap-2 border-t border-[var(--social-border)] px-3 py-3">
                             <Button
                                 type="button"
                                 variant="secondary"
@@ -1124,7 +1125,7 @@ function PendingBanner(props: {
                     <SessionAvatar session={{ id: item.sessionId }} size={32} ring="pending" />
                     <span className="min-w-0 flex-1">
                         <FitText kind="title" text={item.title} className="text-body font-semibold text-[var(--social-fg)]" />
-                        <span className="block text-footnote text-[var(--social-badge)]">{t('mobile.feed.pending', { n: item.count })}</span>
+                        <StatusText tone="caution" className="flex text-footnote">{t('mobile.feed.pending', { n: item.count })}</StatusText>
                     </span>
                     <span aria-hidden className={buttonVariants({ size: 'sm' })}>
                         {t('groups.pending.handle')}
@@ -1163,7 +1164,7 @@ function TaskStateList(props: { taskStates: LatestTaskStates; sessionMap: Map<st
                 {allDone ? t('groups.task.summaryDone', { n: tasks.length }) : t('groups.task.summary', { n: tasks.length })}
             </button>
             {open ? (
-                <div className="mt-1.5 flex flex-col gap-1">
+                <div className="mt-1 flex flex-col gap-1">
                     {tasks.map((task) => {
                         const p = task.payload as { status?: unknown; targetSessionId?: unknown; error?: unknown } | null
                         const status = (p?.status ?? 'pending') as GroupTaskStatus
@@ -1240,7 +1241,7 @@ function TimelineBubble(props: {
             <div className="mx-auto w-full max-w-content px-4 pt-3">
                 {separator}
                 <div className="flex justify-center">
-                    <span className="max-w-[88%] rounded-full bg-[var(--social-muted)] px-3 py-1 text-center text-caption leading-[1.125rem] text-[var(--social-fg-muted)]">
+                    <span className="max-w-[88%] rounded-full bg-[var(--social-muted)] px-3 py-1 text-center text-caption leading-5 text-[var(--social-fg-muted)]">
                         {text}
                     </span>
                 </div>
@@ -1273,7 +1274,7 @@ function TimelineBubble(props: {
                         <button
                             type="button"
                             onClick={() => props.onOpenSession(actorSessionId)}
-                            className="relative mb-1 flex max-w-[88%] items-center gap-1.5 px-1 text-left before:absolute before:-inset-y-3 before:inset-x-0 before:content-['']"
+                            className="relative mb-1 flex max-w-[88%] items-center gap-2 px-1 text-left before:absolute before:-inset-y-3 before:inset-x-0 before:content-['']"
                             title={t('groups.message.openSession', { name: actorTitle })}
                         >
                             <SessionAvatar session={{ id: actorSessionId }} size={18} muted={!actorSession?.active} />
@@ -1288,7 +1289,7 @@ function TimelineBubble(props: {
                         {...(isMobileLayout ? longPressHandlers : {})}
                         style={isMobileLayout ? { WebkitTouchCallout: 'none' } : undefined}
                         className={cn(
-                            'min-w-0 max-w-full rounded-2xl px-4 py-2.5 text-body leading-[1.55] break-words [overflow-wrap:anywhere]',
+                            'min-w-0 max-w-full rounded-2xl px-4 py-3 text-body leading-6 break-words [overflow-wrap:anywhere]',
                             isUser ? 'social-bubble-self rounded-br-md' : 'social-bubble-other rounded-tl-md',
                             isMobileLayout ? 'select-none' : '',
                             isCommand ? 'whitespace-pre-wrap font-mono text-footnote' : ''
@@ -1297,7 +1298,7 @@ function TimelineBubble(props: {
                         {quoteInfo ? (
                             <div
                                 className={cn(
-                                    'mb-2 border-l-2 pl-2.5 font-sans text-footnote leading-snug',
+                                    'mb-2 border-l-2 pl-3 font-sans text-footnote ',
                                     isUser ? 'border-[var(--social-primary-fg)]/40 opacity-80' : 'border-[var(--social-border)] text-[var(--social-fg-muted)]'
                                 )}
                             >
@@ -1415,7 +1416,7 @@ function ComposerAttachmentList(props: {
                         : formatFileSize(attachment.size)
 
                 return (
-                    <div key={attachment.id} className="flex min-w-[168px] max-w-full items-center gap-2 rounded-xl border border-[var(--social-border)] bg-[var(--social-surface)] px-2.5 py-2">
+                    <div key={attachment.id} className="flex min-w-[168px] max-w-full items-center gap-2 rounded-xl border border-[var(--social-border)] bg-[var(--social-surface)] px-3 py-2">
                         {attachment.status === 'uploading' ? (
                             <Spinner size="sm" label={null} className="text-[var(--social-fg-subtle)]" />
                         ) : null}
@@ -1449,7 +1450,7 @@ function ComposerAttachmentList(props: {
                             label={t('groups.detail.removeAttachment')}
                             onClick={() => { void props.onRemove(attachment.id) }}
                             disabled={props.disabled}
-                            className={cn('-my-1.5 -mr-1.5', HIT_AREA_CLASS)}
+                            className={cn('-my-1 -mr-1', HIT_AREA_CLASS)}
                         >
                             <CloseIcon className="h-3.5 w-3.5" />
                         </IconButton>
@@ -1970,7 +1971,7 @@ function GroupBriefTurnList(props: {
                                 )
                                 const initiatorIsUser = (turn.initiatorSource ?? '').startsWith('user:')
                                 const footer = (
-                                    <div className="mt-2 flex items-center gap-1.5 px-1 text-caption text-[var(--social-fg-subtle)]">
+                                    <div className="mt-2 flex items-center gap-2 px-1 text-caption text-[var(--social-fg-subtle)]">
                                         <span>{formatMessageCount(turn.messageCount, t)}</span>
                                         <span aria-hidden="true">·</span>
                                         <button
@@ -1981,7 +1982,7 @@ function GroupBriefTurnList(props: {
                                             {t('groups.brief.openDetails')}
                                         </button>
                                         {isOpen ? (
-                                            <span className="ml-auto inline-flex items-center gap-1.5 text-[var(--social-fg-muted)]">
+                                            <span className="ml-auto inline-flex items-center gap-2 text-[var(--social-fg-muted)]">
                                                 <Spinner size="sm" label={null} />
                                                 {t('groups.brief.generating')}
                                             </span>
@@ -1994,7 +1995,7 @@ function GroupBriefTurnList(props: {
                                         <div className={cn('flex', initiatorIsUser ? 'justify-end' : 'justify-start')}>
                                             <div
                                                 className={cn(
-                                                    'max-w-[88%] rounded-2xl px-4 py-2.5 text-body lg:max-w-[75%]',
+                                                    'max-w-[88%] rounded-2xl px-4 py-3 text-body lg:max-w-[75%]',
                                                     initiatorIsUser ? 'social-bubble-self rounded-br-md' : 'social-bubble-other rounded-tl-md'
                                                 )}
                                             >
@@ -2043,12 +2044,12 @@ function GroupBriefTurnList(props: {
                     }
                 }}>
                     <DialogContent className="flex h-[90vh] max-h-[90vh] max-w-4xl flex-col overflow-hidden p-0">
-                        <div className="border-b border-[var(--social-border)] px-5 py-3.5">
+                        <div className="border-b border-[var(--social-border)] px-5 py-4">
                             <DialogHeader>
                                 <DialogTitle>{turnTitle}</DialogTitle>
                             </DialogHeader>
                             {turnSubtitle ? (
-                                <div className="mt-0.5 text-caption text-[var(--social-fg-muted)]">{turnSubtitle}</div>
+                                <div className="mt-1 text-caption text-[var(--social-fg-muted)]">{turnSubtitle}</div>
                             ) : null}
                         </div>
                         <div className="social-chat min-h-0 flex-1 overflow-hidden">
@@ -2963,8 +2964,8 @@ export default function GroupDetailPage() {
     )
 
     const quotedPreview = quotedMessage ? (
-        <div className="flex items-start gap-2 border-l-2 border-[var(--social-fg-subtle)] pl-2.5">
-            <span className="min-w-0 flex-1 text-footnote leading-snug text-[var(--social-fg-muted)]">
+        <div className="flex items-start gap-2 border-l-2 border-[var(--social-fg-subtle)] pl-3">
+            <span className="min-w-0 flex-1 text-footnote text-[var(--social-fg-muted)]">
                 <span className="font-semibold text-[var(--social-fg)]">
                     {t('groups.composer.replyingTo', {
                         name: quotedMessage.actorName
@@ -2981,7 +2982,7 @@ export default function GroupDetailPage() {
                 size="sm"
                 label={t('groups.detail.cancelReply')}
                 onClick={() => setQuotedMessage(null)}
-                className={cn('-my-2 -mr-1.5', HIT_AREA_CLASS)}
+                className={cn('-my-2 -mr-1', HIT_AREA_CLASS)}
             >
                 <CloseIcon className="h-3.5 w-3.5" />
             </IconButton>
@@ -2998,7 +2999,7 @@ export default function GroupDetailPage() {
             placeholder={placeholder ?? (group?.group.kind === 'task' && group.group.status === 'guiding' ? t('taskGuide.composerPlaceholder') : t('groups.detail.composerPlaceholder'))}
             aria-label={t('groups.detail.composerPlaceholder')}
             rows={1}
-            className={cn('block w-full resize-none bg-transparent text-headline leading-[1.375rem] text-[var(--social-fg)] placeholder-[var(--social-fg-subtle)] outline-none', className)}
+            className={cn('block w-full resize-none bg-transparent text-headline leading-6 text-[var(--social-fg)] placeholder-[var(--social-fg-subtle)] outline-none', className)}
         />
     )
 
@@ -3021,7 +3022,7 @@ export default function GroupDetailPage() {
                 />
             ) : null}
             {actionError ? (
-                <div className="px-4 pb-1.5 pt-2 text-footnote text-[var(--social-danger)]">{actionError}</div>
+                <div className="px-4 pb-2 pt-2 text-footnote text-[var(--social-danger)]">{actionError}</div>
             ) : null}
         </>
     )
@@ -3142,7 +3143,7 @@ export default function GroupDetailPage() {
                 >
                     <form onSubmit={submit} className="relative mx-auto w-full max-w-content">
                         {composerOverlays}
-                        {options?.header ? <div className="px-3 pt-2.5">{options.header}</div> : null}
+                        {options?.header ? <div className="px-3 pt-3">{options.header}</div> : null}
                         {attachmentList('px-3 pt-2')}
                         {quotedPreview ? <div className="px-4 pt-2">{quotedPreview}</div> : null}
                         {dictationBar ? <div className="px-3 pt-2 empty:hidden">{dictationBar}</div> : null}
@@ -3154,7 +3155,7 @@ export default function GroupDetailPage() {
                                     setToolPanelOpen((open) => !open)
                                 }}
                             />
-                            <div className="flex min-h-11 min-w-0 flex-1 items-center rounded-[22px] border border-[var(--social-border)] bg-[var(--social-surface)] px-4 py-[10px] transition-colors focus-within:border-[var(--social-fg-subtle)]">
+                            <div className="flex min-h-11 min-w-0 flex-1 items-center rounded-[22px] border border-[var(--social-border)] bg-[var(--social-surface)] px-4 py-3 transition-colors focus-within:border-[var(--social-fg-subtle)]">
                                 {composerTextarea('max-h-[132px] min-h-[22px]', options?.placeholder)}
                             </div>
                             {action}
@@ -3199,7 +3200,7 @@ export default function GroupDetailPage() {
                         <div className="px-4 pt-3">
                             {composerTextarea('max-h-[220px] min-h-[44px]', options?.placeholder)}
                         </div>
-                        <div className="flex items-center gap-0.5 px-2 pb-2 pt-1">
+                        <div className="flex items-center gap-1 px-2 pb-2 pt-1">
                             <IconButton
                                 size="sm"
                                 label={uploadSessionId ? t('mobile.composer.attach') : t('groups.composer.noUploader')}
@@ -3210,7 +3211,7 @@ export default function GroupDetailPage() {
                                 <PaperclipIcon className="h-[18px] w-[18px]" />
                             </IconButton>
                             {leadChips ? (
-                                <div className="ml-1 flex min-w-0 items-center gap-1.5 overflow-x-auto [&>button]:text-footnote">
+                                <div className="ml-1 flex min-w-0 items-center gap-2 overflow-x-auto [&>button]:text-footnote">
                                     {leadChips}
                                 </div>
                             ) : null}
@@ -3225,7 +3226,7 @@ export default function GroupDetailPage() {
     }
 
     return (
-        <div className="flex h-full min-h-0 flex-col bg-[var(--social-surface)]">
+        <div className="flex h-full min-h-0 flex-col bg-[var(--social-canvas)]">
             {bannerPending.length > 0 ? (
                 <PendingBanner items={bannerPending} onOpen={handleOpenPendingQuickModal} />
             ) : null}

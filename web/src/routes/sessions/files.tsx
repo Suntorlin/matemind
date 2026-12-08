@@ -43,7 +43,7 @@ function StatusBadge(props: { status: GitFileStatus['status'] }) {
 
     return (
         <span
-            className="inline-flex items-center justify-center rounded-md border px-1.5 py-0.5 text-caption font-semibold"
+            className="inline-flex items-center justify-center rounded-md border px-2 py-1 text-caption font-semibold"
             style={{ color, borderColor: color }}
         >
             {label}
@@ -93,7 +93,7 @@ function GitFileRow(props: {
             )}
             onClick={props.onOpen}
             chevron={false}
-            className={cn('px-3', props.showDivider && 'border-b border-[var(--social-divider)]')}
+            className={cn('px-5', props.showDivider && 'border-b border-[var(--social-divider)]')}
         />
     )
 }
@@ -115,7 +115,7 @@ function SearchResultRow(props: {
             subtitle={subtitle}
             onClick={props.onOpen}
             chevron={false}
-            className={cn('px-3', props.showDivider && 'border-b border-[var(--social-divider)]')}
+            className={cn('px-5', props.showDivider && 'border-b border-[var(--social-divider)]')}
         />
     )
 }
@@ -318,7 +318,7 @@ export default function FilesPage() {
 
             {!gitLoading && gitStatus && !searchQuery && activeTab === 'changes' ? (
                 <div className="bg-[var(--social-surface)]">
-                    <div className="mx-auto w-full max-w-content px-3 py-2 border-b border-[var(--social-divider)]">
+                    <div className="mx-auto w-full max-w-content px-5 py-2 border-b border-[var(--social-divider)]">
                         <div className="flex items-center gap-2 text-footnote">
                             <GitBranchIcon className="h-4 w-4 text-[var(--social-fg-muted)]" />
                             <span className="font-semibold">{branchLabel}</span>
@@ -342,7 +342,7 @@ export default function FilesPage() {
             <div className="flex-1 overflow-y-auto">
                 <div className="mx-auto w-full max-w-content">
                     {showGitErrorBanner && activeTab === 'changes' ? (
-                        <div className="border-b border-[var(--social-divider)] bg-[var(--app-badge-warning-bg)] px-3 py-2 text-caption text-[var(--app-badge-warning-text)]">
+                        <div className="border-b border-[var(--social-divider)] bg-[var(--app-badge-warning-bg)] px-5 py-2 text-caption text-[var(--app-badge-warning-text)]">
                             {gitError}
                         </div>
                     ) : null}
@@ -380,13 +380,13 @@ export default function FilesPage() {
                         <div>
                             {gitStatus?.stagedFiles.length ? (
                                 <div>
-                                    <div className="border-b border-[var(--social-divider)] bg-[var(--social-surface)] px-3 py-2 text-caption font-semibold text-[var(--app-git-staged-color)]">
+                                    <div className="border-b border-[var(--social-divider)] px-5 pb-2 pt-6 text-footnote text-[var(--social-fg-muted)]">
                                         {t('files.staged', { n: gitStatus.stagedFiles.length })}
                                     </div>
                                     {stagedGroups.map((group, groupIndex) => (
                                         <div key={`staged-group-${group.repo ?? 'root'}-${groupIndex}`}>
                                             {showRepoGroupHeaders ? (
-                                                <div className="border-b border-[var(--social-divider)] bg-[var(--social-hover)] px-3 py-1.5 text-caption font-semibold text-[var(--social-fg-muted)]">
+                                                <div className="border-b border-[var(--social-divider)] bg-[var(--social-hover)] px-5 py-2 text-footnote text-[var(--social-fg-muted)]">
                                                     {formatRepoGroupLabel(group.repo)} ({group.files.length})
                                                 </div>
                                             ) : null}
@@ -409,13 +409,13 @@ export default function FilesPage() {
 
                             {gitStatus?.unstagedFiles.length ? (
                                 <div>
-                                    <div className="border-b border-[var(--social-divider)] bg-[var(--social-surface)] px-3 py-2 text-caption font-semibold text-[var(--app-git-unstaged-color)]">
+                                    <div className="border-b border-[var(--social-divider)] px-5 pb-2 pt-6 text-footnote text-[var(--social-fg-muted)]">
                                         {t('files.unstaged', { n: gitStatus.unstagedFiles.length })}
                                     </div>
                                     {unstagedGroups.map((group, groupIndex) => (
                                         <div key={`unstaged-group-${group.repo ?? 'root'}-${groupIndex}`}>
                                             {showRepoGroupHeaders ? (
-                                                <div className="border-b border-[var(--social-divider)] bg-[var(--social-hover)] px-3 py-1.5 text-caption font-semibold text-[var(--social-fg-muted)]">
+                                                <div className="border-b border-[var(--social-divider)] bg-[var(--social-hover)] px-5 py-2 text-footnote text-[var(--social-fg-muted)]">
                                                     {formatRepoGroupLabel(group.repo)} ({group.files.length})
                                                 </div>
                                             ) : null}

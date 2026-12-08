@@ -888,7 +888,8 @@ export default function SettingsPage() {
                         isExpanded={isGeneralGroupExpanded}
                         onToggle={handleGeneralGroupToggle}
                     >
-                        <SettingsBlock title={t('settings.language.title')}>
+                        {/* One row named "Language": no group title repeating it (Spaces 12). */}
+                        <SettingsBlock>
                             <SettingsSelectRow
                                 title={t('settings.language.label')}
                                 valueLabel={currentLocale?.nativeLabel ?? ''}
@@ -1113,7 +1114,7 @@ export default function SettingsPage() {
                                             trailing={`${t('settings.usage.files')}: ${formatNumber(provider.filesScanned)}`}
                                         >
                                             {provider.available ? (
-                                                <div className="flex flex-col gap-1.5">
+                                                <div className="flex flex-col gap-2">
                                                     <SettingsStat
                                                         label={t('settings.usage.allTimeTotalTokens')}
                                                         value={formatNumber(provider.allTime.totalTokens)}
@@ -1298,7 +1299,7 @@ export default function SettingsPage() {
                                                                     </Badge>
                                                                 ) : null}
                                                             </div>
-                                                            <div className="mt-0.5 text-caption text-[var(--social-fg-subtle)]">
+                                                            <div className="mt-1 text-caption text-[var(--social-fg-subtle)]">
                                                                 {profile.importSource === 'current-auth'
                                                                     ? t('settings.codexCredentials.profile.sourceCurrent')
                                                                     : t('settings.codexCredentials.profile.sourceImported')}
@@ -1420,7 +1421,7 @@ export default function SettingsPage() {
                                 onChange={(event) => setMemoryDraft(event.target.value)}
                                 placeholder={memoryLoading ? t('settings.memory.placeholder.loading') : t('settings.memory.placeholder.edit')}
                                 aria-label={t('settings.memory.placeholder.edit')}
-                                className={cn(DIALOG_INPUT_CLASS, 'h-56 leading-relaxed')}
+                                className={cn(DIALOG_INPUT_CLASS, 'h-56 leading-6')}
                                 spellCheck={false}
                             />
                             <div className="flex flex-wrap items-center justify-between gap-3">

@@ -80,7 +80,7 @@ function Provenance(props: { item: GalleryItem; now: number }) {
                         aria-hidden="true"
                     />
                     <div className="text-body text-[var(--social-fg)]">{event.label}</div>
-                    <div className="gallery-mono mt-0.5 text-caption text-[var(--social-fg-subtle)]">{dateTime(event.at, locale)}</div>
+                    <div className="gallery-mono mt-1 text-caption text-[var(--social-fg-subtle)]">{dateTime(event.at, locale)}</div>
                 </li>
             ))}
         </ol>
@@ -161,18 +161,18 @@ export function GalleryWork(props: {
                         <div className="gallery-mono text-caption uppercase text-[var(--social-fg-subtle)]">
                             {t('gallery.kind')} · {catalogueNumber(props.number)} · 1/1
                         </div>
-                        <h1 className="gallery-serif mt-3 text-title leading-snug text-[var(--social-fg)] lg:text-display lg:leading-tight">{item.title}</h1>
+                        <h1 className="gallery-serif mt-3 text-title text-[var(--social-fg)] lg:text-display ">{item.title}</h1>
                         {props.sessionTitle && item.sessionId ? (
                             <Link
                                 to="/sessions/$sessionId"
                                 params={{ sessionId: item.sessionId }}
-                                className="mt-4 inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--social-border)] px-3 py-1.5 text-footnote text-[var(--social-fg-muted)] hover:text-[var(--social-fg)]"
+                                className="mt-4 inline-flex max-w-full items-center gap-2 rounded-full border border-[var(--social-border)] px-3 py-2 text-footnote text-[var(--social-fg-muted)] hover:text-[var(--social-fg)]"
                             >
                                 <span className="shrink-0 text-[var(--social-fg-subtle)]">{t('gallery.from')}</span>
                                 <FitText kind="preview" lines={1} text={props.sessionTitle} className="min-w-0" />
                             </Link>
                         ) : null}
-                        {item.lead ? <p className="mt-5 text-body leading-relaxed text-[var(--social-fg-muted)]">{item.lead}</p> : null}
+                        {item.lead ? <p className="mt-5 text-body leading-6 text-[var(--social-fg-muted)]">{item.lead}</p> : null}
                         <StatCells stats={item.stats} className="mt-6" />
 
                         <div className="mt-6 flex flex-wrap items-center gap-2">

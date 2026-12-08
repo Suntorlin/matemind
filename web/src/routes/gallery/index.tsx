@@ -127,7 +127,7 @@ export default function GalleryPage() {
             <GalleryInkDefs />
             <div className="min-h-0 flex-1 overflow-y-auto">
                 <div className="mx-auto w-full max-w-[1320px] px-5 pb-16 pt-[calc(env(safe-area-inset-top)+28px)] lg:px-12 lg:pt-16">
-                    <h1 className="gallery-serif text-title leading-snug text-[var(--social-fg)] lg:text-display">{t('gallery.headline')}</h1>
+                    <h1 className="gallery-serif text-title text-[var(--social-fg)] lg:text-display">{t('gallery.headline')}</h1>
                     <div className="mb-10 mt-6 flex flex-col gap-3 lg:mb-14 lg:mt-8 lg:flex-row lg:items-center lg:justify-between">
                         <div role="tablist" className="flex flex-nowrap gap-2 overflow-x-auto">
                             {items.length > 0 ? FILTERS.map((key) => (

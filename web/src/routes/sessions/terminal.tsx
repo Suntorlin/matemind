@@ -1,3 +1,4 @@
+import { StatusText } from '@/components/ui/StatusText'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PointerEvent, ReactNode } from 'react'
 import { useParams } from '@tanstack/react-router'
@@ -25,15 +26,16 @@ function ConnectionIndicator(props: { status: 'idle' | 'connecting' | 'connected
     const isConnected = props.status === 'connected'
     const isConnecting = props.status === 'connecting'
     const label = isConnected ? t('terminal.status.connected') : isConnecting ? t('terminal.status.connecting') : t('terminal.status.offline')
-    const colorClass = isConnected
-        ? 'bg-[var(--social-success)]'
-        : isConnecting
-          ? 'bg-[var(--social-warning)] animate-pulse'
-          : 'bg-[var(--social-fg-muted)]'
-
+    // A status word, not a bare coloured dot (Spaces 2.2): connected = positive, connecting = caution, offline = secondary.
     return (
-        <div className="flex items-center" aria-label={label} title={label} role="status">
-            <span className={`h-2.5 w-2.5 rounded-full ${colorClass}`} />
+        <div className="flex items-center text-footnote" role="status">
+            {isConnected ? (
+                <StatusText tone="positive">{label}</StatusText>
+            ) : isConnecting ? (
+                <StatusText tone="caution">{label}</StatusText>
+            ) : (
+                <span className="text-[var(--social-fg-muted)]">{label}</span>
+            )}
         </div>
     )
 }
@@ -154,7 +156,7 @@ function QuickKeyButton(props: {
             onPointerDown={handlePointerDown}
             disabled={disabled}
             aria-pressed={modifier ? isActive : undefined}
-            className={`min-h-11 flex-1 border-l border-[var(--social-border)] px-2 py-1.5 text-footnote text-[var(--social-fg)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--social-primary)] focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent first:border-l-0 active:bg-[var(--social-hover)] sm:px-3 ${
+            className={`min-h-11 flex-1 border-l border-[var(--social-border)] px-2 py-2 text-footnote text-[var(--social-fg)] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--social-primary)] focus-visible:ring-inset disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent first:border-l-0 active:bg-[var(--social-hover)] sm:px-3 ${
                 isActive ? 'bg-[var(--social-fg)] text-[var(--social-surface)]' : 'hover:bg-[var(--social-hover)]'
             }`}
             aria-label={description}

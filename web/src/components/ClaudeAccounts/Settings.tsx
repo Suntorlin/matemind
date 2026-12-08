@@ -77,7 +77,7 @@ function PoolEditor({ api, machineId }: { api: ApiClient; machineId: string }) {
             />
         </ListGroup>
         {!pool.profiles.length && <EmptyState title={t('settings.claudeAccounts.empty')} />}
-        {pool.profiles.map((profile, index) => <fieldset disabled={working} key={profile.id} className="flex min-w-0 flex-col gap-3 rounded-2xl border border-[var(--social-border)] p-4">
+        {pool.profiles.map((profile, index) => <fieldset disabled={working} key={profile.id} className="flex min-w-0 flex-col gap-3 rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)] p-4">
             <TextField type="email" aria-label={t('settings.claudeAccounts.emailLabel', { index: index + 1 })} placeholder="user@example.com" value={profile.email} onChange={e => { update(index, { email: e.target.value }); setChecks(old => ({ ...old, [profile.id]: '' })) }} />
             <div className="flex items-center justify-between gap-3">
                 <Chip

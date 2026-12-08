@@ -79,11 +79,11 @@ export const CliThread = memo(function CliThread(props: CliThreadProps) {
                     ref={scrollRef}
                     className="cli-thread flex-1 overflow-y-auto px-4 py-3"
                 >
-                    <div className="mx-auto max-w-content space-y-0.5">
+                    <div className="mx-auto max-w-content space-y-1">
                         {(props.hasMoreMessages || props.isLoadingMoreMessages) && (
                             <div className="flex justify-center py-2">
                                 {props.isLoadingMoreMessages ? (
-                                    <div className="inline-flex h-7 items-center justify-center gap-1.5 rounded-full bg-[var(--social-primary)] px-2.5 text-xs text-[var(--social-primary-fg)]">
+                                    <div className="inline-flex h-7 items-center justify-center gap-2 rounded-full bg-[var(--social-primary)] px-3 text-xs text-[var(--social-primary-fg)]">
                                         <Spinner size="sm" label={null} className="text-current" />
                                         {t('misc.loading')}
                                     </div>

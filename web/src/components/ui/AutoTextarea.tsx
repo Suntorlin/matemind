@@ -42,7 +42,7 @@ export const AutoTextarea = forwardRef<HTMLTextAreaElement, TextareaHTMLAttribut
                 }
                 onKeyDown?.(event)
             }}
-            className={cn(DIALOG_INPUT_CLASS, 'block resize-none leading-snug', className)}
+            className={cn(DIALOG_INPUT_CLASS, 'block resize-none leading-5', className)}
         />
     )
 })

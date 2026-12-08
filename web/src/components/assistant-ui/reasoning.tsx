@@ -53,7 +53,7 @@ export const ReasoningGroup: FC<PropsWithChildren> = ({ children }) => {
                 type="button"
                 onClick={() => setIsOpen(!isOpen)}
                 className={cn(
-                    'flex items-center gap-1.5 text-xs font-semibold',
+                    'flex items-center gap-2 text-xs font-semibold',
                     'text-[var(--social-fg-muted)] hover:text-[var(--social-fg)]',
                     'transition-colors cursor-pointer select-none',
                     TEXT_HIT_AREA_CLASS
@@ -74,7 +74,7 @@ export const ReasoningGroup: FC<PropsWithChildren> = ({ children }) => {
                     isOpen ? 'max-h-[5000px] opacity-100' : 'max-h-0 opacity-0'
                 )}
             >
-                <div className="pl-4 pt-2 border-l-2 border-[var(--social-border)] ml-0.5">
+                <div className="pl-4 pt-2 border-l-2 border-[var(--social-border)] ml-1">
                     {children}
                 </div>
             </div>

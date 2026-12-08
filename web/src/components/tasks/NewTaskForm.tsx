@@ -173,7 +173,7 @@ export function NewTaskForm(props: {
                             <div
                                 key={file.id}
                                 title={file.error}
-                                className="flex max-w-full items-center gap-2 rounded-full border border-[var(--social-border)] bg-[var(--social-surface)] py-1 pl-3.5 pr-1 text-footnote text-[var(--social-fg)]"
+                                className="flex max-w-full items-center gap-2 rounded-full border border-[var(--social-border)] bg-[var(--social-surface)] py-1 pl-4 pr-1 text-footnote text-[var(--social-fg)]"
                             >
                                 {!file.upload && !file.error ? <Spinner size="sm" label={null} className="text-[var(--social-fg-subtle)]" /> : null}
                                 {file.error ? <span className="text-[var(--social-danger)]"><AlertCircleIcon className="h-4 w-4" /></span> : null}
@@ -204,10 +204,10 @@ export function NewTaskForm(props: {
                         onChange={(event) => setText(event.target.value)}
                         onPaste={onPaste}
                         onSubmitKey={() => void submit()}
-                        className="min-h-[44px] w-full flex-1 rounded-none border-0 bg-transparent p-0 text-body leading-[1.375rem] focus:border-0"
+                        className="min-h-[44px] w-full flex-1 rounded-none border-0 bg-transparent p-0 text-body leading-6 focus:border-0"
                     />
                 </div>
-                <div className="flex items-end gap-0.5 px-2 pb-2 pt-1">
+                <div className="flex items-end gap-1 px-2 pb-2 pt-1">
                     <IconButton
                         size="sm"
                         label={t('tasks.files.add')}
@@ -218,7 +218,7 @@ export function NewTaskForm(props: {
                         <PaperclipIcon className="h-[18px] w-[18px]" />
                     </IconButton>
                     {/* One line on a computer; on a phone the chips wrap instead of hiding off the edge. */}
-                    <div className="ml-1 flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 [&>button]:text-footnote">
+                    <div className="ml-1 flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 [&>button]:text-footnote">
                         <SessionSettingChips
                             flavor="claude"
                             disabled={pending}

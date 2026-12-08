@@ -102,7 +102,7 @@ export function CliOutputBlock(props: { text: string }) {
                                         <div className="shrink-0 flex h-4 w-4 items-center justify-center text-[var(--social-fg-muted)] leading-none">
                                             <TerminalIcon className="h-3.5 w-3.5" />
                                         </div>
-                                        <CardTitle className="min-w-0 text-footnote font-semibold leading-tight break-words">
+                                        <CardTitle className="min-w-0 text-footnote font-semibold break-words">
                                             {commandName ?? t('terminal.commandName')}
                                         </CardTitle>
                                     </div>

@@ -66,7 +66,7 @@ export function HappyUserMessage() {
                     {hasAttachments && <MessageAttachments attachments={attachments} />}
                 </div>
                 {status ? (
-                    <div className="shrink-0 self-end pb-0.5">
+                    <div className="shrink-0 self-end pb-1">
                         <MessageStatusIndicator status={status} onRetry={onRetry} />
                     </div>
                 ) : null}

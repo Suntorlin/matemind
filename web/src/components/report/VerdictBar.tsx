@@ -9,7 +9,7 @@ import { useTranslation } from '@/lib/use-translation'
 export function VerdictBar(props: { onApprove: () => void; onRequestChanges: () => void; verdict?: ReactNode }) {
     const { t } = useTranslation()
     return (
-        <div className="social-bar shrink-0 border-t border-[var(--social-border)] px-4 pb-[calc(var(--safe-bottom)+10px)] pt-2.5">
+        <div className="social-bar shrink-0 border-t border-[var(--social-border)] px-4 pb-[calc(var(--safe-bottom)+10px)] pt-3">
             {/* On a wide screen the two buttons stay button-sized, centred under the report. */}
             <div className="mx-auto flex w-full max-w-md gap-2">
                 {props.verdict ? (
@@ -29,7 +29,7 @@ export function VerdictBar(props: { onApprove: () => void; onRequestChanges: () 
 export function ReopenBar(props: { onReopen: () => void; pending?: boolean }) {
     const { t } = useTranslation()
     return (
-        <div className="social-bar shrink-0 border-t border-[var(--social-border)] px-4 pb-[calc(var(--safe-bottom)+10px)] pt-2.5">
+        <div className="social-bar shrink-0 border-t border-[var(--social-border)] px-4 pb-[calc(var(--safe-bottom)+10px)] pt-3">
             <div className="mx-auto flex w-full max-w-md items-center gap-3">
                 <span className="min-w-0 flex-1 text-body text-[var(--social-fg-muted)]">{t('report.reopen.note')}</span>
                 <Button variant="secondary" disabled={props.pending} onClick={props.onReopen}>{t('report.reopen.action')}</Button>

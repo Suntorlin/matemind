@@ -23,7 +23,7 @@ function formatTime(ts: number): string {
     })
 }
 
-const CAPTION_CLASS = 'text-caption font-semibold uppercase tracking-wide text-[var(--social-fg-muted)]'
+const CAPTION_CLASS = 'text-footnote text-[var(--social-fg-muted)]'
 
 export function RoundCard({ round, isLatest }: { round: ReviewRound; isLatest: boolean }) {
     const { t } = useTranslation()
@@ -33,7 +33,7 @@ export function RoundCard({ round, isLatest }: { round: ReviewRound; isLatest: b
     return (
         <Card className={cn('min-w-0 overflow-hidden', isLatest && 'border-[var(--social-fg-subtle)]')}>
             {/* Header */}
-            <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-[var(--social-divider)] bg-[var(--social-muted)] px-4 py-2.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-2 border-b border-[var(--social-divider)] bg-[var(--social-muted)] px-4 py-3">
                 <span className="shrink-0 text-body font-semibold text-[var(--social-fg)]">{t('loops.round.title', { n: round.round })}</span>
                 <Badge variant={roundStatusVariant[round.status] ?? 'default'}>{roundStatusLabel(round.status, t)}</Badge>
                 <span className="shrink-0 text-footnote tabular-nums text-[var(--social-fg-muted)]">{formatTime(round.startedAt)}</span>

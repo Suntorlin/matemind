@@ -124,13 +124,13 @@ export function MemoryDetail(props: {
     return (
         <div ref={root} className="space-y-5 px-4 pb-6">
             {pending && memory.reason ? (
-                <p className="text-body leading-relaxed text-[var(--social-fg)]">
+                <p className="text-body leading-6 text-[var(--social-fg)]">
                     {memory.reason}
                     {replaced ? <span className="mt-1 block text-footnote text-[var(--social-fg-muted)]">{t('memoryPage.detail.replaces', { text: replaced.text })}</span> : null}
                 </p>
             ) : null}
             {onTrial ? (
-                <p className="text-body leading-relaxed text-[var(--social-fg)]">
+                <p className="text-body leading-6 text-[var(--social-fg)]">
                     {t('memoryPage.detail.onTrial', { trial: trialLabel(props.trial, t) })}
                     {memory.reason ? <span className="mt-1 block text-footnote text-[var(--social-fg-muted)]">{memory.reason}</span> : null}
                 </p>
@@ -141,7 +141,7 @@ export function MemoryDetail(props: {
                 onChange={(event) => setText(event.target.value)}
                 rows={3}
                 aria-label={t('memoryPage.detail.textLabel')}
-                className={cn(DIALOG_INPUT_CLASS, 'resize-none leading-relaxed')}
+                className={cn(DIALOG_INPUT_CLASS, 'resize-none leading-6')}
             />
 
             <FormField label={t('memoryPage.detail.level')}>

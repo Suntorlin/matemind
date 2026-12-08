@@ -60,16 +60,16 @@ function RunRow(props: { run: ScheduledRun; accountEmail: string | null; onOpenS
     ].filter(Boolean).join(' · ')
     const body = (
         <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-2">
                 <RunStatusBadge status={run.status} />
                 <RunTriggerBadge trigger={run.trigger} />
                 <span className="text-footnote text-[var(--social-fg-muted)]">{meta}</span>
             </div>
             {run.failure ? (
-                <div className="mt-1.5 text-footnote font-semibold text-[var(--social-danger)]">{t(`scheduled.run.failure.${run.failure}`)}</div>
+                <div className="mt-1 text-footnote font-semibold text-[var(--social-danger)]">{t(`scheduled.run.failure.${run.failure}`)}</div>
             ) : null}
             {run.summary ? (
-                <div className="mt-1 whitespace-pre-wrap break-words text-body leading-snug text-[var(--social-fg)]">{run.summary}</div>
+                <div className="mt-1 whitespace-pre-wrap break-words text-body text-[var(--social-fg)]">{run.summary}</div>
             ) : null}
             {notes ? <div className="mt-1 text-caption text-[var(--social-fg-subtle)]">{notes}</div> : null}
         </div>
@@ -97,7 +97,7 @@ function RunRow(props: { run: ScheduledRun; accountEmail: string | null; onOpenS
                             href={link}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex min-h-11 min-w-0 items-center gap-1.5 text-footnote text-[var(--social-fg)] underline-offset-2 hover:underline"
+                            className="inline-flex min-h-11 min-w-0 items-center gap-2 text-footnote text-[var(--social-fg)] underline-offset-2 hover:underline"
                         >
                             <ExternalLinkIcon className="h-4 w-4 shrink-0 text-[var(--social-fg-muted)]" />
                             <FitText kind="id" text={linkLabel(link)} />
@@ -137,7 +137,7 @@ export default function ScheduledDetailPage() {
 
     if (!schedule) {
         return (
-            <div className="flex h-full min-h-0 flex-col bg-[var(--social-surface)]">
+            <div className="flex h-full min-h-0 flex-col bg-[var(--social-canvas)]">
                 {isMobile ? <SubPageHeader title={t('scheduled.title')} onBack={goBack} /> : <DesktopPaneHeader title={t('scheduled.title')} />}
                 <div className="min-h-0 flex-1 overflow-y-auto">
                     {isLoading ? (
@@ -182,7 +182,7 @@ export default function ScheduledDetailPage() {
     }
 
     return (
-        <div className="flex h-full min-h-0 flex-col bg-[var(--social-surface)]">
+        <div className="flex h-full min-h-0 flex-col bg-[var(--social-canvas)]">
             {isMobile ? (
                 <SubPageHeader title={schedule.name} subtitle={label} onBack={goBack} />
             ) : (
@@ -190,7 +190,7 @@ export default function ScheduledDetailPage() {
             )}
             <div className="min-h-0 flex-1 overflow-y-auto">
                 {/* Wide desktop panes put the run history beside the settings, so it shows without scrolling. */}
-                <div className="mx-auto w-full max-w-content px-4 pb-10 pt-4 xl:grid xl:max-w-[1240px] xl:grid-cols-2 xl:items-start xl:gap-6 xl:px-6">
+                <div className="mx-auto w-full max-w-content px-5 pb-10 pt-4 xl:grid xl:max-w-[1240px] xl:grid-cols-2 xl:items-start xl:gap-6 xl:px-6">
                     <div className="flex flex-col gap-5">
                         <div className="flex flex-col gap-2">
                             <div className="flex gap-2">

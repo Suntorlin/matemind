@@ -23,7 +23,7 @@ export function EmptyState(props: {
 }) {
     if (props.variant !== 'page') {
         return (
-            <div role={props.role} className={cn('px-4 py-4 text-center text-footnote leading-relaxed text-[var(--social-fg-muted)]', props.className)}>
+            <div role={props.role} className={cn('px-4 py-4 text-center text-footnote leading-5 text-[var(--social-fg-muted)]', props.className)}>
                 {props.title}
             </div>
         )
@@ -33,7 +33,7 @@ export function EmptyState(props: {
             {props.illustration ? <div className="mb-5">{props.illustration}</div> : null}
             <div className="text-headline font-semibold tracking-[-0.01em] text-[var(--social-fg)]">{props.title}</div>
             {props.subtitle ? (
-                <div className="mt-1.5 max-w-sm text-footnote leading-relaxed text-[var(--social-fg-muted)]">{props.subtitle}</div>
+                <div className="mt-1 max-w-sm text-footnote leading-5 text-[var(--social-fg-muted)]">{props.subtitle}</div>
             ) : null}
             {props.action ? (
                 <Button type="button" onClick={props.action.onClick} disabled={props.action.disabled} className="mt-5">

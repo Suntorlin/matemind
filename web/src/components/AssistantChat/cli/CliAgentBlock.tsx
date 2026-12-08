@@ -17,8 +17,8 @@ function CliCodeBlockInner(props: { language: string; code: string }) {
     const { t } = useTranslation()
 
     return (
-        <div className="my-1 min-w-0 w-full max-w-full overflow-hidden rounded-2xl border border-[var(--social-border)]">
-            <div className="flex items-center justify-between bg-[var(--app-code-bg)] px-2 py-0.5">
+        <div className="my-1 min-w-0 w-full max-w-full overflow-hidden rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)]">
+            <div className="flex items-center justify-between bg-[var(--app-code-bg)] px-2 py-1">
                 <span className="text-xs text-[var(--social-fg-muted)]">{props.language}</span>
                 <IconButton size="xs" label={t('code.copy')} onClick={() => copy(props.code)}>
                     {copied ? <CheckIcon className="h-3 w-3" /> : <CopyIcon className="h-3 w-3" />}
@@ -66,7 +66,7 @@ const cliMarkdownComponents = {
     code: CliCodeBlock,
     pre: CliPre,
     p: (props: ComponentPropsWithoutRef<'p'>) => (
-        <p {...props} className="aui-md-p mb-1 leading-relaxed break-words [overflow-wrap:anywhere]" />
+        <p {...props} className="aui-md-p mb-1 leading-6 break-words [overflow-wrap:anywhere]" />
     ),
     a: (props: ComponentPropsWithoutRef<'a'>) => (
         <a {...props} className="text-[var(--social-fg)] underline" rel={props.target === '_blank' ? 'noreferrer' : undefined} />
@@ -75,10 +75,10 @@ const cliMarkdownComponents = {
         <blockquote {...props} className="border-l-4 border-[var(--social-fg-muted)] pl-3 opacity-85 break-words" />
     ),
     ul: (props: ComponentPropsWithoutRef<'ul'>) => (
-        <ul {...props} className="aui-md-ul list-disc pl-5 my-0.5" />
+        <ul {...props} className="aui-md-ul list-disc pl-5 my-1" />
     ),
     ol: (props: ComponentPropsWithoutRef<'ol'>) => (
-        <ol {...props} className="aui-md-ol list-decimal pl-5 my-0.5" />
+        <ol {...props} className="aui-md-ol list-decimal pl-5 my-1" />
     ),
     li: (props: ComponentPropsWithoutRef<'li'>) => (
         <li {...props} className="aui-md-li my-0" />
@@ -101,7 +101,7 @@ const cliMarkdownComponents = {
 
 export const CliAgentTextBlock = memo(function CliAgentTextBlock(props: { block: AgentTextBlock }) {
     return (
-        <div className="py-0.5 cli-agent-text aui-md min-w-0 max-w-full break-words">
+        <div className="py-1 cli-agent-text aui-md min-w-0 max-w-full break-words">
             <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
                 components={cliMarkdownComponents}
@@ -116,8 +116,8 @@ export const CliCliOutputBlock = memo(function CliCliOutputBlock(props: { block:
     const { block } = props
     const isUser = block.source === 'user'
     return (
-        <div className={`py-0.5 ${isUser ? 'text-[var(--social-fg)]' : 'text-[var(--social-fg-muted)]'}`}>
-            <pre className="whitespace-pre-wrap break-words text-[length:inherit] leading-relaxed">{block.text}</pre>
+        <div className={`py-1 ${isUser ? 'text-[var(--social-fg)]' : 'text-[var(--social-fg-muted)]'}`}>
+            <pre className="whitespace-pre-wrap break-words text-[length:inherit] leading-6">{block.text}</pre>
         </div>
     )
 })

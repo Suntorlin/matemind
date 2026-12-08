@@ -145,10 +145,10 @@ function StoryDemo() {
                     seed="pricing"
                     onClose={() => setOpen(false)}
                     stories={[
-                        { id: 's1', label: '结论', content: <div className="flex flex-col gap-4"><p className="m-0 text-title font-semibold leading-snug text-[var(--social-fg)]">能上线，只差你选标题方向。</p><StatTiles stats={[{ value: '5/6', label: '验收' }, { value: '38/52', label: '测试' }, { value: '周五', label: '上线' }]} /></div> },
-                        { id: 's2', label: '等你', content: <div className="flex flex-col gap-3"><p className="m-0 text-title font-semibold leading-snug text-[var(--social-fg)]">1 件等你拍板</p><DecisionPeek decision={DEMO_PEEK} onOpen={() => {}} /></div> },
-                        { id: 's3', label: '进度', content: <div className="flex flex-col gap-3"><p className="m-0 text-title font-semibold leading-snug text-[var(--social-fg)]">3 件在跑，1 件卡住</p><ProgressList items={DEMO_PROGRESS} onOpen={() => {}} /></div> },
-                        { id: 's4', label: '证据', content: <div className="flex flex-col gap-3"><p className="m-0 text-title font-semibold leading-snug text-[var(--social-fg)]">改了 3 处，点数字看</p><PinnedShot pins={DEMO_PINS}><DemoPricingShot /></PinnedShot></div> }
+                        { id: 's1', label: '结论', content: <div className="flex flex-col gap-4"><p className="m-0 text-title font-semibold text-[var(--social-fg)]">能上线，只差你选标题方向。</p><StatTiles stats={[{ value: '5/6', label: '验收' }, { value: '38/52', label: '测试' }, { value: '周五', label: '上线' }]} /></div> },
+                        { id: 's2', label: '等你', content: <div className="flex flex-col gap-3"><p className="m-0 text-title font-semibold text-[var(--social-fg)]">1 件等你拍板</p><DecisionPeek decision={DEMO_PEEK} onOpen={() => {}} /></div> },
+                        { id: 's3', label: '进度', content: <div className="flex flex-col gap-3"><p className="m-0 text-title font-semibold text-[var(--social-fg)]">3 件在跑，1 件卡住</p><ProgressList items={DEMO_PROGRESS} onOpen={() => {}} /></div> },
+                        { id: 's4', label: '证据', content: <div className="flex flex-col gap-3"><p className="m-0 text-title font-semibold text-[var(--social-fg)]">改了 3 处，点数字看</p><PinnedShot pins={DEMO_PINS}><DemoPricingShot /></PinnedShot></div> }
                     ]}
                 />
             ) : (
@@ -163,7 +163,7 @@ function StoryDemo() {
 function Spec(props: { label: string; children: ReactNode }) {
     return (
         <div className="flex flex-col gap-2">
-            <div className="text-caption font-semibold uppercase tracking-wide text-[var(--social-fg-muted)]">{props.label}</div>
+            <div className="text-footnote text-[var(--social-fg-muted)]">{props.label}</div>
             {props.children}
         </div>
     )
@@ -188,7 +188,7 @@ export function ReportKitSection() {
 
             <div className="flex flex-col gap-6">
                 <Spec label="ReportSummary + StatTiles · 结论先行">
-                    <div className="rounded-2xl border border-[var(--social-border)] pb-4">
+                    <div className="rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)] pb-4">
                         <ReportSummary
                             headline="6 件里 2 件做完，2 件等你拍板。"
                             lede="预计周五全部做完，比计划晚 1 天。"
@@ -278,7 +278,7 @@ export function ReportKitSection() {
             </Spec>
 
             <Spec label="LeadComposer + VerdictBar · 底部对话与验收">
-                <div className="overflow-hidden rounded-2xl border border-[var(--social-border)]">
+                <div className="overflow-hidden rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)]">
                     <LeadComposer
                         latest={latest}
                         draft={draft}

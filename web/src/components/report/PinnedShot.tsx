@@ -22,7 +22,7 @@ export function PinnedShot(props: { pins: ShotPin[]; caption?: string; src?: str
     }, [active])
     return (
         <figure className="m-0">
-            <div ref={ref} className="relative overflow-hidden rounded-2xl border border-[var(--social-border)]" onClick={(e) => { if (e.target === e.currentTarget) setActive(null) }}>
+            <div ref={ref} className="relative overflow-hidden rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)]" onClick={(e) => { if (e.target === e.currentTarget) setActive(null) }}>
                 {props.src ? <img src={props.src} alt={props.alt ?? ''} className="block w-full" /> : props.children}
                 {props.pins.map((pin, i) => {
                     const open = active === i
@@ -46,7 +46,7 @@ export function PinnedShot(props: { pins: ShotPin[]; caption?: string; src?: str
                                 <span
                                     role="status"
                                     className={cn(
-                                        'absolute z-10 w-max max-w-[220px] rounded-xl bg-[var(--social-primary)] px-3 py-2 text-footnote leading-snug text-[var(--social-primary-fg)] shadow-[var(--shadow-float)] animate-menu-pop',
+                                        'absolute z-10 w-max max-w-[220px] rounded-xl bg-[var(--social-primary)] px-3 py-2 text-footnote text-[var(--social-primary-fg)] shadow-[var(--shadow-float)] animate-menu-pop',
                                         left ? 'right-4' : 'left-4',
                                         above ? 'bottom-3' : 'top-3'
                                     )}
@@ -58,7 +58,7 @@ export function PinnedShot(props: { pins: ShotPin[]; caption?: string; src?: str
                     )
                 })}
             </div>
-            {props.caption ? <figcaption className="mt-1.5 text-caption text-[var(--social-fg-muted)]">{props.caption}</figcaption> : null}
+            {props.caption ? <figcaption className="mt-1 text-caption text-[var(--social-fg-muted)]">{props.caption}</figcaption> : null}
         </figure>
     )
 }

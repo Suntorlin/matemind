@@ -635,6 +635,27 @@ export function AlertCircleIcon(props: IconProps) {
     )
 }
 
+/** Caution state (Spaces 2.2): a triangle with an exclamation mark. */
+export function CautionIcon(props: IconProps) {
+    return (
+        <Svg {...props} strokeWidth={2}>
+            <path d="M10.3 4.2 2.6 17.6A2 2 0 0 0 4.3 20.6h15.4a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z" />
+            <line x1="12" y1="9.5" x2="12" y2="13.5" />
+            <circle cx="12" cy="16.8" r="1.1" fill="currentColor" stroke="none" />
+        </Svg>
+    )
+}
+
+/** Critical state (Spaces 2.2): an octagon with a cross. */
+export function CriticalIcon(props: IconProps) {
+    return (
+        <Svg {...props} strokeWidth={2}>
+            <path d="M8.3 3h7.4L21 8.3v7.4L15.7 21H8.3L3 15.7V8.3z" />
+            <path d="M9.2 9.2l5.6 5.6M14.8 9.2l-5.6 5.6" />
+        </Svg>
+    )
+}
+
 /** Done / succeeded state. */
 export function CheckCircleIcon(props: IconProps) {
     return (

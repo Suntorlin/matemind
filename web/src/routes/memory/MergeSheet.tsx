@@ -68,7 +68,7 @@ function MergeDraft(props: { preview: MemoryMergePreview; busy: boolean; onMerge
                     onChange={(event) => setText(event.target.value)}
                     rows={5}
                     aria-label={t('memoryPage.merge.textLabel')}
-                    className={cn(DIALOG_INPUT_CLASS, 'resize-none leading-relaxed')}
+                    className={cn(DIALOG_INPUT_CLASS, 'resize-none leading-6')}
                 />
                 <FieldHint>
                     {preview.rewritten ? t('memoryPage.merge.rewritten') : t('memoryPage.merge.notRewritten')}

@@ -3,7 +3,7 @@ import type { AgentReasoningBlock } from '@/chat/types'
 
 export const CliReasoningBlock = memo(function CliReasoningBlock(props: { block: AgentReasoningBlock }) {
     return (
-        <details className="py-0.5 group">
+        <details className="py-1 group">
             <summary className="text-[var(--social-fg-muted)] italic text-xs cursor-pointer select-none hover:text-[var(--social-fg)] transition-colors">
                 thinking…
             </summary>

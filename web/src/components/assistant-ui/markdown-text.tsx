@@ -69,7 +69,7 @@ function Code(props: ComponentPropsWithoutRef<'code'>) {
         <code
             {...props}
             className={cn(
-                'aui-md-code break-words rounded-md bg-[var(--app-inline-code-bg)] px-[0.3em] py-[0.1em] font-mono text-[0.9em]',
+                'aui-md-code break-words rounded-md bg-[var(--app-inline-code-bg)] px-1 font-mono text-[0.9em]',
                 props.className
             )}
         />
@@ -108,7 +108,7 @@ function A(props: ComponentPropsWithoutRef<'a'>) {
 }
 
 function Paragraph(props: ComponentPropsWithoutRef<'p'>) {
-    return <p {...props} className={cn('aui-md-p leading-relaxed break-words [overflow-wrap:anywhere]', props.className)} />
+    return <p {...props} className={cn('aui-md-p leading-6 break-words [overflow-wrap:anywhere]', props.className)} />
 }
 
 function Blockquote(props: ComponentPropsWithoutRef<'blockquote'>) {

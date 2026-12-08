@@ -5,7 +5,7 @@ function SelectionMark(props: { checked: boolean; mode: 'single' | 'multi' }) {
         ? (props.checked ? '☑' : '☐')
         : (props.checked ? '●' : '○')
     return (
-        <span className="mt-0.5 w-4 shrink-0 text-center text-[var(--social-fg-muted)]">
+        <span className="mt-1 w-4 shrink-0 text-center text-[var(--social-fg-muted)]">
             {mark}
         </span>
     )
@@ -35,7 +35,7 @@ export function OptionRow(props: {
             <span className="min-w-0 flex-1">
                 <div className="font-semibold text-[var(--social-fg)] break-words">{props.title}</div>
                 {props.description ? (
-                    <div className="mt-0.5 text-footnote text-[var(--social-fg-muted)] break-words">
+                    <div className="mt-1 text-footnote text-[var(--social-fg-muted)] break-words">
                         {props.description}
                     </div>
                 ) : null}

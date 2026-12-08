@@ -51,7 +51,7 @@ function PinnedStory(props: {
         <button
             type="button"
             {...pressHandlers}
-            className="flex w-16 shrink-0 select-none flex-col items-center gap-1.5 [-webkit-tap-highlight-color:transparent]"
+            className="flex w-16 shrink-0 select-none flex-col items-center gap-2 [-webkit-tap-highlight-color:transparent]"
             style={{ WebkitTouchCallout: 'none' }}
         >
             <span className="relative flex h-[46px] w-16 items-center justify-center">
@@ -66,7 +66,7 @@ function PinnedStory(props: {
                     <Badge
                         variant={isPending ? 'warning' : 'solid'}
                         className={cn(
-                            'absolute -bottom-1.5 left-1/2 h-5 -translate-x-1/2 px-2 ring-2 ring-[var(--social-surface)]',
+                            'absolute -bottom-1.5 left-1/2 h-5 -translate-x-1/2 px-2 ring-2 ring-[var(--social-canvas)]',
                             !isPending && 'bg-[var(--social-badge)] text-[var(--social-on-accent)]'
                         )}
                     >
@@ -78,7 +78,7 @@ function PinnedStory(props: {
                 kind="label"
                 text={title}
                 candidates={getSessionLabelCandidates(session)}
-                className={cn('mt-1.5 w-full text-center text-caption', isPending || isLive ? 'font-semibold text-[var(--social-fg)]' : 'text-[var(--social-fg-muted)]')}
+                className={cn('mt-1 w-full text-center text-caption', isPending || isLive ? 'font-semibold text-[var(--social-fg)]' : 'text-[var(--social-fg-muted)]')}
             />
         </button>
     )
@@ -133,17 +133,17 @@ export function PinnedStoriesStrip(props: {
                 its scroll width) and moves with the edge bounce. 11px start = the 20px page gutter minus the
                 9px each side of a 46px circle in its 64px item, so the first circle lines up with the title. */}
             <div ref={scrollerRef} className="overflow-x-auto overscroll-x-none">
-                <div ref={rowRef} className="flex w-max gap-2 pb-3 pl-[11px] pr-4 pt-1">
+                <div ref={rowRef} className="flex w-max gap-2 pb-3 pl-3 pr-4 pt-1">
                     <button
                         type="button"
                         onClick={props.onNewSession}
-                        className="flex w-16 shrink-0 flex-col items-center gap-1.5 [-webkit-tap-highlight-color:transparent]"
+                        className="flex w-16 shrink-0 flex-col items-center gap-2 [-webkit-tap-highlight-color:transparent]"
                     >
                         <span className="flex h-[46px] w-[46px] items-center justify-center rounded-full bg-[var(--social-muted)] text-[var(--social-fg-muted)] transition-colors hover:text-[var(--social-fg)]">
                             <PlusIcon className="h-5 w-5" />
                         </span>
                         {/* mt-1.5 matches the story labels (they leave room for the status badge) so the row's captions line up */}
-                        <FitText kind="label" text={t('mobile.stories.new')} className="mt-1.5 w-full text-center text-caption text-[var(--social-fg-muted)]" />
+                        <FitText kind="label" text={t('mobile.stories.new')} className="mt-1 w-full text-center text-caption text-[var(--social-fg-muted)]" />
                     </button>
 
                     {stories.map((session) => (

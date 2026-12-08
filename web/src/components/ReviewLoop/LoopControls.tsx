@@ -102,7 +102,7 @@ export function LoopControls({ status, onContinue, onPause, onCancel, isPending 
                         </div>
                     )}
 
-                    <label className="flex min-w-0 flex-col gap-1.5">
+                    <label className="flex min-w-0 flex-col gap-2">
                         <span className="px-1 text-footnote text-[var(--social-fg-muted)]">
                             {status === 'paused' ? t('loops.controls.instructionLabel') : t('loops.controls.extraInstructionLabel')}
                         </span>

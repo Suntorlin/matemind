@@ -156,7 +156,7 @@ export function ChatZoomBar() {
     ]
     return (
         <div className="pointer-events-none absolute inset-x-0 top-2 z-10 flex justify-center px-4" aria-hidden="true">
-            <div className="flex gap-0.5 rounded-full border border-[var(--social-border)] bg-[var(--social-surface)] p-0.5">
+            <div className="flex gap-1 rounded-full border border-[var(--social-border)] bg-[var(--social-surface)] p-1">
                 {options.map((option) => (
                     <span
                         key={option.value}

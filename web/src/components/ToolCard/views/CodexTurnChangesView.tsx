@@ -472,7 +472,7 @@ export function CodexTurnChangesView(props: ToolViewProps) {
 
     const renderFileList = () => (
         <Card className="overflow-hidden">
-            <div className="border-b border-[var(--social-border)] bg-[var(--social-hover)] px-2 py-1.5 text-xs font-semibold text-[var(--social-fg-muted)]">
+            <div className="border-b border-[var(--social-border)] bg-[var(--social-hover)] px-2 py-2 text-xs font-semibold text-[var(--social-fg-muted)]">
                 {t('tool.turnChanges.files', { n: files.length })}
             </div>
             {files.length === 0 ? (
@@ -498,7 +498,7 @@ export function CodexTurnChangesView(props: ToolViewProps) {
                                 <div className="font-mono text-xs text-[var(--social-fg)] break-all">
                                     {file.displayPath}
                                 </div>
-                                <div className="mt-0.5 text-caption text-[var(--social-fg-muted)]">
+                                <div className="mt-1 text-caption text-[var(--social-fg-muted)]">
                                     +{file.additions} / -{file.deletions}
                                 </div>
                             </button>
@@ -513,7 +513,7 @@ export function CodexTurnChangesView(props: ToolViewProps) {
         <Card className="overflow-hidden">
             {selectedFile ? (
                 <>
-                    <div className="border-b border-[var(--social-border)] bg-[var(--social-hover)] px-2 py-1.5">
+                    <div className="border-b border-[var(--social-border)] bg-[var(--social-hover)] px-2 py-2">
                         <div className="flex items-center justify-between gap-2">
                             <div className="min-w-0 font-mono text-xs text-[var(--social-fg)] break-all">
                                 {selectedFile.displayPath}
@@ -557,7 +557,7 @@ export function CodexTurnChangesView(props: ToolViewProps) {
     return (
         <div className="flex flex-col gap-2" onKeyDown={handleNavigationKeyDown}>
             {showTopSummary ? (
-                <div className="rounded-xl border border-[var(--social-border)] bg-[var(--social-hover)] px-2 py-1.5 text-xs text-[var(--social-fg-muted)]">
+                <div className="rounded-xl border border-[var(--social-border)] bg-[var(--social-hover)] px-2 py-2 text-xs text-[var(--social-fg-muted)]">
                     <div>{statusLabel(summary.status, t)}</div>
                     <div>{t('tool.turnChanges.fileCount', { n: summary.files.length })}</div>
                     <div>

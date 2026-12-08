@@ -22,8 +22,8 @@ import { Card } from '@/components/ui/card'
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
     return (
-        <section className="flex min-w-0 flex-col gap-1.5">
-            <h2 className="px-1 text-caption font-semibold uppercase tracking-wide text-[var(--social-fg-muted)]">{title}</h2>
+        <section className="flex min-w-0 flex-col gap-2">
+            <h2 className="px-1 text-footnote text-[var(--social-fg-muted)]">{title}</h2>
             {children}
         </section>
     )
@@ -86,7 +86,7 @@ export default function ReviewLoopDetailPage() {
         <div className="flex h-full min-w-0 flex-col overflow-y-auto">
             <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-5 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
                 <Card className="min-w-0 p-4">
-                    <div className="whitespace-pre-wrap text-body leading-relaxed text-[var(--social-fg)]">
+                    <div className="whitespace-pre-wrap text-body leading-6 text-[var(--social-fg)]">
                         {loop.requirement.length > 300
                             ? loop.requirement.slice(0, 300) + '...'
                             : loop.requirement}

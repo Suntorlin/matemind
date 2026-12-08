@@ -31,12 +31,12 @@ export function reportParts(markdown: string): ReportPart[] {
 export function ReportFold(props: { title: string; text: string }) {
     const [open, setOpen] = useState(false)
     return (
-        <div className="mt-4 overflow-hidden rounded-2xl border border-[var(--social-border)]">
+        <div className="mt-4 overflow-hidden rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)]">
             <button
                 type="button"
                 aria-expanded={open}
                 onClick={() => setOpen((value) => !value)}
-                className="flex min-h-[44px] w-full items-center gap-2 px-4 py-2.5 text-left text-body font-semibold text-[var(--social-fg)] transition-colors hover:bg-[var(--social-muted)]"
+                className="flex min-h-[44px] w-full items-center gap-2 px-4 py-3 text-left text-body font-semibold text-[var(--social-fg)] transition-colors hover:bg-[var(--social-muted)]"
             >
                 <DisclosureIcon open={open} className="h-4 w-4 shrink-0 text-[var(--social-fg-subtle)]" />
                 <span className="min-w-0 flex-1">{props.title}</span>
@@ -96,10 +96,10 @@ export function TaskReportCard(props: { text: string; markdown: string; title: s
     const { t } = useTranslation()
     const [open, setOpen] = useState(false)
     return (
-        <div className="overflow-hidden rounded-2xl border border-[var(--social-border)] bg-[var(--social-bg)]">
-            <div className="px-4 pb-3 pt-3.5">
+        <div className="overflow-hidden rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)] bg-[var(--social-bg)]">
+            <div className="px-4 pb-3 pt-4">
                 <p className="text-caption font-semibold text-[var(--social-fg-muted)]">{t('taskRun.reportCard')}</p>
-                <p className="mt-1 text-body font-semibold leading-snug text-[var(--social-fg)]">{props.text}</p>
+                <p className="mt-1 text-body font-semibold text-[var(--social-fg)]">{props.text}</p>
                 <BriefCardMarkdownPreview content={reportParts(props.markdown).filter((part) => !part.fold).map((part) => part.text).join('\n\n').replace(/^\*\*.*\*\*\n+/, '')} className="mt-2 max-h-[120px] text-footnote text-[var(--social-fg-muted)]" />
             </div>
             <button

@@ -42,17 +42,17 @@ export function CheckRow(props: {
                     {props.checked ? <CheckIcon className="h-3.5 w-3.5" /> : null}
                 </span>
             </button>
-            <div className="min-w-0 flex-1 py-2.5">
+            <div className="min-w-0 flex-1 py-3">
                 <span className={cn(
-                    'block text-body leading-snug',
+                    'block text-body ',
                     props.checked ? 'text-[var(--social-fg)]' : 'text-[var(--social-fg-muted)] line-through'
                 )}>
                     {props.title}
                 </span>
                 {props.subtitle ? (
-                    <span className="mt-0.5 block text-footnote leading-snug text-[var(--social-fg-muted)]">{props.subtitle}</span>
+                    <span className="mt-1 block text-footnote text-[var(--social-fg-muted)]">{props.subtitle}</span>
                 ) : null}
-                {props.tag ? <span className="mt-1.5 block">{props.tag}</span> : null}
+                {props.tag ? <span className="mt-1 block">{props.tag}</span> : null}
             </div>
             {props.onEdit ? (
                 <IconButton label={props.editLabel ?? ''} disabled={props.disabled} onClick={props.onEdit} className="shrink-0 text-[var(--social-fg-muted)]">

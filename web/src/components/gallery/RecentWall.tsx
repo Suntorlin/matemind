@@ -101,7 +101,7 @@ function TimeStrip(props: { counts: Map<string, number>; now: number; range: Ran
                     if (event.key === 'ArrowRight' && picked >= 0) { event.preventDefault(); props.onPick(days[Math.min(STRIP_DAYS - 1, from + 1)] ?? null) }
                     if (event.key === 'Escape') props.onPick(null)
                 }}
-                className="flex h-14 cursor-pointer items-end gap-[2px] outline-none focus-visible:ring-2 focus-visible:ring-[var(--social-fg-subtle)]"
+                className="flex h-14 cursor-pointer items-end gap-1 outline-none focus-visible:ring-2 focus-visible:ring-[var(--social-fg-subtle)]"
             >
                 {days.map((day, index) => {
                     const count = props.counts.get(day) ?? 0
@@ -159,11 +159,11 @@ function Tile(props: { candidate: GalleryCandidate; hung: boolean; onHang: () =>
                     {props.hung ? <CheckIcon className="h-4 w-4" /> : <PlusIcon className="h-4 w-4" />}
                 </IconButton>
             </div>
-            <div className="mt-2.5">
+            <div className="mt-2">
                 <div className="gallery-mono text-caption text-[var(--social-fg-subtle)]">
                     {`${String(time.getHours()).padStart(2, '0')}:${String(time.getMinutes()).padStart(2, '0')}`}
                 </div>
-                <FitText kind="title" lines={2} text={candidate.title} className="gallery-serif mt-1 text-footnote leading-snug text-[var(--social-fg)]" />
+                <FitText kind="title" lines={2} text={candidate.title} className="gallery-serif mt-1 text-footnote text-[var(--social-fg)]" />
             </div>
         </article>
     )

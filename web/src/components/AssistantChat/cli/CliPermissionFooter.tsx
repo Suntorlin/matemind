@@ -123,7 +123,7 @@ export const CliPermission = memo(function CliPermission(props: {
     const busy = loading !== null || props.disabled
 
     return (
-        <div className="ml-5 mt-1 flex flex-wrap items-center gap-1.5">
+        <div className="ml-5 mt-1 flex flex-wrap items-center gap-2">
             <span className="text-xs text-[var(--app-badge-warning-text)]">permission required</span>
             {codex ? (
                 <>
@@ -248,10 +248,10 @@ export const CliAskUserQuestion = memo(function CliAskUserQuestion(props: {
                 </div>
             ) : (
                 questions.map((q, qIdx) => (
-                    <div key={qIdx} className="space-y-0.5">
+                    <div key={qIdx} className="space-y-1">
                         {q.header && <span className="text-xs font-semibold text-[var(--social-fg)]">{q.header}</span>}
                         {q.question && <div className="text-xs text-[var(--social-fg)]">{q.question}</div>}
-                        <div className="flex flex-wrap gap-1 mt-0.5">
+                        <div className="flex flex-wrap gap-1 mt-1">
                             {q.options.map((opt, optIdx) => {
                                 const selected = (selectedByQ[qIdx] ?? []).includes(optIdx)
                                 return (
@@ -288,7 +288,7 @@ export const CliAskUserQuestion = memo(function CliAskUserQuestion(props: {
                     </div>
                 ))
             )}
-            <div className="flex items-center gap-1.5 pt-0.5">
+            <div className="flex items-center gap-2 pt-1">
                 <CliBtn label={loading ? 'submitting…' : 'submit'} tone="allow" loading={loading} disabled={props.disabled || loading} onClick={submit} />
                 {error && <span className="text-xs text-[var(--social-danger)]">{error}</span>}
             </div>
@@ -355,10 +355,10 @@ export const CliRequestUserInput = memo(function CliRequestUserInput(props: {
             {questions.map(q => {
                 const state = stateByQ[q.id]
                 return (
-                    <div key={q.id} className="space-y-0.5">
+                    <div key={q.id} className="space-y-1">
                         {q.question && <div className="text-xs text-[var(--social-fg)]">{q.question}</div>}
                         {q.options.length > 0 && (
-                            <div className="flex flex-wrap gap-1 mt-0.5">
+                            <div className="flex flex-wrap gap-1 mt-1">
                                 {q.options.map((opt, i) => {
                                     const selected = state?.selected === opt.label
                                     return (
@@ -387,7 +387,7 @@ export const CliRequestUserInput = memo(function CliRequestUserInput(props: {
                     </div>
                 )
             })}
-            <div className="flex items-center gap-1.5 pt-0.5">
+            <div className="flex items-center gap-2 pt-1">
                 <CliBtn label={loading ? 'submitting…' : 'submit'} tone="allow" loading={loading} disabled={props.disabled || loading} onClick={submit} />
                 {error && <span className="text-xs text-[var(--social-danger)]">{error}</span>}
             </div>

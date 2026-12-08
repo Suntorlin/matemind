@@ -373,7 +373,7 @@ function LivePreviewCarousel(props: {
     const activeLine = lines[activeLineIndex] ?? waitingLine
 
     return (
-        <div className="min-h-[3.6rem] py-0.5">
+        <div className="min-h-[3.6rem] py-1">
             <div className={`whitespace-pre-wrap break-words text-body leading-6 text-[var(--social-fg-muted)] transition-all duration-200 ease-out ${isVisible ? 'translate-y-0 opacity-100' : 'translate-y-1 opacity-0'}`}>
                 {activeLine}
             </div>
@@ -932,7 +932,7 @@ export function BriefTurnList(props: {
                                 onClick={() => openTurnDetails(turn.id)}
                                 aria-label={t('brief.turn.openReplyDetails')}
                             >
-                                <div className="flex min-h-[7.25rem] flex-col gap-1.5 py-1">
+                                <div className="flex min-h-[7.25rem] flex-col gap-2 py-1">
                                     <div className="flex items-center gap-2">
                                         <Badge variant="info" dot live>
                                             {generatingBadgeText}

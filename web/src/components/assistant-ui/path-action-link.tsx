@@ -311,7 +311,7 @@ export function PathActionLink(props: {
     return (
         <>
             <span className={cn(
-                'inline-flex max-w-full items-center gap-1 rounded-xl border border-[var(--social-divider)] bg-[var(--social-hover)] px-1.5 py-0.5 align-middle',
+                'inline-flex max-w-full items-center gap-1 rounded-xl border border-[var(--social-divider)] bg-[var(--social-hover)] px-2 py-1 align-middle',
                 props.className
             )}>
                 <button

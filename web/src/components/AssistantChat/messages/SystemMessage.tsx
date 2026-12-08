@@ -65,7 +65,7 @@ export function HappySystemMessage() {
 
     if (isProminentEvent(event)) {
         return (
-            <div className="py-1.5" data-happy-message-id={messageId}>
+            <div className="py-2" data-happy-message-id={messageId}>
                 <ProminentEventCard event={event} text={presentation?.text ?? text} />
             </div>
         )
@@ -81,7 +81,7 @@ export function HappySystemMessage() {
             <div className="flex flex-col gap-2" data-happy-message-id={messageId}>
                 {separatorAt !== undefined ? <ChatTimeSeparator at={separatorAt} /> : null}
                 <div className="flex justify-center">
-                    <span className="inline-flex max-w-[85%] items-center gap-1 rounded-full bg-[var(--social-muted)] px-3 py-1 text-center text-caption leading-snug text-[var(--social-fg-muted)]">
+                    <span className="inline-flex max-w-[85%] items-center gap-1 rounded-full bg-[var(--social-muted)] px-3 py-1 text-center text-caption text-[var(--social-fg-muted)]">
                         {icon ? <span aria-hidden="true">{icon}</span> : null}
                         <span>{label}</span>
                     </span>

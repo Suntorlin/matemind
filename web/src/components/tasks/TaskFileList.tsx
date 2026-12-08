@@ -64,7 +64,7 @@ export function TaskFileList(props: { api: ApiClient | null; task: TaskView }) {
                             type="button"
                             onClick={() => void open(index)}
                             aria-label={t('tasks.files.open', { name: file.name })}
-                            className="flex min-w-0 max-w-full items-center gap-2 rounded-xl border border-[var(--social-border)] bg-[var(--social-surface)] px-2.5 py-2 text-left"
+                            className="flex min-w-0 max-w-full items-center gap-2 rounded-xl border border-[var(--social-border)] bg-[var(--social-surface)] px-3 py-2 text-left"
                         >
                             {image ? (
                                 <img src={`data:${image.mimeType};base64,${image.content}`} alt={file.name} className="h-10 w-10 shrink-0 rounded-md object-cover" />

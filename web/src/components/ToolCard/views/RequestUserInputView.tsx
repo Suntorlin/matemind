@@ -46,7 +46,7 @@ export function RequestUserInputView(props: ToolViewProps) {
                 return (
                     <Card key={q.id} className="p-3">
                         {q.header ? (
-                            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--social-fg-muted)]">
+                            <div className="mb-2 text-footnote text-[var(--social-fg-muted)]">
                                 {q.header}
                             </div>
                         ) : null}
@@ -116,7 +116,7 @@ export function RequestUserInputView(props: ToolViewProps) {
                                                         {opt.label}
                                                     </div>
                                                     {opt.description ? (
-                                                        <div className="mt-0.5 text-xs text-[var(--social-fg-muted)] break-words">
+                                                        <div className="mt-1 text-xs text-[var(--social-fg-muted)] break-words">
                                                             {opt.description}
                                                         </div>
                                                     ) : null}

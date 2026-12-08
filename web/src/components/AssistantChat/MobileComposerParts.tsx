@@ -89,7 +89,7 @@ export function MobileComposerToggle(props: { open: boolean; onClick: () => void
             onClick={props.onClick}
             disabled={props.disabled}
             aria-expanded={props.open}
-            className={cn('mb-[2px] h-9 w-9 transition-transform active:scale-95', HIT_AREA_CLASS)}
+            className={cn('mb-1 h-9 w-9 transition-transform active:scale-95', HIT_AREA_CLASS)}
         >
             <PlusIcon className={cn('h-5 w-5 transition-transform duration-200', props.open ? 'rotate-45' : '')} />
         </IconButton>
@@ -100,7 +100,7 @@ export function MobileComposerToggle(props: { open: boolean; onClick: () => void
  * The one right-hand action, in both layouts: stop while the agent is running, send while there is
  * a draft, otherwise voice (like WeChat swapping the mic for "发送" once you type).
  */
-const primaryActionClass = cn('mb-[2px] h-9 w-9 transition-[transform,opacity] active:scale-95 disabled:bg-[var(--social-muted)] disabled:text-[var(--social-fg-subtle)] disabled:opacity-100', HIT_AREA_CLASS)
+const primaryActionClass = cn('mb-1 h-9 w-9 transition-[transform,opacity] active:scale-95 disabled:bg-[var(--social-muted)] disabled:text-[var(--social-fg-subtle)] disabled:opacity-100', HIT_AREA_CLASS)
 
 export type DictationControl = {
     status: DictationStatus
@@ -175,12 +175,13 @@ export function MobileComposerAction(props: {
 
     if (props.voiceEnabled || voiceActive) {
         return (
+            // Spaces 12: one primary per screen. With an empty draft the voice button is secondary; it fills (ink) only while a call runs.
             <IconButton
-                variant="filled"
+                variant={voiceActive ? 'filled' : 'muted'}
                 label={voiceActive ? t('mobile.composer.stopVoice') : t('mobile.composer.voice')}
                 onClick={props.onVoiceToggle}
                 disabled={props.controlsDisabled && !voiceActive}
-                className={cn(primaryActionClass, voiceActive ? 'bg-[var(--social-badge)] text-[var(--social-on-accent)]' : '')}
+                className={primaryActionClass}
             >
                 {voiceActive ? <StopSquareIcon className="h-3.5 w-3.5" /> : <MicWaveIcon className="h-[18px] w-[18px]" />}
             </IconButton>
@@ -188,7 +189,7 @@ export function MobileComposerAction(props: {
     }
 
     return (
-        <IconButton variant="filled" label={t('composer.send')} disabled className={primaryActionClass}>
+        <IconButton variant="muted" label={t('composer.send')} disabled className={primaryActionClass}>
             <SendArrowIcon className="h-[18px] w-[18px]" />
         </IconButton>
     )
@@ -209,7 +210,7 @@ export function QueueStrip(props: {
     const entries = props.entries ?? []
     return (
         <div role="status">
-            <div className="flex items-center gap-2 rounded-full border border-[var(--social-border)] bg-[var(--social-surface)] py-1 pl-3.5 pr-1 text-footnote">
+            <div className="flex items-center gap-2 rounded-full border border-[var(--social-border)] bg-[var(--social-surface)] py-1 pl-4 pr-1 text-footnote">
                 <QueueListIcon className="h-4 w-4 shrink-0 text-[var(--social-fg-muted)]" />
                 <span className="shrink-0 font-semibold text-[var(--social-fg)]">
                     {props.pendingCount > 0 ? t('queue.inline.pending', { count: props.pendingCount }) : t('queue.inline.empty')}
@@ -231,7 +232,7 @@ export function QueueStrip(props: {
                 ) : null}
             </div>
             {entries.length > 0 ? (
-                <div className="mt-1.5 flex flex-col gap-1 px-3.5">
+                <div className="mt-1 flex flex-col gap-1 px-4">
                     {entries.slice(0, 5).map((entry, index) => (
                         <div key={entry.id} className="flex min-w-0 items-center gap-2 text-footnote">
                             <span className="w-4 shrink-0 tabular-nums text-[var(--social-fg-subtle)]">{index + 1}</span>
@@ -266,7 +267,7 @@ export function VoiceCallBar(props: {
         ? t('voice.call.connecting')
         : props.micMuted ? t('voice.call.muted') : t('voice.call.active')
     return (
-        <div role="status" className="flex items-center gap-2 rounded-full border border-[var(--social-border)] bg-[var(--social-surface)] py-1 pl-3.5 pr-1 text-footnote">
+        <div role="status" className="flex items-center gap-2 rounded-full border border-[var(--social-border)] bg-[var(--social-surface)] py-1 pl-4 pr-1 text-footnote">
             <DotBadge className={cn('h-2 w-2 shrink-0 ring-0', connecting ? 'opacity-50' : 'animate-pulse')} />
             <FitText kind="label" lines={1} text={label} className="flex-1 text-[var(--social-fg)]" />
             {props.onToggleMic && !connecting ? (
@@ -304,13 +305,13 @@ export function DictationButton(props: DictationControl & {
     const busy = props.status === 'starting' || props.status === 'transcribing'
     return (
         <IconButton
-            variant={props.primary ? 'filled' : undefined}
+            variant={recording ? 'filled' : props.primary ? 'muted' : undefined}
             size={props.primary ? undefined : 'xs'}
             label={recording ? t('dictation.finish') : t('dictation.start')}
             onClick={recording ? props.onFinish : props.onStart}
             disabled={busy || (props.disabled && !recording)}
             aria-pressed={recording}
-            className={cn(props.primary && primaryActionClass, recording ? 'bg-[var(--social-badge)] text-[var(--social-on-accent)] hover:bg-[var(--social-badge)] hover:text-[var(--social-on-accent)]' : '', props.className)}
+            className={cn(props.primary && primaryActionClass, props.className)}
         >
             {busy ? <Spinner size="sm" label={null} className="text-current" /> : <MicIcon className="h-[18px] w-[18px]" />}
         </IconButton>
@@ -337,7 +338,7 @@ export function DictationBar(props: {
     const { t } = useTranslation()
     if (props.error && props.status === 'idle') {
         return (
-            <div role="alert" className="flex items-center gap-2 rounded-full border border-[var(--social-border)] bg-[var(--social-surface)] py-1 pl-3.5 pr-1 text-footnote">
+            <div role="alert" className="flex items-center gap-2 rounded-full border border-[var(--social-border)] bg-[var(--social-surface)] py-1 pl-4 pr-1 text-footnote">
                 <FitText kind="label" lines={1} text={t(`dictation.error.${props.error}`)} className="flex-1 text-[var(--social-danger)]" />
                 <Button variant="ghost" size="xs" onClick={props.onDismissError}>
                     {t('button.close')}
@@ -350,7 +351,7 @@ export function DictationBar(props: {
     }
     const recording = props.status === 'recording'
     return (
-        <div role="status" className="flex items-center gap-2 rounded-full border border-[var(--social-border)] bg-[var(--social-surface)] py-1 pl-3.5 pr-1 text-footnote">
+        <div role="status" className="flex items-center gap-2 rounded-full border border-[var(--social-border)] bg-[var(--social-surface)] py-1 pl-4 pr-1 text-footnote">
             {recording ? (
                 <DotBadge className="h-2 w-2 shrink-0 animate-pulse bg-[var(--social-danger)] ring-0" />
             ) : (
@@ -402,7 +403,7 @@ export function DesktopComposerToolbar(props: {
     }
 
     return (
-        <div className="flex items-center gap-0.5 px-2 pb-2 pt-1">
+        <div className="flex items-center gap-1 px-2 pb-2 pt-1">
             <ComposerPrimitive.AddAttachment asChild disabled={props.controlsDisabled}>
                 <IconButton size="sm" label={t('mobile.composer.attach')} className={toolbarIconClass}>
                     <PaperclipIcon className="h-[18px] w-[18px]" />
@@ -431,7 +432,7 @@ export function DesktopComposerToolbar(props: {
                 </IconButton>
             ) : null}
             {props.settings ? (
-                <div className="ml-1 flex min-w-0 items-center gap-1.5 overflow-x-auto [&>button]:text-footnote">
+                <div className="ml-1 flex min-w-0 items-center gap-2 overflow-x-auto [&>button]:text-footnote">
                     {props.settings}
                 </div>
             ) : null}
@@ -443,7 +444,7 @@ export function DesktopComposerToolbar(props: {
                         const rect = event.currentTarget.getBoundingClientRect()
                         setMoreAnchor({ x: rect.left + rect.width / 2, y: rect.top - 4 })
                     }}
-                    className={cn(toolbarIconClass, 'ml-0.5')}
+                    className={cn(toolbarIconClass, 'ml-1')}
                     aria-haspopup="menu"
                     aria-expanded={moreAnchor !== null}
                 >

@@ -10,10 +10,10 @@ export function BarChart(props: { title: string; lede?: string; data: BarDatum[]
     const max = Math.max(...props.data.map((d) => d.value), 1)
     const format = props.format ?? ((v: number) => String(v))
     return (
-        <figure className="m-0 rounded-2xl border border-[var(--social-border)] p-4">
+        <figure className="m-0 rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)] p-4">
             <figcaption>
                 <div className="text-body font-semibold text-[var(--social-fg)]">{props.title}</div>
-                {props.lede ? <div className="mt-0.5 text-footnote text-[var(--social-fg-muted)]">{props.lede}</div> : null}
+                {props.lede ? <div className="mt-1 text-footnote text-[var(--social-fg-muted)]">{props.lede}</div> : null}
             </figcaption>
             <div className="mt-4 flex h-40 items-end gap-2 border-b border-[var(--social-divider)] sm:gap-4">
                 {props.data.map((d) => (
@@ -28,7 +28,7 @@ export function BarChart(props: { title: string; lede?: string; data: BarDatum[]
                     </div>
                 ))}
             </div>
-            <div className="mt-1.5 flex gap-2 sm:gap-4">
+            <div className="mt-1 flex gap-2 sm:gap-4">
                 {props.data.map((d) => (
                     <FitText key={d.label} kind="label" lines={1} text={d.label} className={cn('min-w-0 flex-1 text-center text-caption', d.highlight ? 'font-semibold text-[var(--social-fg)]' : 'text-[var(--social-fg-muted)]')} />
                 ))}

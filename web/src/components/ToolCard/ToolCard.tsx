@@ -112,7 +112,7 @@ function ElapsedView(props: { from: number; active: boolean; signal?: ToolProgre
     const stale = signalAgeMs !== null && signalAgeMs > TOOL_PROGRESS_STALE_AFTER_MS
 
     return (
-        <span className="inline-flex items-center gap-1.5 font-mono text-caption text-[var(--social-fg-muted)]">
+        <span className="inline-flex items-center gap-2 font-mono text-caption text-[var(--social-fg-muted)]">
             {elapsed.toFixed(1)}s
             {signalAgeMs !== null && !stale && (
                 <span
@@ -219,12 +219,12 @@ function renderTaskStateBadge(taskStateSummaryText: string | null, runningAgentN
     return (
         <div className="flex flex-wrap gap-1">
             {taskStateSummaryText ? (
-                <span className="rounded-full bg-[var(--social-hover)] px-2 py-0.5 text-caption text-[var(--social-fg-muted)]">
+                <span className="rounded-full bg-[var(--social-hover)] px-2 py-1 text-caption text-[var(--social-fg-muted)]">
                     {taskStateSummaryText}
                 </span>
             ) : null}
             {runningAgentNames ? (
-                <span className="rounded-full bg-[var(--app-badge-info-bg)] px-2 py-0.5 text-caption text-[var(--app-badge-info-text)]">
+                <span className="rounded-full bg-[var(--app-badge-info-bg)] px-2 py-1 text-caption text-[var(--app-badge-info-text)]">
                     {runningAgentNames}
                 </span>
             ) : null}
@@ -604,10 +604,10 @@ function ToolCardInner(props: ToolCardProps) {
             <div
                 className={cn(
                     'rounded-xl border border-[var(--social-border)] bg-[var(--social-hover)]/40',
-                    isCompact ? 'px-2 py-1' : 'px-2.5 py-1.5'
+                    isCompact ? 'px-2 py-1' : 'px-3 py-2'
                 )}
             >
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2">
                     <span className={cn('shrink-0', statusColorClass(props.block.tool.state))}>
                         <StatusIcon state={props.block.tool.state} />
                     </span>
@@ -742,13 +742,8 @@ function ToolCardInner(props: ToolCardProps) {
     })()
 
     return (
-        <Card
-            className={cn(
-                'overflow-hidden',
-                chatContext.layout === 'social' && 'bg-transparent'
-            )}
-        >
-            <CardHeader className={cn('space-y-0', isCompact ? 'p-2.5' : 'p-3')}>
+        <Card className="overflow-hidden">
+            <CardHeader className={cn('space-y-0', isCompact ? 'p-3' : 'p-3')}>
                 {isCompact ? (
                     isTurnChangesTool ? (
                         <>
@@ -770,7 +765,7 @@ function ToolCardInner(props: ToolCardProps) {
                                     </div>
                                     <div className="min-w-0 flex-1">
                                         <FitLine
-                                            className="text-caption font-semibold leading-tight"
+                                            className="text-caption font-semibold "
                                             text={(
                                                 <>
                                                     {toolTitle}
@@ -784,7 +779,8 @@ function ToolCardInner(props: ToolCardProps) {
                                         />
                                     </div>
                                     <Badge variant={statusBadgeTone}>
-                                        <StatusIcon state={props.block.tool.state} />
+                                        {/* A status Badge brings its own shape; only the running spinner is added. */}
+                                        {statusBadgeTone === 'default' ? <StatusIcon state={props.block.tool.state} /> : null}
                                         {statusLabel}
                                     </Badge>
                                     <span className="shrink-0 text-[var(--social-fg-muted)]">
@@ -815,7 +811,7 @@ function ToolCardInner(props: ToolCardProps) {
                                             </div>
                                             <div className="min-w-0 flex-1">
                                                 <FitLine
-                                                    className="text-caption font-semibold leading-tight"
+                                                    className="text-caption font-semibold "
                                                     text={(
                                                         <>
                                                             {toolTitle}
@@ -829,7 +825,8 @@ function ToolCardInner(props: ToolCardProps) {
                                                 />
                                             </div>
                                             <Badge variant={statusBadgeTone}>
-                                                <StatusIcon state={props.block.tool.state} />
+                                                {/* A status Badge brings its own shape; only the running spinner is added. */}
+                                                {statusBadgeTone === 'default' ? <StatusIcon state={props.block.tool.state} /> : null}
                                                 {statusLabel}
                                             </Badge>
                                             <span className="shrink-0 text-[var(--social-fg-muted)]">
@@ -864,7 +861,7 @@ function ToolCardInner(props: ToolCardProps) {
                                         </div>
                                         <div className="min-w-0 flex-1">
                                             <FitLine
-                                                className="text-caption font-semibold leading-tight"
+                                                className="text-caption font-semibold "
                                                 text={(
                                                     <>
                                                         {toolTitle}
@@ -878,7 +875,8 @@ function ToolCardInner(props: ToolCardProps) {
                                             />
                                         </div>
                                         <Badge variant={statusBadgeTone}>
-                                            <StatusIcon state={props.block.tool.state} />
+                                            {/* A status Badge brings its own shape; only the running spinner is added. */}
+                                            {statusBadgeTone === 'default' ? <StatusIcon state={props.block.tool.state} /> : null}
                                             {statusLabel}
                                         </Badge>
                                         {hasBody ? (
@@ -938,7 +936,7 @@ function ToolCardInner(props: ToolCardProps) {
                                         <div className="shrink-0 flex h-3.5 w-3.5 items-center justify-center text-[var(--social-fg-muted)] leading-none">
                                             {presentation.icon}
                                         </div>
-                                        <CardTitle className="min-w-0 text-footnote font-semibold leading-tight break-words">
+                                        <CardTitle className="min-w-0 text-footnote font-semibold break-words">
                                             {toolTitle}
                                         </CardTitle>
                                     </div>
@@ -984,7 +982,7 @@ function ToolCardInner(props: ToolCardProps) {
                                         <div className="shrink-0 flex h-3.5 w-3.5 items-center justify-center text-[var(--social-fg-muted)] leading-none">
                                             {presentation.icon}
                                         </div>
-                                        <CardTitle className="min-w-0 text-footnote font-semibold leading-tight break-words">
+                                        <CardTitle className="min-w-0 text-footnote font-semibold break-words">
                                             {toolTitle}
                                         </CardTitle>
                                     </div>
@@ -1030,7 +1028,7 @@ function ToolCardInner(props: ToolCardProps) {
                                             <div className="shrink-0 flex h-3.5 w-3.5 items-center justify-center text-[var(--social-fg-muted)] leading-none">
                                                 {presentation.icon}
                                             </div>
-                                            <CardTitle className="min-w-0 text-footnote font-semibold leading-tight break-words">
+                                            <CardTitle className="min-w-0 text-footnote font-semibold break-words">
                                                 {toolTitle}
                                             </CardTitle>
                                         </div>
@@ -1053,7 +1051,7 @@ function ToolCardInner(props: ToolCardProps) {
                                     ) : null}
                                     {toolName === 'Task' && taskStateSummaryText ? (
                                         <div className="flex flex-wrap gap-1">
-                                            <span className="rounded-full bg-[var(--social-hover)] px-2 py-0.5 text-caption text-[var(--social-fg-muted)]">
+                                            <span className="rounded-full bg-[var(--social-hover)] px-2 py-1 text-caption text-[var(--social-fg-muted)]">
                                                 {taskStateSummaryText}
                                             </span>
                                         </div>
@@ -1067,9 +1065,9 @@ function ToolCardInner(props: ToolCardProps) {
             </CardHeader>
 
             {showCardBody ? (
-                <CardContent className={cn(isCompact ? 'px-2.5 pb-2.5 pt-0' : 'px-3 pb-3 pt-0')}>
+                <CardContent className={cn(isCompact ? 'px-3 pb-3 pt-0' : 'px-3 pb-3 pt-0')}>
                     {taskSummary ? (
-                        <div className={isCompact ? 'mt-1.5' : 'mt-2'}>
+                        <div className={isCompact ? 'mt-1' : 'mt-2'}>
                             {taskSummary}
                         </div>
                     ) : null}

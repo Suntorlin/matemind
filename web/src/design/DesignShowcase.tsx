@@ -4,6 +4,7 @@ import { IconButton } from '@/components/ui/IconButton'
 import { TextField } from '@/components/ui/TextField'
 import { Chip } from '@/components/ui/Chip'
 import { Badge, CountBadge, DotBadge } from '@/components/ui/badge'
+import { StatusText } from '@/components/ui/StatusText'
 import { Switch } from '@/components/ui/Switch'
 import { ListGroup, ListRow } from '@/components/ui/ListRow'
 import { FitText } from '@/components/ui/FitText'
@@ -48,7 +49,7 @@ function Section(props: { title: string; note?: string; children: ReactNode }) {
 function Spec(props: { label: string; children: ReactNode }) {
     return (
         <div className="flex flex-col gap-2">
-            <div className="text-caption font-semibold uppercase tracking-wide text-[var(--social-fg-muted)]">{props.label}</div>
+            <div className="text-footnote text-[var(--social-fg-muted)]">{props.label}</div>
             {props.children}
         </div>
     )
@@ -77,11 +78,12 @@ const RADII: Array<[string, string, string, string]> = [
 ]
 
 const TYPE: Array<[string, string, string]> = [
-    ['text-title font-semibold', '20 / 600', '区块标题'],
-    ['text-headline font-semibold', '16 / 600', '页面标题 · 输入框文字'],
-    ['text-body', '15 / 400', '正文 · 列表行标题'],
-    ['text-footnote', '13 / 400', '次要说明 · 按钮(小) · 标签'],
-    ['text-caption font-semibold uppercase tracking-wide', '12 / 600', '分组标题 · 辅助']
+    ['text-title', '20/24 · 400', '页面标题'],
+    ['text-headline font-semibold', '16/24 · 500', '窗格标题 · 输入框文字'],
+    ['text-body', '15/20 · 400', '正文 · 列表行标题'],
+    ['text-footnote', '13/16 · 400', '分组标题 · 键值 · 标签'],
+    ['text-caption', '12/16 · 400', '说明 · 摘要'],
+    ['text-micro', '11/12 · 400', '计数角标（最小字号）']
 ]
 
 export function DesignShowcase() {
@@ -95,18 +97,18 @@ export function DesignShowcase() {
     return (
         <div className="mx-auto flex max-w-[1120px] flex-col gap-10 px-5 py-10 text-[var(--social-fg)]">
             <header>
-                <div className="text-caption font-semibold uppercase tracking-wide text-[var(--social-fg-muted)]">Matemind Design System · v1 草案</div>
-                <h1 className="mt-1 text-display font-semibold tracking-[-0.02em]">视觉取 Instagram，交互守 Apple HIG</h1>
+                <div className="text-footnote text-[var(--social-fg-muted)]">Matemind · Spaces v1.2.1 接入</div>
+                <h1 className="mt-1 text-display font-normal tracking-[-0.02em]">按 Spaces 设计系统</h1>
                 <p className="mt-2 max-w-2xl text-body text-[var(--social-fg-muted)]">
-                    黑白灰为底、胶囊与大圆角、克制的层级（Instagram）；44px 触控目标、16px 输入字号、4/8 间距、150–200ms 动效（Apple HIG）。
-                    所有业务页面只允许用下面这些基础件，不再手写 <code className="rounded-md bg-[var(--social-muted)] px-1.5 py-0.5 text-footnote">rounded-xl border px-3</code>。
+                    画布灰 + 白卡片 + 阴影；字重 ≤ 500；行高和间距取 4 的倍数；状态色带形状图标；44px 触控目标、16px 输入字号。
+                    所有业务页面只允许用下面这些基础件，不再手写 <code className="rounded-md bg-[var(--social-muted)] px-2 py-1 text-footnote">rounded-xl border px-3</code>。
                 </p>
             </header>
 
             <Section title="1 · 颜色 Token" note="--social-* 是唯一来源；旧的 --app-* 别名已删除，Telegram 主题变量已移除。亮 / 暗两套同名。">
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                     {SWATCHES.map(([name, label, cls]) => (
-                        <div key={name} className="overflow-hidden rounded-2xl border border-[var(--social-border)]">
+                        <div key={name} className="overflow-hidden rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)]">
                             <div className={`h-14 ${cls}`} />
                             <div className="px-3 py-2">
                                 <div className="text-footnote font-semibold">{label}</div>
@@ -240,10 +242,19 @@ export function DesignShowcase() {
                             <Badge variant="info" dot>同步中</Badge>
                             <Badge variant="success" dot live>运行中</Badge>
                             <Badge variant="warning" dot>待确认</Badge>
-                            <Badge variant="destructive" dot>失败</Badge>
+                            <Badge variant="destructive">失败</Badge>
+                            <Badge variant="warning">待确认</Badge>
                         </div>
                     </Spec>
-                    <Spec label="CountBadge / DotBadge · 未读（Instagram 红，贴在头像或图标右上角）">
+                    <Spec label="StatusText · 行内状态（形状图标 + 状态色）">
+                        <div className="flex flex-wrap items-center gap-4 text-footnote">
+                            <StatusText tone="positive">已完成</StatusText>
+                            <StatusText tone="caution">1 个待批准</StatusText>
+                            <StatusText tone="critical">登录已失效</StatusText>
+                            <StatusText tone="info">已同步</StatusText>
+                        </div>
+                    </Spec>
+                    <Spec label="CountBadge / DotBadge · 未读（critical 底、白字 11px，贴在头像或图标右上角）">
                         <div className="flex items-center gap-6">
                             {[3, 28, 120].map((n) => (
                                 <div key={n} className="relative">
@@ -278,7 +289,7 @@ export function DesignShowcase() {
                 </div>
                 <div className="max-w-md">
                     <p className="pb-2 text-footnote text-[var(--social-fg-muted)]">CheckRow：可勾选的行（任务卡里的验收标准）。取消勾选后划线但仍可见；点右侧铅笔改这一行。</p>
-                    <div className="overflow-hidden rounded-2xl border border-[var(--social-border)] px-2">
+                    <div className="overflow-hidden rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)] px-2">
                         {[
                             { id: 'a', text: 'bun run test 全部通过', how: '验证：bun run test', source: '仓库约定', warn: false },
                             { id: 'b', text: '报告结论先行，带关键数字', how: '验证：看报告第一段', source: '你的原则', warn: false },
@@ -395,7 +406,7 @@ export function DesignShowcase() {
                         .map(([name, Icon]) => {
                             const Glyph = Icon as ComponentType<{ className?: string }>
                             return (
-                                <div key={name} className="flex flex-col items-center gap-1.5 rounded-xl border border-[var(--social-border)] px-1 py-3">
+                                <div key={name} className="flex flex-col items-center gap-2 rounded-xl border border-[var(--social-border)] px-1 py-3">
                                     <Glyph className="h-5 w-5" />
                                     <FitText kind="id" text={name.replace(/Icon$/, '')} className="w-full text-center text-caption text-[var(--social-fg-muted)]" />
                                 </div>

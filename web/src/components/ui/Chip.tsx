@@ -9,7 +9,7 @@ export interface ChipProps extends React.ButtonHTMLAttributes<HTMLButtonElement>
     size?: 'default' | 'sm'
 }
 
-/** Pill shortcut / filter / choice. 32px tall; keep rows scrollable or wrapping with 8px gaps. */
+/** Pill shortcut / filter / choice. 32px tall, 44px hit area; rows scroll sideways, or wrap with 12px between lines (pitch 44). */
 export const Chip = React.forwardRef<HTMLButtonElement, ChipProps>(
     ({ className, selected, size = 'default', type = 'button', children, ...props }, ref) => {
         const text = chipText(children)
@@ -19,10 +19,12 @@ export const Chip = React.forwardRef<HTMLButtonElement, ChipProps>(
                 type={type}
                 aria-pressed={selected}
                 className={cn(
-                    'inline-flex max-w-full items-center rounded-full border transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 [-webkit-tap-highlight-color:transparent]',
+                    // Sized by its label (never squeezed: a row that does not fit scrolls or wraps); the ::after pads
+                    // the hit area to 44 (Spaces 9 / 10 .s-chip).
+                    "relative inline-flex max-w-full shrink-0 items-center rounded-full border transition-colors duration-150 after:absolute after:content-[''] disabled:cursor-not-allowed disabled:opacity-50 [-webkit-tap-highlight-color:transparent]",
                     size === 'sm'
-                        ? "relative h-6 gap-1 px-2.5 text-caption after:absolute after:-inset-2.5 after:content-['']"
-                        : 'h-8 px-3.5 text-footnote',
+                        ? 'h-6 gap-1 px-3 text-caption after:-inset-2.5'
+                        : 'h-8 px-4 text-footnote after:inset-x-0 after:-inset-y-1.5',
                     selected
                         ? 'border-[var(--social-primary)] bg-[var(--social-primary)] font-semibold text-[var(--social-primary-fg)]'
                         : 'border-[var(--social-border)] text-[var(--social-fg)] hover:bg-[var(--social-hover)]',

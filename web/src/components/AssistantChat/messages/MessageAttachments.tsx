@@ -18,7 +18,7 @@ function ImageAttachment(props: { attachment: AttachmentMetadata }) {
                 alt={attachment.filename}
                 className="max-h-48 max-w-full object-contain"
             />
-            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[var(--scrim-strong)] to-transparent px-2 py-1.5">
+            <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[var(--scrim-strong)] to-transparent px-2 py-2">
                 <FitText kind="id" text={attachment.filename} className="text-xs text-[var(--social-on-accent)]" />
             </div>
         </div>
@@ -57,7 +57,7 @@ export function MessageAttachments(props: { attachments: AttachmentMetadata[] })
                 </div>
             )}
             {files.length > 0 && (
-                <div className="flex flex-col gap-1.5">
+                <div className="flex flex-col gap-2">
                     {files.map(attachment => (
                         <FileAttachment key={attachment.id} attachment={attachment} />
                     ))}

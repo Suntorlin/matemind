@@ -189,7 +189,7 @@ export default function EmployeesListPage(props: {
     const panel = variant === 'panel'
 
     return (
-        <div className="flex h-full min-h-0 flex-col bg-[var(--social-surface)]">
+        <div className="flex h-full min-h-0 flex-col bg-[var(--social-canvas)]">
             <MobilePageHeader
                 contentWidth={!panel}
                 title={t('employees.title')}
@@ -201,7 +201,7 @@ export default function EmployeesListPage(props: {
                 )}
             />
             <div className="min-h-0 flex-1 overflow-y-auto">
-                <div className={panel ? 'pb-6 pt-1' : 'mx-auto w-full max-w-content px-4 pb-8 pt-3'}>
+                <div className={panel ? 'pb-6 pt-1' : 'mx-auto w-full max-w-content px-5 pb-8 pt-3'}>
                     {isLoading ? (
                         <LoadingState className="flex w-full justify-center py-16" />
                     ) : error ? (

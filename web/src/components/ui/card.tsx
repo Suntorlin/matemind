@@ -1,12 +1,12 @@
 import * as React from 'react'
 import { cn } from '@/lib/utils'
 
-/** The one card surface: rounded-2xl, hairline border, page background, no shadow (DESIGN.md 2.3 / 2.2b). */
+/** The one card surface (Spaces .s-card): white on the canvas, radius 24, shadow-2, no border. */
 export const Card = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
     ({ className, ...props }, ref) => (
         <div
             ref={ref}
-            className={cn('rounded-2xl border border-[var(--social-border)] bg-[var(--social-surface)]', className)}
+            className={cn('rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)]', className)}
             {...props}
         />
     )
@@ -15,7 +15,7 @@ Card.displayName = 'Card'
 
 export const CardHeader = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivElement>>(
     ({ className, ...props }, ref) => (
-        <div ref={ref} className={cn('flex flex-col space-y-1.5 p-4', className)} {...props} />
+        <div ref={ref} className={cn('flex flex-col space-y-1 p-4', className)} {...props} />
     )
 )
 CardHeader.displayName = 'CardHeader'

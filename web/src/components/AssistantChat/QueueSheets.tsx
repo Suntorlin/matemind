@@ -207,7 +207,7 @@ function QueueEntryRow(props: {
                     aria-expanded={expanded}
                     aria-label={expanded ? t('queue.entry.showLess') : t('queue.entry.showMore')}
                     onClick={() => setExpanded((value) => !value)}
-                    className={cn('block w-full break-words text-left text-body leading-snug text-[var(--social-fg)]', expanded && 'whitespace-pre-wrap')}
+                    className={cn('block w-full break-words text-left text-body text-[var(--social-fg)]', expanded && 'whitespace-pre-wrap')}
                 >
                     {expanded
                         ? text || t('queue.dialog.emptyMessage')

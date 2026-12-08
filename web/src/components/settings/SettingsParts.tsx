@@ -8,13 +8,16 @@ import { Switch } from '@/components/ui/Switch'
 import { useIsMobileLayout } from '@/hooks/useIsMobileLayout'
 import { cn } from '@/lib/utils'
 import { Card } from '@/components/ui/card'
+import { InfoTip } from '@/components/ui/InfoTip'
 
-const BLOCK_TITLE_CLASS = 'px-4 text-caption font-semibold uppercase tracking-wide text-[var(--social-fg-muted)]'
+// Spaces .s-section-label: footnote, secondary, sentence case, on the K1 keyline (the card edge).
+const BLOCK_TITLE_CLASS = 'flex items-center gap-1 text-footnote text-[var(--social-fg-muted)]'
 
 /** Collapsible top-level group of the settings page: header row + stacked blocks. */
 export function SettingsGroup(props: {
     title: string
-    description: string
+    /** Kept for callers; not shown (Spaces 13.5: no description lines under titles). */
+    description?: string
     isExpanded: boolean
     onToggle: () => void
     children: ReactNode
@@ -27,18 +30,15 @@ export function SettingsGroup(props: {
                 onClick={props.onToggle}
                 aria-expanded={props.isExpanded}
                 aria-controls={contentId}
-                className="social-pressable mx-2 flex min-h-[64px] w-[calc(100%-1rem)] items-center gap-3 rounded-2xl px-2 py-3 text-left"
+                className="social-pressable mx-2 flex min-h-14 w-[calc(100%-1rem)] items-center gap-3 rounded-2xl px-3 py-3 text-left"
             >
-                <span className="min-w-0 flex-1">
-                    <span className="block text-headline font-semibold text-[var(--social-fg)]">{props.title}</span>
-                    <span className="mt-0.5 block text-footnote text-[var(--social-fg-muted)]">{props.description}</span>
-                </span>
+                <span className="min-w-0 flex-1 text-headline font-semibold text-[var(--social-fg)]">{props.title}</span>
                 <ChevronDownIcon
                     className={cn('h-4 w-4 shrink-0 text-[var(--social-fg-subtle)] transition-transform', props.isExpanded && 'rotate-180')}
                 />
             </button>
             {props.isExpanded ? (
-                <div id={contentId} className="flex flex-col gap-6 px-4 pb-6 pt-2">
+                <div id={contentId} className="flex flex-col gap-6 px-5 pb-6 pt-2">
                     {props.children}
                 </div>
             ) : null}
@@ -49,7 +49,7 @@ export function SettingsGroup(props: {
 /** Grouped rows (ListRow children) under a small caps title, with an optional muted hint below. */
 export function SettingsBlock(props: { title?: ReactNode; hint?: ReactNode; children: ReactNode }) {
     return (
-        <div className="flex flex-col gap-1.5">
+        <div className="flex flex-col gap-2">
             <ListGroup title={props.title}>{props.children}</ListGroup>
             {props.hint ? <div className="px-3"><FieldHint>{props.hint}</FieldHint></div> : null}
         </div>
@@ -60,8 +60,13 @@ export function SettingsBlock(props: { title?: ReactNode; hint?: ReactNode; chil
 export function SettingsPanel(props: { title?: ReactNode; description?: ReactNode; children: ReactNode }) {
     return (
         <section className="flex flex-col gap-3">
-            {props.title ? <h3 className={BLOCK_TITLE_CLASS}>{props.title}</h3> : null}
-            {props.description ? <p className="px-4 text-footnote leading-snug text-[var(--social-fg-muted)]">{props.description}</p> : null}
+            {props.title ? (
+                <h3 className={BLOCK_TITLE_CLASS}>
+                    {props.title}
+                    {/* Low-frequency explanation: behind a help tip, not a line under the title (Spaces 13.4). */}
+                    {typeof props.description === 'string' ? <InfoTip text={props.description} /> : null}
+                </h3>
+            ) : null}
             {props.children}
         </section>
     )
@@ -98,7 +103,7 @@ export function SettingsNotice(props: { tone: 'error' | 'success'; children: Rea
         <div
             role={props.tone === 'error' ? 'alert' : 'status'}
             className={cn(
-                'rounded-xl px-3.5 py-2.5 text-footnote',
+                'rounded-xl px-4 py-3 text-footnote',
                 props.tone === 'error'
                     ? 'bg-[var(--app-badge-error-bg)] text-[var(--app-badge-error-text)]'
                     : 'bg-[var(--app-badge-success-bg)] text-[var(--app-badge-success-text)]'
@@ -178,7 +183,7 @@ export function SettingsSelectRow<T extends string>(props: {
                 wrap
                 title={props.title}
                 subtitle={props.subtitle}
-                trailing={<span className="block max-w-[10rem] whitespace-normal text-right leading-snug">{props.valueLabel}</span>}
+                trailing={<span className="block max-w-[10rem] whitespace-normal text-right leading-5">{props.valueLabel}</span>}
                 disabled={props.disabled}
                 aria-haspopup={isMobileLayout ? 'dialog' : 'menu'}
                 aria-expanded={open}

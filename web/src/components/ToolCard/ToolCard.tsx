@@ -742,12 +742,7 @@ function ToolCardInner(props: ToolCardProps) {
     })()
 
     return (
-        <Card
-            className={cn(
-                'overflow-hidden',
-                chatContext.layout === 'social' && 'bg-transparent'
-            )}
-        >
+        <Card className="overflow-hidden">
             <CardHeader className={cn('space-y-0', isCompact ? 'p-3' : 'p-3')}>
                 {isCompact ? (
                     isTurnChangesTool ? (

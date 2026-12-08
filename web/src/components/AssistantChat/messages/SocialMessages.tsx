@@ -512,7 +512,8 @@ export function SocialAssistantMessage() {
         <MessagePrimitive.Root ref={rootRef} className="group/turn flex min-w-0 max-w-full flex-col gap-2" data-happy-message-id={messageId} data-sz-item="">
             {separatorAt !== undefined ? <ChatTimeSeparator at={separatorAt} /> : null}
             {/* One-to-one chat: no avatar beside replies, the header already shows who this is. */}
-            <div className="flex min-w-0 flex-col gap-2 overflow-x-hidden">
+            {/* -mx-4 px-4: wide content is still clipped, but card shadows get room to fade instead of ending in a hard edge. */}
+            <div className="-mx-4 flex min-w-0 flex-col gap-2 overflow-x-clip px-4">
                 {isCliOutput ? (
                     <CliOutputBlock text={content.find((part) => part.type === 'text')?.text ?? ''} />
                 ) : isRunning ? (

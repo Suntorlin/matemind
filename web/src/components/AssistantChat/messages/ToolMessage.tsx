@@ -179,7 +179,7 @@ export function HappyToolMessage(props: ToolCallMessagePartProps) {
         const resultText = hasResult ? safeStringify(props.result) : ''
 
         return (
-            <div className={`${isCompact ? 'py-1' : 'py-1'} min-w-0 max-w-full overflow-x-hidden`}>
+            <div className="-mx-4 min-w-0 overflow-x-clip px-4 py-1">
                 <div className={`rounded-xl bg-[var(--social-muted)] ${isCompact ? 'p-3' : 'p-3'}`}>
                     <div className="flex items-center gap-2 text-xs">
                         <div className="font-mono text-[var(--social-fg-muted)]">
@@ -215,7 +215,7 @@ export function HappyToolMessage(props: ToolCallMessagePartProps) {
     const taskChildren = isTask ? splitTaskChildren(block) : null
 
     return (
-        <div className={`${isReasoningTool ? 'py-0' : (isCompact ? 'py-1' : 'py-1')} min-w-0 max-w-full overflow-x-hidden`}>
+        <div className={`${isReasoningTool ? 'py-0' : 'py-1'} -mx-4 min-w-0 overflow-x-clip px-4`}>
             <ToolCard
                 api={ctx.api}
                 sessionId={ctx.sessionId}

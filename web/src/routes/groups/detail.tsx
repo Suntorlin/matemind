@@ -3156,7 +3156,7 @@ export default function GroupDetailPage() {
                                 }}
                             />
                             <div className="flex min-h-11 min-w-0 flex-1 items-center rounded-[22px] border border-[var(--social-border)] bg-[var(--social-surface)] px-4 py-3 transition-colors focus-within:border-[var(--social-fg-subtle)]">
-                                {composerTextarea('max-h-[132px] min-h-[22px]', options?.placeholder)}
+                                {composerTextarea('-my-2.5 max-h-[152px] min-h-[44px] py-2.5', options?.placeholder)}
                             </div>
                             {action}
                         </div>

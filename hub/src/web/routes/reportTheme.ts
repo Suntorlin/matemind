@@ -34,7 +34,7 @@ a{color:inherit;text-decoration-color:var(--muted);text-underline-offset:2px}
 .layout{max-width:900px;margin:0 auto;padding:40px 24px 120px}
 .layout.has-toc{max-width:1240px;display:grid;grid-template-columns:220px minmax(0,1fr);gap:32px}
 nav.toc{position:sticky;top:24px;align-self:start;font-size:13px;max-height:calc(100vh - 48px);overflow:auto}
-nav.toc a{display:block;color:var(--muted);text-decoration:none;padding:4px 10px;border-radius:8px}
+nav.toc a{display:block;color:var(--muted);text-decoration:none;padding:12px 10px;line-height:20px;border-radius:8px}
 nav.toc a:hover,nav.toc a.on{background:var(--soft2);color:var(--fg)}
 nav.toc .cnt{float:right;background:var(--accent);color:#111114;border-radius:999px;padding:0 8px;font-size:12px;line-height:20px}
 /* reading canvas: the document is the page itself, not a card on a ground */
@@ -158,6 +158,7 @@ pre:hover .copy,.copy:focus{opacity:1}
 .blk.has-c{background:var(--mark);box-shadow:-4px 0 0 var(--accent)}
 tr.blk.has-c td:first-child{box-shadow:inset 4px 0 0 var(--accent)}
 .cbtn{position:absolute;right:-36px;top:2px;width:28px;height:28px;border-radius:50%;border:0;background:var(--pri-bg);color:var(--pri-fg);font-size:15px;cursor:pointer;opacity:0;transition:opacity .15s;display:grid;place-items:center;z-index:2}
+.cbtn::after{content:'';position:absolute;inset:-8px;border-radius:50%}
 .blk:hover>.cbtn,.cbtn:focus{opacity:1}
 td.cbtd{width:0;min-width:0;padding:0;border:0;position:relative}
 tr.blk .cbtn{right:-34px}

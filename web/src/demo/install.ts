@@ -34,6 +34,8 @@ body>#root{flex:1 1 auto;min-height:0;height:auto}
   background:var(--social-surface);border-bottom:1px solid var(--social-border)}
 .matemind-demo-bar a{display:inline-flex;align-items:center;gap:4px;height:32px;padding:0 8px;margin:0 -8px;
   font-weight:500;color:var(--social-fg);text-decoration:none;border-radius:8px}
+.matemind-demo-bar a{position:relative}
+.matemind-demo-bar a::after{content:'';position:absolute;top:-6px;bottom:-6px;left:0;right:0}
 .matemind-demo-bar a:hover{background:var(--social-hover)}
 .matemind-demo-bar a:focus-visible{outline:2px solid var(--social-fg);outline-offset:-2px}
 html[data-keyboard='open'] .matemind-demo-bar{display:none}`

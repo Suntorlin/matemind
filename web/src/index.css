@@ -113,6 +113,7 @@
     /* Social layout tokens = Spaces v1.2.1 sys tokens (light). Canvas grey + white cards + shadow-2. */
     --social-fg: #111114;              /* --fg-primary */
     --social-fg-muted: #68686f;        /* --fg-secondary: meta, values, times (4.95:1 on canvas) */
+    --social-fg-on-fill: #4a4a51;      /* secondary text on the fill track (segments): #68686f falls to 4.27:1 there */
     --social-fg-subtle: #68686f;       /* placeholders and tertiary icons use secondary too (Spaces 14) */
     --social-canvas: #f2f2f4;          /* --bg-canvas: page ground */
     --social-surface: #ffffff;         /* --bg-surface: cards, sheets, menus, inputs */
@@ -186,6 +187,7 @@
     /* Social layout tokens = Spaces v1.2.1 sys tokens (dark). */
     --social-fg: #f2f2f5;
     --social-fg-muted: #a6a6ae;        /* 8.08:1 on canvas, 7.03:1 on cards */
+    --social-fg-on-fill: #a6a6ae;
     --social-fg-subtle: #a6a6ae;
     --social-canvas: #0c0c0e;
     --social-surface: #1c1c1f;
@@ -928,6 +930,7 @@ html.social-app {
     }
     [data-theme="dark"] {
         --social-fg-muted: #c2c2ca;
+        --social-fg-on-fill: #c2c2ca;
         --social-fg-subtle: #c2c2ca;
         --social-border: #4a4a52;
         --social-divider: #4a4a52;
@@ -992,6 +995,10 @@ html .diff-tailwindcss-wrapper[data-theme="dark"] .diff-style-root {
 html .diff-tailwindcss-wrapper[data-theme="dark"] .diff-line-syntax-raw .hljs {
     background: transparent;
 }
+/* Comments on the tinted add / delete rows of the night greys: GitHub's #8b949e falls to 4.45:1 there, secondary grey keeps 5.5:1 */
+html .diff-tailwindcss-wrapper[data-theme="dark"] .diff-line-syntax-raw .hljs-comment,
+html .diff-tailwindcss-wrapper[data-theme="dark"] .diff-line-syntax-raw .hljs-code,
+html .diff-tailwindcss-wrapper[data-theme="dark"] .diff-line-syntax-raw .hljs-formula { color: #a6a6ae; }
 html .diff-tailwindcss-wrapper[data-theme="light"] .diff-style-root {
     --diff-plain-lineNumber-color--: #3c3c43;
     --diff-expand-lineNumber-color--: #3c3c43;

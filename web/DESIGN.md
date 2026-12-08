@@ -1,6 +1,6 @@
 # Matemind Web · Spaces integration notes
 
-Matemind web follows the **Spaces design system v1.2.1**. Spaces is the only source for look and behaviour: colour, type, spacing, radius, layers, motion, copy and accessibility. This file says how Matemind maps onto Spaces, and keeps the Matemind-only parts Spaces does not cover yet: the component list (section 3), the text-fit rules (section 3b) and the shared report pages (section 3c).
+Matemind web follows the **Spaces design system v1.2.2**. Spaces is the only source for look and behaviour: colour, type, spacing, radius, layers, motion, copy and accessibility. This file says how Matemind maps onto Spaces, and keeps the Matemind-only parts Spaces does not cover yet: the component list (section 3), the text-fit rules (section 3b) and the shared report pages (section 3c).
 
 Where this file and Spaces disagree, Spaces wins. Change Spaces first, then this file.
 Live preview of every primitive (light/dark): `bun run dev` then open `/design.html` (`?theme=dark`).
@@ -28,7 +28,8 @@ Single source in the app: `web/src/index.css` (`:root` = light, `[data-theme="da
 
 | Token | Spaces | Light | Dark | Use |
 |---|---|---|---|---|
-| `--social-canvas` | `--bg-canvas` | `#f2f2f4` | `#0c0c0e` | Page ground, columns, chat, bars |
+| `--social-canvas` | `--bg-canvas` | `#f2f2f4` | `#0c0c0e` | Grouped canvas: page ground, list column, nav rail, settings |
+| `--social-reading` | `--bg-reading` | `#ffffff` | `#1c1c1f` | Reading canvas: chat threads (sessions, groups) and their pane header (`.social-reading`) |
 | `--social-surface` | `--bg-surface` | `#ffffff` | `#1c1c1f` | Cards, list groups, bubbles, sheets, menus, inputs |
 | `--social-muted` | `--bg-fill` | ink 7% | white 6% | Pill inputs, segmented track, secondary buttons (translucent: reads on canvas and card) |
 | `--social-hover` | - | ink 4% | white 5% | Row hover / press |
@@ -43,7 +44,7 @@ Single source in the app: `web/src/index.css` (`:root` = light, `[data-theme="da
 | `--social-critical`, `--social-danger` | `--status-critical` | `#c42b3f` | `#ff6b7d` | Error, delete (with octagon) |
 | `--social-info` | `--status-info` | `#1565c0` | `#6aa8ff` | Info (with circle i) |
 | `--social-badge` | - | `#c42b3f` | `#c42b3f` | Count / live fill under white 11px text (5.6:1) |
-| `--social-bar-bg` | `--glass-bar-bg` | canvas 90% | canvas 90% | Header / tab bar over moving content |
+| `--social-bar-bg` | `--glass-bar-bg` | canvas 90% | canvas 90% | Header / tab bar over moving content (reading 90% inside `.social-reading`) |
 | `--shadow-card` | `--shadow-2` | soft | 0.5px edge + drop | Cards |
 
 Spaces tertiary grey (`#8a8a91`) is not used for text under 24px. Status tints for `Badge`: `--app-badge-{info,success,warning,error}-{bg,text}` (text >= 4.5:1 on its tint). Domain tokens stay under `--app-*`: `--app-code-bg`, `--app-diff-*`, `--app-git-*` (git status, Spaces status hues), `--cli-*`, `--app-font-scale`.
@@ -52,7 +53,11 @@ Increased contrast (`prefers-contrast: more`): secondary `#4a4a51` / `#c2c2ca`, 
 
 ### 2.2 Shadows, scrims, illustration colours
 
-Layers follow Spaces 7: **canvas grey + white card + shadow-2**. Cards, list groups and their bubbles carry `--shadow-card`; nothing on the canvas has a border to say "card". Never put a fill (`--social-muted`) box straight on the canvas when it holds secondary text: use a white card. Floating things use `--shadow-float` (menus, popovers, toasts, dialogs), `--shadow-sheet` / `--shadow-panel`. Dim layers: `--scrim-soft` / `--scrim` / `--scrim-strong`.
+Two canvases (Spaces 7, v1.2.2): lists, settings and boards sit on the **grouped canvas** (grey); a chat is read top to bottom, so it sits on the **reading canvas** (`.social-reading`: white, dark `#1c1c1f`). Both can share a screen: list column grey, chat white, a hairline between.
+
+On the reading canvas the desktop composer floats: no band behind it (`FLOATING_COMPOSER_CLASS`), the box is `.social-composer-glass` (surface 88% + blur 28 / saturate 180%, 0.5px inner hairline, `0 8px 24px` shadow; solid under `prefers-reduced-transparency`). It publishes its height as `--composer-h`; a scroll area under it pads by it (`composerPadding()`), fades over the box's top 32px (`.social-composer-edge`) and lifts its jump-to-latest button above it (`aboveComposer()`). Frames inside the thread (report, reply) are transparent.
+
+Layers on the grouped canvas follow Spaces 7: **canvas grey + white card + shadow-2**. Cards, list groups and their bubbles carry `--shadow-card`; nothing on the canvas has a border to say "card". Never put a fill (`--social-muted`) box straight on the canvas when it holds secondary text: use a white card. Floating things use `--shadow-float` (menus, popovers, toasts, dialogs), `--shadow-sheet` / `--shadow-panel`. Dim layers: `--scrim-soft` / `--scrim` / `--scrim-strong`.
 
 Illustration palettes are tokens too: `--orb-<family>-<slot>` (avatar orbs), `--ring-live` / `--ring-pending` (story rings), `--filetype-<ext>`, the gallery `--riso-*` inks. Allowed raw colours: xterm fallbacks in `Terminal/TerminalView.tsx` and the rainbow keyframes of `LazyRainbowText`.
 
@@ -78,7 +83,8 @@ Named sizes only (`web/tailwind.config.ts`, also taught to `cn()` in `lib/utils.
 | `text-caption` | 12 / 16 | caption | Captions, page summary line |
 | `text-footnote` | 13 / 16 | footnote | Section labels, key-values, chips, meta |
 | `text-body` | 15 / 20 | body-sm | Rows, buttons, body (dense desktop lists) |
-| `text-headline` | 16 / 24 | callout | Pane titles, inputs |
+| `text-headline` | 16 / 24 | callout | Inputs, card titles |
+| `text-appbar` | 17 / 24 | headline | The title in every pane / app bar header (`PaneTitle`), 500 |
 | `text-title` | 20 / 24 | title-3 | Page titles |
 | `text-display` | 34 / 40 | display | Showcase hero only |
 
@@ -119,7 +125,9 @@ All in `web/src/components/ui/` unless noted. Business pages compose these; do n
 | `IconButton` | `IconButton.tsx` | Icon-only, `label` **required** (aria + tooltip); `variant` ghost / muted / filled; `size` default 44 / sm 36 / xs 28 (code blocks, attachments, card headers; keeps a 44px hit area). Never shrink it with `h-6`/`h-7`. |
 | `TextField` | `TextField.tsx` | 44px, 16px. `variant` field (bordered, 12px) / pill (borderless address / search bar); `leading`, `trailing`, `invalid`. Textareas: use `DIALOG_INPUT_CLASS` (`RenameSessionDialog.tsx`). |
 | `AutoTextarea` | `AutoTextarea.tsx` | Multi-line field that grows with its text (`minRows`, `maxRows`), dialog-field look. Enter is a new line; submit with a button or `onSubmitKey` (Cmd/Ctrl+Enter). New-task text and edits on a task card. |
-| `FormField`, `FieldHint`, `SelectInput`, `ChoiceChips`, `SegmentedControl` | `FormControls.tsx` | Caption + control + hint; native select skin; single-choice pills; 2-3 option segmented control. |
+| `FormField`, `FieldHint`, `SelectInput`, `ChoiceChips`, `SegmentedControl` | `FormControls.tsx` | Caption + control + hint; native select skin; single-choice pills (a `flex-nowrap overflow-x-auto` row fades at its cut end); segmented control: fill track radius 12, 2px inset, picked segment radius 10, 32px, no shadow, never framed as a card (`scrollable` for many options, e.g. agents). |
+| `ViewTabs` | `ViewTabs.tsx` | Switch between views of the same level (Spaces `.s-tabs`): white 32px pills with shadow-1 and a dot that fills when picked; one row that scrolls sideways. Employee detail sections. |
+| `ScrollRow`, `useScrollEdge` | `ScrollRow.tsx` | A row that scrolls sideways: the end with more content fades over 32px (`.social-scroll-x[data-edge]`). Tags, filters, composer setting chips. |
 | `Chip` | `Chip.tsx` | 32px pill sized by its label (never squeezed), 44px hit area, `selected` = filled. Filters, choices, shortcuts. `size="sm"` (24px, `text-caption`, 44px hit area) for a chip inside a line of text. `tagChipClass()` (`tagChip.ts`) = same look for session tags. |
 | `Badge` | `badge.tsx` | **State** pill (no border): default / solid / info / success / warning / destructive; status variants show their shape icon; `dot`, `live`. Never for actions. |
 | `StatusText`, `StatusIcon` | `StatusText.tsx` | A status word in a line: shape icon + text in the status colour (`tone` positive / caution / critical / info). Use instead of colouring text. |
@@ -167,12 +175,12 @@ A native `<select>` cuts its label: `SelectInput` already shows the chosen optio
 
 ## 3c. Shared report pages
 
-A public report (`/share/r/<token>`) is plain HTML from the hub, not the React app. One look for all of them lives in `hub/src/web/routes/reportTheme.ts`, on the same Spaces values as the app (canvas `#f2f2f4` / `#0c0c0e`, card + shadow-2, radius 24, weights <= 500, fixed line heights, 4px grid): a white document card on a grey ground, a table of contents once there are three `## ` parts, light and dark.
+A public report (`/share/r/<token>`) is plain HTML from the hub, not the React app. One look for all of them lives in `hub/src/web/routes/reportTheme.ts`, on the same Spaces values as the app (reading canvas `#fff` / `#1c1c1f`, weights <= 500, fixed line heights, 4px grid): the document straight on the reading canvas, no card, a table of contents once there are three `## ` parts, light and dark.
 
 - Layout blocks live in `hub/src/web/routes/reportBlocks.ts` (stats, bars, timeline, split, cards, details, decide), plus `> [!NOTE]`-style callouts, auto galleries (images on adjacent lines) and table enhancements. The guide page `/share/r/_kit/guide` shows each one and is the visual test; `/share/r/_kit/guide.md` is what agents read. `report_create` returns layout hints when a report breaks the rules.
 - Markdown reports get the look on their own. A fenced block with the language `decide` (question, `- ` options, `(推荐)` on the suggested one) becomes a decision the reader picks.
 - Every block takes a note. "发回会话" sends all notes and picks to the session that made the report (`POST /api/report-shares/:token/notes`, behind the login; a stopped session is resumed first). It shows only when this browser holds the Matemind web login; everyone else gets "复制给 Claude".
-- `?embed=1` shows the same page inside the app: no grey ground, card, contents or note bar; it posts its height (`matemind-report-height`) and a quoted block (`matemind-report-quote`) to the parent; `?theme=dark|light` follows the app. The "一问一页" chat view (`AssistantChat/TurnPages.tsx`) uses it, so a report looks the same inside and outside the app.
+- `?embed=1` shows the same page inside the app: transparent (`html.embed` and `body`), no contents or note bar, no bottom padding; it posts the document's own height (`matemind-report-height`, the `.doc` bottom; `scrollHeight` never shrinks below the frame) and a quoted block (`matemind-report-quote`) to the parent; `?theme=dark|light` follows the app. The "一问一页" chat view (`AssistantChat/TurnPages.tsx`) uses it, so a report looks the same inside and outside the app.
 - A full HTML page (`html_path`) links `/share/r/_kit/report.css` and `/share/r/_kit/report.js` and puts its content in `<div class="layout"><main class="doc">`. It does not bring its own fonts, colors or layout. The report tools warn the agent when a page skips the kit.
 
 ## 4. Do / don't

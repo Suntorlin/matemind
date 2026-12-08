@@ -45,8 +45,9 @@ const checkoutOpen = TURNS['s-checkout'].find((t) => t.status === 'open')
 
 // ---------- memories ----------
 const memory = (id, text, level, status, extra = {}) => ({
-    id, text, level, scope: 'global', status, reason: null, source: 'user_message', sourceLabel: 'Fix checkout race condition',
-    sessionId: 's-checkout', said: true, support: 3, jev: null, overridden: null, replaces: null, createdAt: NOW - 3 * DAY, updatedAt: NOW - DAY, ...extra,
+    id, text, level, scope: '', status, reason: null, source: 'user_message', sourceLabel: 'Fix checkout race condition',
+    sessionId: 's-checkout', said: true, support: 3, jev: null, overridden: null, replaces: null, employeeId: null, pinned: false, tags: [], version: 1,
+    createdAt: NOW - 3 * DAY, updatedAt: NOW - DAY, ...extra,
 })
 const MEMORY = {
     memories: [
@@ -59,6 +60,8 @@ const MEMORY = {
     links: [{ fromId: 'mem-3', toId: 'mem-2', createdAt: NOW - DAY }],
     recent: [{ id: 'ev-1', memoryId: 'mem-4', action: 'proposed', text: 'Release day is Thursday; freeze merges on Wednesday evening.', reason: null, source: 'propose', sourceLabel: 'Update API docs for v2 endpoints', costUsd: 0, createdAt: NOW - 2 * HOUR }],
     trial: { 'mem-5': { recent: 1, lastAt: NOW - 2 * MIN } },
+    // The memory detail reads merges[id]: without this map, opening any memory crashed the page.
+    merges: {},
     stats: { addedToday: 2, skippedToday: 5, skippedReasons: { 'one-off task': 3, duplicate: 2 }, judged: 7, corrected: 0, costTodayUsd: 0 },
     settings: { mode: 'record', projects: ['acme-web', 'billing-api'], jevReady: true, knownProjects: [{ name: 'acme-web', path: `${HOME}/code/acme-web`, sessions: 8 }, { name: 'billing-api', path: `${HOME}/code/billing-api`, sessions: 5 }] },
 }
@@ -428,6 +431,12 @@ function handleMutation(method: string, url: URL, body: any) {
     if ((m = p.match(/^\/api\/memories\/([^/]+)\/(confirm|dismiss)$/))) {
         const item = MEMORY.memories.find((x) => x.id === m[1])
         if (item) item.status = m[2] === 'confirm' ? 'active' : 'archived'
+        emit({ type: 'memories-updated' })
+        return json({ memory: item })
+    }
+    if ((m = p.match(/^\/api\/memories\/([^/]+)$/)) && method === 'PATCH') {
+        const item = MEMORY.memories.find((x) => x.id === m[1])
+        if (item) Object.assign(item, body ?? {}, { updatedAt: Date.now() })
         emit({ type: 'memories-updated' })
         return json({ memory: item })
     }

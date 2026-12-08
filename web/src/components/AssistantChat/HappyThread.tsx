@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { HIT_AREA_CLASS } from '@/components/AssistantChat/hitArea'
 import { JumpToLatestButton } from '@/components/AssistantChat/JumpToLatestButton'
+import { composerPadding } from '@/components/AssistantChat/floatingComposer'
 import { useSessionViewportScroll } from '@/components/AssistantChat/useSessionViewportScroll'
 import { useNestedScrollPassthrough } from '@/components/AssistantChat/useNestedScrollPassthrough'
 import { Spinner } from '@/components/Spinner'
@@ -342,10 +343,11 @@ export function HappyThread(props: {
                         className={cn(
                             'min-h-0 min-w-0 w-full flex-1 overflow-y-auto overflow-x-hidden',
                             // The zoom makes the chat focusable for its keyboard shortcuts; no focus ring around the whole chat.
+                            'social-composer-edge',
                             isSocial ? 'social-chat outline-none' : ''
                         )}
                     >
-                        <div ref={contentRef} className={`mx-auto w-full max-w-content min-w-0 ${isSocial ? 'px-4 pb-5 pt-4' : isCompact ? 'p-2' : 'p-3'}`}>
+                        <div ref={contentRef} className={`mx-auto w-full max-w-content min-w-0 ${isSocial ? 'px-4 pt-4' : isCompact ? 'px-2 pt-2' : 'px-3 pt-3'}`} style={composerPadding(isSocial ? '1.25rem' : isCompact ? '0.5rem' : '0.75rem')}>
                             {showSkeleton ? (
                                 <MessageSkeleton />
                             ) : (
@@ -372,7 +374,6 @@ export function HappyThread(props: {
                         count={props.pendingCount}
                         show={showJumpToLatest}
                         onClick={scrollToBottom}
-                        raised={!isSocial}
                     />
                     <ChatZoomBar />
                 </ThreadPrimitive.Root>

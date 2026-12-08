@@ -1,7 +1,7 @@
 /**
  * The one look of every Matemind report: the markdown share page uses it, and a full HTML page links it from
- * /share/r/_kit/report.css and /share/r/_kit/report.js. A page is a white document card on a grey ground, with a
- * table of contents beside it once it has three sections. Every block takes a note; the reader copies the
+ * /share/r/_kit/report.css and /share/r/_kit/report.js. A page sits on the reading canvas (Spaces 7, v1.2.2: white,
+ * dark #1c1c1f; no card), with a table of contents beside it once it has three sections. Every block takes a note; the reader copies the
  * notes and the picked decisions back to the agent in one go.
  */
 
@@ -11,20 +11,20 @@ export const REPORT_KIT_JS_PATH = '/share/r/_kit/report.js'
 // Keep this CSS ASCII: the bundler writes other characters of a String.raw template as \u escapes, which CSS reads wrong.
 export const REPORT_CSS = String.raw`
 :root{color-scheme:light dark;
---bg:#f4f4f5;--card:#fff;--fg:#09090b;--fg2:#3f3f46;--muted:#71717a;--line:#e4e4e7;--line2:#f0f0f2;
---soft:#f4f4f5;--soft2:#f4f4f5;--hover:#f8f8f9;--code:#f4f4f5;
+--bg:#fff;--card:#fff;--fg:#111114;--fg2:#3c3c43;--muted:#68686f;--line:#e4e4e9;--line2:#f0f0f2;
+--soft:#efeff3;--soft2:#efeff3;--hover:#f8f8f9;--code:#efeff3;
 --hint-bg:#fff8e1;--hint-fg:#5b4a14;--note:#fff1b8;--mark:#fff6d6;--accent:#ffd166;
 --ok-bg:#cdebd8;--ok-fg:#0b5a2f;--warn-bg:#fdecc8;--warn-fg:#8a5a00;--bad-bg:#fde2e4;--bad-fg:#b4232c;--info-bg:#e3ecff;--info-fg:#1f4fbf;
 --pri-bg:#18181b;--pri-fg:#fafafa;--shadow:none}
 @media (prefers-color-scheme:dark){:root:not([data-theme=light]){
---bg:#09090b;--card:#141416;--fg:#fafafa;--fg2:#d4d4d8;--muted:#a1a1aa;--line:#27272a;--line2:#1c1c1f;
---soft:#1c1c1f;--soft2:#27272a;--hover:#1c1c1f;--code:#1c1c1f;
+--bg:#1c1c1f;--card:#1c1c1f;--fg:#f2f2f5;--fg2:#d4d4da;--muted:#a6a6ae;--line:#34343a;--line2:#2a2a2f;
+--soft:#2a2a2f;--soft2:#34343a;--hover:#2a2a2f;--code:#2a2a2f;
 --hint-bg:#2d2614;--hint-fg:#f3dc9b;--note:#3a3216;--mark:#2b2614;--accent:#c9a23f;
 --ok-bg:#163a26;--ok-fg:#8fe0b0;--warn-bg:#3a2c10;--warn-fg:#f4c46a;--bad-bg:#3d1a1d;--bad-fg:#ff9aa1;--info-bg:#18264a;--info-fg:#9cb8ff;
 --pri-bg:#fafafa;--pri-fg:#09090b;--shadow:none}}
 :root[data-theme=dark]{
---bg:#09090b;--card:#141416;--fg:#fafafa;--fg2:#d4d4d8;--muted:#a1a1aa;--line:#27272a;--line2:#1c1c1f;
---soft:#1c1c1f;--soft2:#27272a;--hover:#1c1c1f;--code:#1c1c1f;
+--bg:#1c1c1f;--card:#1c1c1f;--fg:#f2f2f5;--fg2:#d4d4da;--muted:#a6a6ae;--line:#34343a;--line2:#2a2a2f;
+--soft:#2a2a2f;--soft2:#34343a;--hover:#2a2a2f;--code:#2a2a2f;
 --hint-bg:#2d2614;--hint-fg:#f3dc9b;--note:#3a3216;--mark:#2b2614;--accent:#c9a23f;
 --ok-bg:#163a26;--ok-fg:#8fe0b0;--warn-bg:#3a2c10;--warn-fg:#f4c46a;--bad-bg:#3d1a1d;--bad-fg:#ff9aa1;--info-bg:#18264a;--info-fg:#9cb8ff;
 --pri-bg:#fafafa;--pri-fg:#09090b;--shadow:none}
@@ -34,15 +34,16 @@ a{color:inherit;text-decoration-color:var(--muted);text-underline-offset:2px}
 .layout{max-width:900px;margin:0 auto;padding:40px 24px 120px}
 .layout.has-toc{max-width:1240px;display:grid;grid-template-columns:220px minmax(0,1fr);gap:32px}
 nav.toc{position:sticky;top:24px;align-self:start;font-size:13px;max-height:calc(100vh - 48px);overflow:auto}
-nav.toc a{display:block;color:var(--muted);text-decoration:none;padding:4px 10px;border-radius:8px}
+nav.toc a{display:block;color:var(--muted);text-decoration:none;padding:12px 10px;line-height:20px;border-radius:8px}
 nav.toc a:hover,nav.toc a.on{background:var(--soft2);color:var(--fg)}
-nav.toc .cnt{float:right;background:var(--accent);color:#111114;border-radius:999px;padding:0 6px;font-size:12px}
-.doc{background:var(--card);border-radius:16px;box-shadow:var(--shadow);padding:40px 48px;min-width:0}
-h1{font-weight:600;font-size:20px;line-height:1.5;letter-spacing:0;margin:0 0 12px}
-h2{font-weight:600;font-size:16px;letter-spacing:0;margin:48px 0 8px;padding-top:8px;border-top:1px solid var(--line2)}
-h3{font-weight:600;font-size:16px;margin:28px 0 6px}
-h4,h5,h6{font-weight:600;font-size:15px;margin:20px 0 4px;color:var(--fg2)}
-p{margin:8px 0}ul,ol{margin:8px 0;padding-left:22px}li{margin:3px 0}
+nav.toc .cnt{float:right;background:var(--accent);color:#111114;border-radius:999px;padding:0 8px;font-size:12px;line-height:20px}
+/* reading canvas: the document is the page itself, not a card on a ground */
+.doc{background:none;border-radius:0;box-shadow:none;padding:40px 48px;min-width:0}
+h1{font-weight:400;font-size:20px;line-height:32px;letter-spacing:0;margin:0 0 12px}
+h2{font-weight:500;font-size:16px;letter-spacing:0;margin:48px 0 8px;padding-top:8px;border-top:1px solid var(--line2);line-height:24px}
+h3{font-weight:500;font-size:16px;margin:28px 0 8px;line-height:24px}
+h4,h5,h6{font-weight:500;font-size:15px;margin:20px 0 4px;color:var(--fg2);line-height:24px}
+p{margin:8px 0}ul,ol{margin:8px 0;padding-left:24px}li{margin:4px 0}
 hr{border:0;border-top:1px solid var(--line2);margin:32px 0}
 strong,b{font-weight:600}
 code{font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--code);border-radius:8px;padding:1px 5px}
@@ -157,6 +158,7 @@ pre:hover .copy,.copy:focus{opacity:1}
 .blk.has-c{background:var(--mark);box-shadow:-4px 0 0 var(--accent)}
 tr.blk.has-c td:first-child{box-shadow:inset 4px 0 0 var(--accent)}
 .cbtn{position:absolute;right:-36px;top:2px;width:28px;height:28px;border-radius:50%;border:0;background:var(--pri-bg);color:var(--pri-fg);font-size:15px;cursor:pointer;opacity:0;transition:opacity .15s;display:grid;place-items:center;z-index:2}
+.cbtn::after{content:'';position:absolute;inset:-8px;border-radius:50%}
 .blk:hover>.cbtn,.cbtn:focus{opacity:1}
 td.cbtd{width:0;min-width:0;padding:0;border:0;position:relative}
 tr.blk .cbtn{right:-34px}
@@ -205,10 +207,9 @@ tr.nrow td{border-top:0;padding:0 0 6px}
 @media (hover:none) and (max-width:900px){.doc{padding:22px 16px 24px}.tw{margin-right:0;padding-right:0}}
 
 /* embedded in the app (?embed=1): no ground, card, contents or note bar; the app frames it */
-html.embed{--card:#fff}html.embed[data-theme=dark]{--card:#09090b}
-@media (prefers-color-scheme:dark){html.embed:not([data-theme=light]){--card:#09090b}}
-html.embed body{background:var(--card)}
-html.embed .layout,html.embed .layout.has-toc{display:block;max-width:none;padding:0 16px 24px}
+/* transparent: the page shows the app's reading canvas through the frame, so no second ground shows (Spaces 7) */
+html.embed,html.embed body{background:transparent}
+html.embed .layout,html.embed .layout.has-toc{display:block;max-width:none;padding:0 16px}
 html.embed nav.toc{display:none}
 /* inside the app: the frame grows with the page, and like the app it shows no scrollbars; tables and code still scroll sideways */
 html.embed,html.embed *{scrollbar-width:none}
@@ -250,8 +251,9 @@ if(EMBED)Array.prototype.forEach.call(document.querySelectorAll('a[href^="#"]'),
 var doc=document.querySelector('.doc');if(!doc)return;
 // the app sizes its frame to the page and takes quotes into its composer
 function toApp(msg){try{parent.postMessage(msg,'*')}catch(e){}}
-if(EMBED){var postH=function(){toApp({type:'matemind-report-height',h:Math.ceil(document.documentElement.scrollHeight)})};
-  if(window.ResizeObserver)new ResizeObserver(postH).observe(document.body);window.addEventListener('load',postH);postH();
+if(EMBED){var lastH=0,postH=function(){var h=Math.ceil(doc.getBoundingClientRect().bottom+(window.scrollY||0));if(h>0&&h!==lastH){lastH=h;toApp({type:'matemind-report-height',h:h})}};
+  // the document's own bottom: documentElement.scrollHeight never drops below the frame, so a short reply kept a blank tail
+  if(window.ResizeObserver)new ResizeObserver(postH).observe(doc);window.addEventListener('load',postH);postH();
   // the frame holds the wheel and the keys: pass sideways swipes and arrow keys to the app, which flips pages
   if(!window.__matemindFrameBridge){window.__matemindFrameBridge=1;
   var sideScroll=function(el,dx){for(;el&&el!==document.body&&el.nodeType===1;el=el.parentElement){if(el.scrollWidth>el.clientWidth+1){var ox=getComputedStyle(el).overflowX;if((ox==='auto'||ox==='scroll')&&(dx<0?el.scrollLeft>0:el.scrollLeft+el.clientWidth<el.scrollWidth-1))return true}}return false};
@@ -552,7 +554,8 @@ render();
 export const EMBED_PAGE_JS = String.raw`(function(){
 function toApp(m){try{parent.postMessage(m,'*')}catch(e){}}
 var st=document.createElement('style');st.textContent='html,html *{scrollbar-width:none}html ::-webkit-scrollbar{display:none;width:0;height:0}html{overflow-y:hidden}';(document.head||document.documentElement).appendChild(st);
-var last=0;function postH(){var h=Math.min(200000,Math.ceil(document.documentElement.scrollHeight));if(Math.abs(h-last)>1){last=h;toApp({type:'matemind-report-height',h:h})}}
+var last=0;function contentH(){var b=document.body;if(!b)return document.documentElement.scrollHeight;var cs=getComputedStyle(b);return b.getBoundingClientRect().bottom+(window.scrollY||0)+(parseFloat(cs.marginBottom)||0)}
+function postH(){var h=Math.min(200000,Math.ceil(contentH()));if(h>0&&Math.abs(h-last)>1){last=h;toApp({type:'matemind-report-height',h:h})}}
 if(window.ResizeObserver){var ro=new ResizeObserver(postH);ro.observe(document.documentElement);if(document.body)ro.observe(document.body)}
 window.addEventListener('load',postH);document.addEventListener('DOMContentLoaded',postH);postH();
 Array.prototype.forEach.call(document.images||[],function(im){if(!im.complete)im.addEventListener('load',postH)});

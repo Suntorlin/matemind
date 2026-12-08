@@ -11,6 +11,7 @@ import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { HIT_AREA_CLASS } from '@/components/AssistantChat/hitArea'
 import { JumpToLatestButton } from '@/components/AssistantChat/JumpToLatestButton'
+import { composerPadding } from '@/components/AssistantChat/floatingComposer'
 import { useTranslation } from '@/lib/use-translation'
 
 type CliThreadProps = {
@@ -77,7 +78,8 @@ export const CliThread = memo(function CliThread(props: CliThreadProps) {
             <div className="relative flex min-h-0 flex-1 flex-col">
                 <div
                     ref={scrollRef}
-                    className="cli-thread flex-1 overflow-y-auto px-4 py-3"
+                    className="cli-thread social-composer-edge flex-1 overflow-y-auto px-4 py-3"
+                    style={composerPadding('0.75rem')}
                 >
                     <div className="mx-auto max-w-content space-y-1">
                         {(props.hasMoreMessages || props.isLoadingMoreMessages) && (
@@ -113,7 +115,6 @@ export const CliThread = memo(function CliThread(props: CliThreadProps) {
                     </div>
                 </div>
                 <JumpToLatestButton
-                    raised
                     count={props.pendingCount}
                     show={showJumpToLatest}
                     onClick={scrollToBottom}

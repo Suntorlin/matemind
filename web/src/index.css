@@ -113,9 +113,11 @@
     /* Social layout tokens = Spaces v1.2.1 sys tokens (light). Canvas grey + white cards + shadow-2. */
     --social-fg: #111114;              /* --fg-primary */
     --social-fg-muted: #68686f;        /* --fg-secondary: meta, values, times (4.95:1 on canvas) */
+    --social-fg-on-fill: #4a4a51;      /* secondary text on the fill track (segments): #68686f falls to 4.27:1 there */
     --social-fg-subtle: #68686f;       /* placeholders and tertiary icons use secondary too (Spaces 14) */
     --social-canvas: #f2f2f4;          /* --bg-canvas: page ground */
     --social-surface: #ffffff;         /* --bg-surface: cards, sheets, menus, inputs */
+    --social-reading: #ffffff;         /* --bg-reading: reading canvas: chat threads, reports (Spaces 7, v1.2.2) */
     --social-muted: rgba(17, 17, 20, 0.07);   /* --bg-fill: pill inputs, segmented track, secondary buttons */
     --social-hover: rgba(17, 17, 20, 0.04);   /* row hover / press */
     --social-selected: #ffffff;        /* the open row in a list on the canvas: a white card, secondary text keeps 4.95:1 */
@@ -150,8 +152,8 @@
     --shadow-sheet: 0 -8px 40px rgba(0, 0, 0, 0.5);
     --shadow-panel: -16px 0 48px rgba(0, 0, 0, 0.4);
     /* Primary colors - override fallbacks for non-Telegram browsers */
-    --app-code-bg: #111113;
-    --app-inline-code-bg: #1f1f23;
+    --app-code-bg: #232327;             /* night grey, one step above the reading canvas #1c1c1f */
+    --app-inline-code-bg: #2a2a2f;       /* night-100: still visible on the reading canvas #1c1c1f */
 
     /* Diff colors (dark) - from matemind-app */
     --app-diff-added-bg: #0d2e1f;
@@ -185,9 +187,11 @@
     /* Social layout tokens = Spaces v1.2.1 sys tokens (dark). */
     --social-fg: #f2f2f5;
     --social-fg-muted: #a6a6ae;        /* 8.08:1 on canvas, 7.03:1 on cards */
+    --social-fg-on-fill: #a6a6ae;
     --social-fg-subtle: #a6a6ae;
     --social-canvas: #0c0c0e;
     --social-surface: #1c1c1f;
+    --social-reading: #1c1c1f;
     --social-muted: rgba(255, 255, 255, 0.06);
     --social-hover: rgba(255, 255, 255, 0.05);
     --social-selected: rgba(255, 255, 255, 0.06);
@@ -299,8 +303,8 @@ th {
     margin: 0;
     padding: 0.5rem;
     background-color: transparent !important;
-    font-size: 0.8rem;
-    line-height: 1.45;
+    font-size: 0.75rem;
+    line-height: 1.25rem;
     overflow-x: auto;
     max-width: 100%;
 }
@@ -524,8 +528,71 @@ html.social-app {
     backdrop-filter: saturate(180%) blur(20px);
 }
 
-.social-chat {
-    background: var(--social-canvas);
+/* Reading canvas (Spaces 7, v1.2.2): a chat is read top to bottom, so it sits on --bg-reading, not on the grouped
+   grey canvas. Bars over it are the reading colour at 90%, so no grey band crosses the thread. */
+.social-reading {
+    background: var(--social-reading);
+    --social-bar-bg: color-mix(in srgb, var(--social-reading) 90%, transparent);
+}
+
+/* The composer floats over the thread (desktop). It sets --composer-h on the chat column; a scroll area under it
+   fades out over the composer's top 32px (Spaces .s-scroll-edge, bottom edge) and nothing shows further down. */
+.social-composer-edge {
+    -webkit-mask-image: linear-gradient(to top, transparent calc(var(--composer-h, 0px) - 2rem), #000 var(--composer-h, 0px));
+    mask-image: linear-gradient(to top, transparent calc(var(--composer-h, 0px) - 2rem), #000 var(--composer-h, 0px));
+}
+
+/* A row that scrolls sideways (ScrollRow / useScrollEdge): the end with more content fades over 32px
+   (Spaces .s-scroll-edge, horizontal). data-edge is kept up to date by the hook. */
+.social-scroll-x[data-edge="end"] {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+}
+
+.social-scroll-x[data-edge="start"] {
+    -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 2rem), transparent);
+    mask-image: linear-gradient(to left, #000 calc(100% - 2rem), transparent);
+}
+
+.social-scroll-x[data-edge="both"] {
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
+}
+
+/* View tabs (Spaces .s-tabs): white pills with a shadow-1, a dot that fills when picked. */
+.social-tab::before {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--social-control-border);
+    transition: background-color var(--motion-fast, 150ms);
+}
+
+.social-tab[aria-selected="true"]::before {
+    background: var(--social-info);
+}
+
+/* The picked segment of a SegmentedControl: the surface in light; in dark a step above the fill track
+   (night-200), so it reads as raised, not as a hole. */
+.social-segment-on {
+    background: var(--social-surface);
+}
+
+[data-theme="dark"] .social-segment-on {
+    background: #34343a;
+}
+
+/* Floating composer on the reading canvas: surface 88% + glass blur, 0.5px inner hairline, a soft drop shadow. */
+.social-composer-glass {
+    background: color-mix(in srgb, var(--social-surface) 88%, transparent);
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    backdrop-filter: blur(28px) saturate(180%);
+    box-shadow: inset 0 0 0 0.5px rgba(17, 17, 20, 0.1), 0 8px 24px rgba(17, 17, 20, 0.12);
+}
+
+[data-theme="dark"] .social-composer-glass {
+    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 8px 24px rgba(0, 0, 0, 0.5);
 }
 
 /* Their bubble is a small white card on the canvas (Spaces 7: canvas grey + white surface, no border). */
@@ -549,7 +616,7 @@ html.social-app {
     color: inherit;
 }
 
-/* Chat text sized for phones: 15px body, roomy line height, compact headings. */
+/* Chat text sized for phones: 15px body on a fixed 24px line (Spaces 3: line heights are multiples of 4), compact headings. */
 .social-chat .aui-md {
     font-size: 0.9375rem;
     line-height: 1.5rem;  /* 15 / 24 */
@@ -863,6 +930,7 @@ html.social-app {
     }
     [data-theme="dark"] {
         --social-fg-muted: #c2c2ca;
+        --social-fg-on-fill: #c2c2ca;
         --social-fg-subtle: #c2c2ca;
         --social-border: #4a4a52;
         --social-divider: #4a4a52;
@@ -877,6 +945,12 @@ html.social-app {
 @media (prefers-reduced-transparency: reduce) {
     :root:not([data-theme="dark"]) { --social-bar-bg: #f2f2f4; }
     [data-theme="dark"] { --social-bar-bg: #0c0c0e; }
+    .social-reading { --social-bar-bg: var(--social-reading); }
+    .social-composer-glass {
+        background: var(--social-surface);
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
 }
 
 /* Reduced motion: loops stop and show their resting state; moves become near-instant. */
@@ -899,6 +973,32 @@ html .diff-tailwindcss-wrapper[data-theme] .diff-style-root {
     --diff-plain-lineNumber-color--: var(--social-fg-muted);
     --diff-expand-lineNumber-color--: var(--social-fg-muted);
 }
+/* Dark diff and code on the Spaces night greys, not GitHub's blue-grey (#0d1117 / #161b22): code #1c1c1f, gutters and
+   folded lines #232327, added / removed rows tinted from the status hues. */
+html .diff-tailwindcss-wrapper[data-theme="dark"] .diff-style-root {
+    --diff-border--: rgba(255, 255, 255, 0.09);
+    --diff-plain-content--: #1c1c1f;
+    --diff-expand-content--: #232327;
+    --diff-plain-lineNumber--: #232327;
+    --diff-expand-lineNumber--: #232327;
+    --diff-empty-content--: #232327;
+    --diff-hunk-content--: #232327;
+    --diff-hunk-lineNumber--: #2a2a2f;
+    --diff-hunk-content-color--: var(--social-fg-muted);
+    --diff-add-content--: color-mix(in srgb, #3ecf86 12%, #1c1c1f);
+    --diff-add-lineNumber--: color-mix(in srgb, #3ecf86 20%, #1c1c1f);
+    --diff-add-content-highlight--: color-mix(in srgb, #3ecf86 28%, #1c1c1f);
+    --diff-del-content--: color-mix(in srgb, #ff6b7d 12%, #1c1c1f);
+    --diff-del-lineNumber--: color-mix(in srgb, #ff6b7d 20%, #1c1c1f);
+    --diff-del-content-highlight--: color-mix(in srgb, #ff6b7d 28%, #1c1c1f);
+}
+html .diff-tailwindcss-wrapper[data-theme="dark"] .diff-line-syntax-raw .hljs {
+    background: transparent;
+}
+/* Comments on the tinted add / delete rows of the night greys: GitHub's #8b949e falls to 4.45:1 there, secondary grey keeps 5.5:1 */
+html .diff-tailwindcss-wrapper[data-theme="dark"] .diff-line-syntax-raw .hljs-comment,
+html .diff-tailwindcss-wrapper[data-theme="dark"] .diff-line-syntax-raw .hljs-code,
+html .diff-tailwindcss-wrapper[data-theme="dark"] .diff-line-syntax-raw .hljs-formula { color: #a6a6ae; }
 html .diff-tailwindcss-wrapper[data-theme="light"] .diff-style-root {
     --diff-plain-lineNumber-color--: #3c3c43;
     --diff-expand-lineNumber-color--: #3c3c43;

@@ -217,7 +217,6 @@ export function CreateLoopModal({ open, onClose, onSubmit, sessions }: CreateLoo
 
                 <SheetSection title={t('loops.create.notify')}>
                     <SegmentedControl
-                        framed={false}
                         label={t('loops.create.notify')}
                         value={userPreference}
                         options={PREFERENCES.map((preference) => ({ value: preference, label: t(`loops.create.notify.${preference}`) }))}

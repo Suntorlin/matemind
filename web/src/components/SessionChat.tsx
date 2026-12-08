@@ -1407,7 +1407,7 @@ export function SessionChat(props: {
 
     return (
         <PreviewLinkContext.Provider value={experimentalSettings.previewEnabled ? openLinkInPreview : null}>
-            <div className="flex h-full flex-col">
+            <div className="social-reading flex h-full flex-col">
                 <SessionHeader
                     session={props.session}
                     onBack={props.onBack}

@@ -15,6 +15,7 @@ export default {
                 footnote: ['0.8125rem', { lineHeight: '1rem' }],     // 13 / 16
                 body: ['0.9375rem', { lineHeight: '1.25rem' }],      // 15 / 20  (Spaces body-sm; dense desktop lists)
                 headline: ['1rem', { lineHeight: '1.5rem' }],        // 16 / 24
+                appbar: ['1.0625rem', { lineHeight: '1.5rem' }],     // 17 / 24  (Spaces headline: the title in a pane / app bar)
                 title: ['1.25rem', { lineHeight: '1.5rem' }],        // 20 / 24  (Spaces title-3)
                 display: ['2.125rem', { lineHeight: '2.5rem' }]      // 34 / 40
             },

@@ -1,11 +1,20 @@
 import type { AgentType } from './types'
-import { ChoiceChips } from '@/components/ui/FormControls'
+import { SegmentedControl } from '@/components/ui/FormControls'
 import { useTranslation } from '@/lib/use-translation'
 import { Section } from './Section'
 
-const AGENTS: ReadonlyArray<{ value: AgentType; label: string }> = (['claude', 'codex', 'cursor', 'gemini', 'opencode'] as const)
-    .map((agent) => ({ value: agent, label: agent }))
+const AGENT_NAMES: Record<AgentType, string> = {
+    claude: 'Claude',
+    codex: 'Codex',
+    cursor: 'Cursor',
+    gemini: 'Gemini',
+    opencode: 'OpenCode'
+}
 
+const AGENTS: ReadonlyArray<{ value: AgentType; label: string }> = (['claude', 'codex', 'cursor', 'gemini', 'opencode'] as const)
+    .map((agent) => ({ value: agent, label: AGENT_NAMES[agent] }))
+
+/** One agent of several: a segmented control (a choice, not a filter); it scrolls sideways when the names do not fit. */
 export function AgentSelector(props: {
     agent: AgentType
     isDisabled: boolean
@@ -15,13 +24,12 @@ export function AgentSelector(props: {
 
     return (
         <Section title={t('newSession.agent')}>
-            <ChoiceChips
+            <SegmentedControl
                 label={t('newSession.agent')}
                 value={props.agent}
                 options={AGENTS}
                 disabled={props.isDisabled}
-                className="-mx-4 flex-nowrap gap-2 overflow-x-auto px-4 [scrollbar-width:none]"
-                optionClassName="shrink-0 capitalize"
+                scrollable
                 onChange={props.onAgentChange}
             />
         </Section>

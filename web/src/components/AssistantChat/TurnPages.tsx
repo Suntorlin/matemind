@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Swiper, SwiperSlide } from 'swiper/react'
+import { ScrollRow } from '@/components/ui/ScrollRow'
 import type { Swiper as SwiperInstance } from 'swiper'
 import 'swiper/css'
 import { createDragDriver, GLIDE_EASE, glideMs } from '@/components/AssistantChat/pagerDrag'
@@ -16,6 +17,7 @@ import { AutoTextarea } from '@/components/ui/AutoTextarea'
 import { Button } from '@/components/ui/button'
 import { BriefFullMarkdownContent } from '@/components/AssistantChat/BriefFullMarkdownContent'
 import { Spinner } from '@/components/Spinner'
+import { composerPadding } from '@/components/AssistantChat/floatingComposer'
 import { Chip } from '@/components/ui/Chip'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { FitText } from '@/components/ui/FitText'
@@ -209,13 +211,13 @@ function TurnPage(props: { turn: ConversationTurn; running: boolean; picked: num
                     </button>
                 </div>
                 {tokens.length > 1 && !running ? (
-                    <div className="mt-3 flex gap-2 overflow-x-auto">
+                    <ScrollRow className="mt-3 gap-2">
                         {tokens.map((tok, index) => (
                             <Chip key={tok} selected={index === shown?.index} onClick={() => props.onPick(index)}>
                                 {t('turnPages.report', { n: index + 1 })}
                             </Chip>
                         ))}
-                    </div>
+                    </ScrollRow>
                 ) : null}
             </div>
             {running ? (
@@ -793,7 +795,8 @@ export function TurnPages(props: {
                                 data-turn-id={turn.id}
                                 aria-label={t('turnPages.pageLabel', { n: index + 1 })}
                                 onScroll={(event) => { if (index === current) setReadTop(event.currentTarget.scrollTop) }}
-                                className="relative h-full w-full overflow-y-auto overscroll-y-contain"
+                                className={`relative h-full w-full overflow-y-auto overscroll-y-contain ${hasNotes ? '' : 'social-composer-edge'}`}
+                                style={hasNotes ? undefined : composerPadding()}
                             >
                                 {Math.abs(index - current) <= 1 || (notesByTurn[turn.id]?.count ?? 0) > 0 || (notesByTurn[turn.id]?.picked ?? 0) > 0
                                     ? <TurnPage turn={turn} running={isTurnRunning(turn, index, turns.length, props.thinking)} picked={pickedByTurn[turn.id]} onPick={(pick) => setPickedByTurn((prev) => ({ ...prev, [turn.id]: pick }))} onOpenProcess={() => setProcessIndex(index)} hubUrl={hubUrl} />
@@ -805,7 +808,7 @@ export function TurnPages(props: {
             </div>
 
             {hasNotes && pageNotes ? (
-                <div className="flex shrink-0 items-center gap-2 border-t border-[var(--social-divider)] px-4 py-2">
+                <div className="flex shrink-0 items-center gap-2 border-t border-[var(--social-divider)] px-4 py-2" style={{ marginBottom: 'var(--composer-h, 0px)' }}>
                     <span className="min-w-0 flex-1 text-footnote text-[var(--social-fg-muted)]">
                         {pageNotes.decisions > 0
                             ? t('turnPages.notesWithPicks', { count: pageNotes.count, picked: pageNotes.picked, decisions: pageNotes.decisions })
@@ -884,10 +887,10 @@ export function TurnPages(props: {
 
             <BottomSheet open={props.listOpen} onOpenChange={props.onListOpenChange} title={t('turnPages.list')}>
                 {/* The counts sit in the filters themselves: one row, no separate summary line. */}
-                <div className="flex gap-2 overflow-x-auto px-4 pb-3">
+                <ScrollRow className="gap-2 px-4 pb-3">
                     <Chip selected={!onlyReports} onClick={() => setOnlyReports(false)}>{t('turnPages.filter.all', { n: turns.length })}</Chip>
                     <Chip selected={onlyReports} onClick={() => setOnlyReports(true)}>{t('turnPages.filter.reports', { n: reportCount })}</Chip>
-                </div>
+                </ScrollRow>
                 {/* One line per turn: number, question, report mark, time. The current turn has a fill, not a check. */}
                 <div className="px-2 pb-4">
                     {listed.map(({ turn, index }) => {

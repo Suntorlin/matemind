@@ -374,7 +374,6 @@ export function SessionHeader(props: {
             {props.onViewModeChange ? (
                 <SheetSection title={t('mobile.chat.view')}>
                     <SegmentedControl
-                        framed={false}
                         label={t('mobile.chat.view')}
                         value={props.viewMode ?? 'normal'}
                         options={viewModes}
@@ -389,7 +388,6 @@ export function SessionHeader(props: {
             {props.zoomController ? (
                 <SheetSection title={<span className="inline-flex items-center gap-2">{t('chat.zoom.label')}<InfoTip text={t('chat.zoom.hint')} /></span>}>
                     <SegmentedControl
-                        framed={false}
                         label={t('chat.zoom.label')}
                         value={String(zoomLevel)}
                         options={zoomLevels}
@@ -526,6 +524,7 @@ export function SessionHeader(props: {
         return (
             <>
                 <DesktopPaneHeader
+                    reading
                     avatar={<SessionAvatar session={session} size={36} ring={avatarRing} muted={!session.active} />}
                     title={title}
                     titleCandidates={titleCandidates}

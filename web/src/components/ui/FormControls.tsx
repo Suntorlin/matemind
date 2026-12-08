@@ -5,6 +5,7 @@ import { Chip } from '@/components/ui/Chip'
 import { cn } from '@/lib/utils'
 import { ChevronDownIcon } from '@/components/mobile/icons'
 import { FitLine, FitText } from './FitText'
+import { ScrollRow, useScrollEdge } from './ScrollRow'
 
 const CAPTION_CLASS = 'px-1 text-caption font-semibold text-[var(--social-fg-muted)]'
 
@@ -88,8 +89,11 @@ export function ChoiceChips<T extends string>(props: {
     className?: string
     onChange: (value: T) => void
 }) {
+    // A single-row variant (`flex-nowrap overflow-x-auto`) fades at the cut end; a wrapping one never overflows.
+    const rowRef = useRef<HTMLDivElement | null>(null)
+    useScrollEdge(rowRef)
     return (
-        <div role="radiogroup" aria-label={props.label} className={cn('flex flex-wrap gap-x-2 gap-y-3', props.className)}>
+        <div ref={rowRef} role="radiogroup" aria-label={props.label} className={cn('social-scroll-x flex flex-wrap gap-x-2 gap-y-3', props.className)}>
             {props.options.map((option) => {
                 const selected = option.value === props.value
                 return (
@@ -112,19 +116,22 @@ export function ChoiceChips<T extends string>(props: {
 }
 
 /**
- * iOS-style segmented control for two or three options. Framed by default; pass framed={false}
- * inside a SheetSection, which already draws the frame.
+ * Segmented control for two or three options (Spaces .s-tabs geometry): a fill track, radius 12, 2px inset; the
+ * picked segment is radius 10 (concentric: 12 - 2), 32px high, no shadow, and lighter than the track in dark too.
+ * Never framed as a card. Each segment keeps a 44px hit area.
  */
 export function SegmentedControl<T extends string>(props: {
     label: string
     value: T
     options: ReadonlyArray<Choice<T>>
     disabled?: boolean
-    framed?: boolean
+    /** Many options (agents): the track keeps every label whole and scrolls sideways, fading at the cut end. */
+    scrollable?: boolean
     onChange: (value: T) => void
 }) {
     const track = (
-        <div role="radiogroup" aria-label={props.label} className="flex gap-1 bg-[var(--social-muted)] p-1">
+        // p-0.5: the 2px inset is what makes the 10px segment concentric with the 12px track.
+        <div role="radiogroup" aria-label={props.label} className={cn('flex rounded-xl bg-[var(--social-muted)] p-0.5', props.scrollable && 'w-max min-w-full')}>
             {props.options.map((option) => {
                 const selected = option.value === props.value
                 return (
@@ -136,10 +143,10 @@ export function SegmentedControl<T extends string>(props: {
                         disabled={props.disabled}
                         onClick={() => props.onChange(option.value)}
                         className={cn(
-                            'min-h-11 min-w-max flex-1 rounded-xl px-4 py-2 text-body transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                            "relative h-8 min-w-max flex-1 rounded-[10px] px-4 text-footnote transition-colors after:absolute after:-inset-y-1.5 after:inset-x-0 after:content-[''] disabled:cursor-not-allowed disabled:opacity-50",
                             selected
-                                ? 'bg-[var(--social-surface)] font-semibold text-[var(--social-fg)] shadow-[var(--shadow-raised)]'
-                                : 'text-[var(--social-fg-muted)] hover:text-[var(--social-fg)]'
+                                ? 'social-segment-on font-semibold text-[var(--social-fg)]'
+                                : 'text-[var(--social-fg-on-fill)] hover:text-[var(--social-fg)]'
                         )}
                     >
                         <FitLine text={option.label} />
@@ -148,9 +155,6 @@ export function SegmentedControl<T extends string>(props: {
             })}
         </div>
     )
-
-    if (props.framed === false) {
-        return track
-    }
-    return <div className="overflow-hidden rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)]">{track}</div>
+    // py-1.5 keeps the segments' 44px hit area inside the scroll row, which clips overflow.
+    return props.scrollable ? <ScrollRow className="-my-1.5 py-1.5">{track}</ScrollRow> : track
 }

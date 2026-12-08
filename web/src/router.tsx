@@ -1,5 +1,6 @@
 import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { DndContext, KeyboardSensor, MouseSensor, TouchSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
+import { ScrollRow } from '@/components/ui/ScrollRow'
 import { SortableContext, horizontalListSortingStrategy, sortableKeyboardCoordinates, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { useQueryClient } from '@tanstack/react-query'
@@ -585,7 +586,7 @@ function SessionsPage() {
             )}
             {sessionTags.length ? (
                 // One scrolling row, like the memory filters: a wrapped block of tags pushed the chats down.
-                <div className="flex flex-nowrap gap-2 overflow-x-auto px-5 py-2">
+                <ScrollRow className="gap-2 px-5 py-2">
                     <button
                         type="button"
                         {...allTagsPressHandlers}
@@ -622,7 +623,7 @@ function SessionsPage() {
                             </SortableContext>
                         </DndContext>
                     )}
-                </div>
+                </ScrollRow>
             ) : null}
             <SessionTagManagerDialog
                 isOpen={tagManagerOpen}
@@ -1745,7 +1746,8 @@ function ReviewLoopsLayout() {
                 {isLoopsIndex ? (
                     <DesktopEmptyState
                         title={t('desktop.loops.pick')}
-                        action={{ label: t('mobile.loops.new'), onClick: () => setCreateModalOpen(true) }}
+                        // One primary per screen: when the list is empty, its own empty state already offers "New loop".
+                        action={!isLoading && visibleLoops.length === 0 ? undefined : { label: t('mobile.loops.new'), onClick: () => setCreateModalOpen(true) }}
                     />
                 ) : (
                     <div className="flex h-full min-h-0 flex-col">

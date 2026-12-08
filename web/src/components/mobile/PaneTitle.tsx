@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react'
 import { FitLine, FitText } from '@/components/ui/FitText'
-import { cn } from '@/lib/utils'
 
 /**
  * Avatar + one-line title + subtitle, the identity part of the page headers (SubPageHeader on
@@ -14,8 +13,6 @@ export function PaneTitle(props: {
     titleCandidates?: ReadonlyArray<string | null | undefined>
     subtitle?: ReactNode
     subtitleKind?: 'preview' | 'id'
-    /** Larger title for headers without an avatar. */
-    large?: boolean
 }) {
     return (
         <>
@@ -24,7 +21,7 @@ export function PaneTitle(props: {
                 <FitLine
                     text={props.title}
                     candidates={props.titleCandidates}
-                    className={cn('font-semibold leading-5 tracking-[-0.01em] text-[var(--social-fg)]', props.large ? 'text-headline' : 'text-body')}
+                    className="text-appbar font-semibold tracking-[-0.01em] text-[var(--social-fg)]"
                 />
                 {typeof props.subtitle === 'string' ? (
                     <FitText kind={props.subtitleKind ?? 'preview'} text={props.subtitle} className="mt-1 text-caption text-[var(--social-fg-muted)]" />

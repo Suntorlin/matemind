@@ -38,7 +38,6 @@ export function SubPageHeader(props: {
             titleCandidates={props.titleCandidates}
             subtitle={props.subtitle}
             subtitleKind={props.subtitleKind}
-            large={!props.avatar}
         />
     )
     return (

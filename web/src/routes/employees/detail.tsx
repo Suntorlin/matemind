@@ -10,6 +10,7 @@ import { SubPageHeader } from '@/components/mobile/SubPageHeader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/Chip'
+import { ViewTabs } from '@/components/ui/ViewTabs'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { FeedRow } from '@/components/ui/FeedRow'
@@ -539,13 +540,12 @@ export default function EmployeeDetailPage() {
                             {notice ? <p role="status" className="px-1 text-footnote text-[var(--social-fg-muted)]">{notice}</p> : null}
                         </div>
 
-                        <div className="flex flex-wrap gap-x-2 gap-y-3" role="tablist" aria-label={t('employees.title')}>
-                            {SECTIONS.map((key) => (
-                                <Chip key={key} role="tab" aria-selected={section === key} selected={section === key} onClick={() => setSection(key)}>
-                                    {t(`employees.detail.section.${key}`)}
-                                </Chip>
-                            ))}
-                        </div>
+                        <ViewTabs
+                            label={t('employees.title')}
+                            value={section}
+                            options={SECTIONS.map((key) => ({ value: key, label: t(`employees.detail.section.${key}`) }))}
+                            onChange={setSection}
+                        />
 
                         {section === 'overview' ? (
                             <OverviewSection

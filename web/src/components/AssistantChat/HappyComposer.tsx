@@ -52,6 +52,7 @@ import {
     type ComposerExtras
 } from '@/components/AssistantChat/MobileComposerParts'
 import { HIT_AREA_CLASS } from '@/components/AssistantChat/hitArea'
+import { FLOATING_COMPOSER_CLASS, useFloatingComposerHeight } from '@/components/AssistantChat/floatingComposer'
 import { Button } from '@/components/ui/button'
 import { FitText } from '@/components/ui/FitText'
 import { IconButton } from '@/components/ui/IconButton'
@@ -515,6 +516,8 @@ export function HappyComposer(props: {
     const isMobileLayout = useIsMobileLayout()
     const [showToolPanel, setShowToolPanel] = useState(false)
     const mobileComposerRef = useRef<HTMLDivElement | null>(null)
+    const desktopComposerRef = useRef<HTMLDivElement | null>(null)
+    useFloatingComposerHeight(desktopComposerRef, !isMobileLayout)
     const [isAborting, setIsAborting] = useState(false)
     const [isSwitching, setIsSwitching] = useState(false)
     const [showContinueHint, setShowContinueHint] = useState(false)
@@ -1358,8 +1361,8 @@ export function HappyComposer(props: {
 
 
     return (
-        <div className={`shrink-0 bg-[var(--social-surface)] px-6 pb-5 pt-1 ${cliMode ? 'cli-composer' : ''}`}>
-            <ComposerPrimitive.Root className="relative mx-auto w-full max-w-content" onSubmit={handleSubmit}>
+        <div ref={desktopComposerRef} className={`${FLOATING_COMPOSER_CLASS} ${cliMode ? 'cli-composer' : ''}`}>
+            <ComposerPrimitive.Root className="pointer-events-auto relative mx-auto w-full max-w-content" onSubmit={handleSubmit}>
                 {overlays}
 
                 {voiceCallBar ? <div className="pb-2">{voiceCallBar}</div> : null}
@@ -1367,7 +1370,7 @@ export function HappyComposer(props: {
                 {inlineQueuePanel ? <div className="pb-2">{inlineQueuePanel}</div> : null}
 
                 <ComposerPrimitive.AttachmentDropzone asChild disabled={controlsDisabled}>
-                    <div className="relative overflow-hidden rounded-2xl border border-[var(--social-border)] bg-[var(--social-surface)] shadow-[var(--shadow-card)] transition-colors focus-within:border-[var(--social-fg-subtle)] data-[dragging=true]:border-[var(--social-fg)] data-[dragging=true]:bg-[var(--social-muted)]">
+                    <div className="social-composer-glass relative overflow-hidden rounded-2xl border border-transparent transition-colors focus-within:border-[var(--social-fg-subtle)] data-[dragging=true]:border-[var(--social-fg)]">
                         {!active ? (
                             <div className="absolute inset-0 z-20 flex items-center justify-between gap-3 bg-[var(--social-surface)] pl-5 pr-3 text-body text-[var(--social-fg-muted)]">
                                 <FitText kind="label" lines={2} text={offlineWakeMessage ?? t('session.inactiveMessage')} />

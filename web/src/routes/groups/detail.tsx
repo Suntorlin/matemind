@@ -1,5 +1,6 @@
 import { forwardRef, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type ComponentProps, type DragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useParams, useNavigate } from '@tanstack/react-router'
+import { ScrollRow } from '@/components/ui/ScrollRow'
 import { useQueryClient } from '@tanstack/react-query'
 import type { Attachment, PendingAttachment } from '@assistant-ui/react'
 import ReactMarkdown from 'react-markdown'
@@ -821,7 +822,6 @@ function GroupInfoSheet(props: {
 
             <SheetSection title={t('mobile.chat.view')}>
                 <SegmentedControl
-                    framed={false}
                     label={t('mobile.chat.view')}
                     value={props.viewMode}
                     options={[
@@ -3163,9 +3163,9 @@ export default function GroupDetailPage() {
                         {toolPanelOpen ? (
                             <div className="pb-3 pt-3">
                                 {leadChips ? (
-                                    <div className="flex gap-2 overflow-x-auto px-5 pb-3 [&>button]:h-11 [&>button]:text-footnote">
+                                    <ScrollRow className="gap-2 px-5 pb-3 [&>button]:h-11 [&>button]:text-footnote">
                                         {leadChips}
-                                    </div>
+                                    </ScrollRow>
                                 ) : null}
                                 <div className="grid grid-cols-4 gap-2 px-5 pt-1 [&_svg]:stroke-[1.6]">
                                     <ActionTile
@@ -3186,14 +3186,14 @@ export default function GroupDetailPage() {
         }
 
         return (
-            <div className="shrink-0 bg-[var(--social-surface)] px-6 pb-5 pt-1">
+            <div className="shrink-0 px-6 pb-5 pt-1">
                 <form onSubmit={submit} className="relative mx-auto w-full max-w-content">
                     {composerOverlays}
                     {options?.header ? <div className="pt-2">{options.header}</div> : null}
                     {dictationBar ? <div className="pb-2 empty:hidden">{dictationBar}</div> : null}
                     <div
                         {...dragProps}
-                        className="relative overflow-hidden rounded-2xl border border-[var(--social-border)] bg-[var(--social-surface)] shadow-[var(--shadow-card)] transition-colors focus-within:border-[var(--social-fg-subtle)] data-[dragging=true]:border-[var(--social-fg)] data-[dragging=true]:bg-[var(--social-muted)]"
+                        className="social-composer-glass relative overflow-hidden rounded-2xl border border-transparent transition-colors focus-within:border-[var(--social-fg-subtle)] data-[dragging=true]:border-[var(--social-fg)]"
                     >
                         {attachmentList('px-4 pt-3')}
                         {quotedPreview ? <div className="px-4 pt-3">{quotedPreview}</div> : null}
@@ -3211,9 +3211,9 @@ export default function GroupDetailPage() {
                                 <PaperclipIcon className="h-[18px] w-[18px]" />
                             </IconButton>
                             {leadChips ? (
-                                <div className="ml-1 flex min-w-0 items-center gap-2 overflow-x-auto [&>button]:text-footnote">
+                                <ScrollRow className="ml-1 min-w-0 items-center gap-2 [&>button]:text-footnote">
                                     {leadChips}
-                                </div>
+                                </ScrollRow>
                             ) : null}
                             <div className="ml-auto flex shrink-0 items-center pl-2">
                                 {action}
@@ -3226,7 +3226,7 @@ export default function GroupDetailPage() {
     }
 
     return (
-        <div className="flex h-full min-h-0 flex-col bg-[var(--social-canvas)]">
+        <div className="social-reading flex h-full min-h-0 flex-col">
             {bannerPending.length > 0 ? (
                 <PendingBanner items={bannerPending} onOpen={handleOpenPendingQuickModal} />
             ) : null}

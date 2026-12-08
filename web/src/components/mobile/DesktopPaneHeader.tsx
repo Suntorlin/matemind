@@ -20,6 +20,8 @@ export function DesktopPaneHeader(props: {
     onToggleList?: () => void
     onTitleClick?: () => void
     titleLabel?: string
+    /** Over a chat: the reading canvas (Spaces 7), so header and thread are one white sheet. */
+    reading?: boolean
 }) {
     const { t } = useTranslation()
     const toggleLabel = props.listVisible ? t('sessions.sidebar.hideDesktop') : t('sessions.sidebar.showDesktop')
@@ -27,7 +29,7 @@ export function DesktopPaneHeader(props: {
         <PaneTitle avatar={props.avatar} title={props.title} titleCandidates={props.titleCandidates} subtitle={props.subtitle} />
     )
     return (
-        <header className="relative z-20 flex h-[72px] shrink-0 items-center gap-2 border-b border-[var(--social-border)] bg-[var(--social-canvas)] pl-3 pr-4">
+        <header className={`relative z-20 flex h-[72px] shrink-0 items-center gap-2 border-b border-[var(--social-border)] ${props.reading ? 'bg-[var(--social-reading)]' : 'bg-[var(--social-canvas)]'} pl-3 pr-4`}>
             {props.onToggleList ? (
                 <IconButton size="sm" label={toggleLabel} onClick={props.onToggleList}>
                     <SidebarIcon className="h-[19px] w-[19px]" />

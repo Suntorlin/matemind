@@ -616,7 +616,6 @@ function SessionItem(props: {
                             </FamilyAvatarToggle>
                         )}
                         title={sessionName}
-                        titleClassName={effectiveActive || familyLive ? 'font-semibold' : undefined}
                         aside={snoozeStatus ?? formatRelativeTime(s.updatedAt, t)}
                         status={(
                             <>
@@ -1054,7 +1053,6 @@ function EmployeeStubRow(props: { family: EmployeeFamily; feed: boolean; expande
                 </FamilyAvatarToggle>
             )}
             title={employee.name}
-            titleClassName={live ? 'font-semibold' : undefined}
             subtitle={t('employeeFold.stub')}
         />
     )

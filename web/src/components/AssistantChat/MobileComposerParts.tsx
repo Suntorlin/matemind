@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { ComposerPrimitive } from '@assistant-ui/react'
+import { ScrollRow } from '@/components/ui/ScrollRow'
 import type { ConversationStatus } from '@/realtime/types'
 import type { DictationError, DictationStatus } from '@/hooks/useDictation'
 import {
@@ -44,9 +45,9 @@ export function MobileComposerToolPanel(props: {
     return (
         <div className="pb-3 pt-3">
             {props.settings ? (
-                <div className="flex gap-2 overflow-x-auto px-5 pb-3 [&>button]:h-11 [&>button]:text-footnote">
+                <ScrollRow className="gap-2 px-5 pb-3 [&>button]:h-11 [&>button]:text-footnote">
                     {props.settings}
-                </div>
+                </ScrollRow>
             ) : null}
             <div className="grid grid-cols-4 gap-2 px-5 pt-1 [&_svg]:stroke-[1.6]">
                 <ComposerPrimitive.AddAttachment asChild disabled={props.controlsDisabled}>
@@ -432,9 +433,9 @@ export function DesktopComposerToolbar(props: {
                 </IconButton>
             ) : null}
             {props.settings ? (
-                <div className="ml-1 flex min-w-0 items-center gap-2 overflow-x-auto [&>button]:text-footnote">
+                <ScrollRow className="ml-1 min-w-0 items-center gap-2 [&>button]:text-footnote">
                     {props.settings}
-                </div>
+                </ScrollRow>
             ) : null}
             {queue || status || switchRemote ? (
                 <IconButton

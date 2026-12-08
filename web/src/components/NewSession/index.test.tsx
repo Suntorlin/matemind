@@ -212,7 +212,7 @@ describe('NewSession initial directory preset', () => {
 
         fireEvent.click(screen.getByRole('button', { name: 'Another folder…' }))
         fireEvent.change(screen.getByPlaceholderText('/path/to/project'), { target: { value: '/tmp/project' } })
-        fireEvent.click(screen.getByRole('radio', { name: 'codex' }))
+        fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
         fireEvent.click(screen.getByRole('button', { name: /More options/ }))
         fireEvent.change(screen.getByPlaceholderText('http://localhost:3000'), { target: { value: 'http://localhost:4173' } })
         fireEvent.keyDown(screen.getByPlaceholderText('/path/to/project'), { key: 'Enter', metaKey: true })
@@ -238,7 +238,7 @@ describe('NewSession initial directory preset', () => {
             />
         )
 
-        expect(screen.getByRole('radio', { name: 'codex' })).toBeChecked()
+        expect(screen.getByRole('radio', { name: 'Codex' })).toBeChecked()
         expect(screen.getByPlaceholderText('http://localhost:3000')).toHaveValue('http://localhost:4173/')
     })
 })
@@ -322,13 +322,13 @@ describe('NewSession settings shared through the hub', () => {
         })
         renderWithProviders(<NewSession api={api} machines={machines} onSuccess={vi.fn()} onCancel={vi.fn()} />)
 
-        fireEvent.click(screen.getByRole('radio', { name: 'codex' }))
+        fireEvent.click(screen.getByRole('radio', { name: 'Codex' }))
         await act(async () => {
             answer({ defaults: { agent: 'claude', model: 'claude-opus-5-5', updatedAt: 2000 } })
             await new Promise((resolve) => setTimeout(resolve, 50))
         })
 
-        expect(screen.getByRole('radio', { name: 'codex' })).toBeChecked()
+        expect(screen.getByRole('radio', { name: 'Codex' })).toBeChecked()
     })
 
     it('warns when the machine login last failed to authenticate', async () => {

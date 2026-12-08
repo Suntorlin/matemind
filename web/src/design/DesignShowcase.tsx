@@ -12,6 +12,8 @@ import { FeedRow } from '@/components/ui/FeedRow'
 import { Orb } from '@/components/mobile/SessionAvatar'
 import { CheckRow } from '@/components/ui/CheckRow'
 import { SegmentedControl } from '@/components/ui/FormControls'
+import { ViewTabs } from '@/components/ui/ViewTabs'
+import { ScrollRow } from '@/components/ui/ScrollRow'
 import { SwitchChip } from '@/components/ui/SettingChip'
 import { Card } from '@/components/ui/card'
 import { EmptyState } from '@/components/ui/EmptyState'
@@ -79,7 +81,8 @@ const RADII: Array<[string, string, string, string]> = [
 
 const TYPE: Array<[string, string, string]> = [
     ['text-title', '20/24 · 400', '页面标题'],
-    ['text-headline font-semibold', '16/24 · 500', '窗格标题 · 输入框文字'],
+    ['text-appbar font-semibold', '17/24 · 500', '窗格 / 顶栏标题'],
+    ['text-headline font-semibold', '16/24 · 500', '卡片标题 · 输入框文字'],
     ['text-body', '15/20 · 400', '正文 · 列表行标题'],
     ['text-footnote', '13/16 · 400', '分组标题 · 键值 · 标签'],
     ['text-caption', '12/16 · 400', '说明 · 摘要'],
@@ -88,6 +91,7 @@ const TYPE: Array<[string, string, string]> = [
 
 export function DesignShowcase() {
     const [seg, setSeg] = useState<'a' | 'b' | 'c'>('a')
+    const [tab, setTab] = useState<'overview' | 'identity' | 'memory' | 'performance' | 'sessions'>('overview')
     const [chip, setChip] = useState('all')
     const [on, setOn] = useState(true)
     const [direct, setDirect] = useState(true)
@@ -234,6 +238,19 @@ export function DesignShowcase() {
                             onChange={setSeg}
                             options={[{ value: 'a', label: '本地' }, { value: 'b', label: '远程' }, { value: 'c', label: '混合' }]}
                         />
+                    </Spec>
+                    <Spec label="ViewTabs · 同级视图切换（.s-tabs，一行，放不下横滑 + 末端渐隐）">
+                        <ViewTabs
+                            label="demo-tabs"
+                            value={tab}
+                            onChange={setTab}
+                            options={[{ value: 'overview', label: '概览' }, { value: 'identity', label: '身份' }, { value: 'memory', label: '记忆' }, { value: 'performance', label: '表现' }, { value: 'sessions', label: '会话' }]}
+                        />
+                    </Spec>
+                    <Spec label="ScrollRow · 横滑行（末端 32px 渐隐）">
+                        <ScrollRow className="gap-2">
+                            {['#design', '#matemind', '#spaces', '#report', '#review', '#release'].map((tag) => <Chip key={tag}>{tag}</Chip>)}
+                        </ScrollRow>
                     </Spec>
                     <Spec label="Badge · 状态胶囊（柔和底色、无描边，可带状态点）">
                         <div className="flex flex-wrap items-center gap-2">

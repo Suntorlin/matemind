@@ -17,6 +17,7 @@ import {
 import { restoreScrollTopByDelta, shouldTriggerLoadOlder } from '@/components/AssistantChat/historyScroll'
 import { useNestedScrollPassthrough } from '@/components/AssistantChat/useNestedScrollPassthrough'
 import { Spinner } from '@/components/Spinner'
+import { composerPadding } from '@/components/AssistantChat/floatingComposer'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { FitText } from '@/components/ui/FitText'
@@ -1147,7 +1148,7 @@ export function BriefTurnList(props: {
     return (
         <>
             <div className="relative flex min-h-0 flex-1 flex-col">
-                <div className="mx-auto flex h-full w-full max-w-content min-h-0 flex-col gap-3 px-3 py-3">
+                <div className="mx-auto flex h-full w-full max-w-content min-h-0 flex-col gap-3 px-3 pt-3">
                     {props.warning ? (
                         <div className="rounded-xl border border-[var(--app-badge-warning-border)] bg-[var(--app-badge-warning-bg)] px-3 py-2 text-caption text-[var(--app-badge-warning-text)]">
                             {props.warning}
@@ -1157,7 +1158,8 @@ export function BriefTurnList(props: {
                     <div className="min-h-0 flex flex-1 flex-col pr-1">
                         <div
                             ref={scrollerRef}
-                            className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
+                            className="social-composer-edge min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
+                            style={composerPadding('0.75rem')}
                         >
                             {props.isLoading && props.turns.length === 0 ? (
                                 <div className="text-caption text-[var(--social-fg-muted)]">{t('groups.brief.loading')}</div>

@@ -12,6 +12,7 @@ import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { FitText } from '@/components/ui/FitText'
 import { ChoiceChips, FieldHint, SegmentedControl } from '@/components/ui/FormControls'
 import { IconButton } from '@/components/ui/IconButton'
+import { InfoTip } from '@/components/ui/InfoTip'
 import { ListGroup, ListRow } from '@/components/ui/ListRow'
 import { Switch } from '@/components/ui/Switch'
 import { useEmployees } from '@/hooks/queries/useEmployees'
@@ -166,13 +167,12 @@ export function MemoryPage() {
         return (
             <div className="space-y-6">
                 {pending.length > 0 ? (
-                    <ListGroup title={t('memoryPage.recent.pendingTitle', { count: pending.length })}>
+                    <ListGroup title={<span className="inline-flex items-center gap-2">{t('memoryPage.recent.pendingTitle', { count: pending.length })}<InfoTip text={t('memoryPage.recent.approveAllHint')} /></span>}>
                         {pending.map((m) => (
                             <ListRow key={m.id} wrap title={<Clamp text={m.text} />} subtitle={[levelLabel(m.level, t), scopeLabel(m.scope, t), m.source === 'user_message' ? sourceLabel(m, t) : m.reason ?? t('memoryPage.status.pending')].join(' · ')} {...pick(m)} />
                         ))}
                         <ListRow
                             title={t('memoryPage.recent.approveAll')}
-                            subtitle={t('memoryPage.recent.approveAllHint')}
                             wrap
                             disabled={action.isPending}
                             onClick={() => run(async () => {
@@ -183,13 +183,12 @@ export function MemoryPage() {
                     </ListGroup>
                 ) : null}
                 {onTrial.length > 0 ? (
-                    <ListGroup title={t('memoryPage.recent.trialTitle', { count: onTrial.length })}>
+                    <ListGroup title={<span className="inline-flex items-center gap-2">{t('memoryPage.recent.trialTitle', { count: onTrial.length })}<InfoTip text={t('memoryPage.recent.trialHint')} /></span>}>
                         {trialOpen ? onTrial.map((m) => (
                             <ListRow key={m.id} wrap title={<Clamp text={m.text} />} subtitle={`${levelLabel(m.level, t)} · ${trialLabel(data?.trial[m.id], t)}`} {...pick(m)} />
                         )) : null}
                         <ListRow
                             title={trialOpen ? t('memoryPage.recent.collapse') : t('memoryPage.recent.expand')}
-                            subtitle={trialOpen ? undefined : t('memoryPage.recent.trialHint')}
                             wrap
                             onClick={() => setTrialOpen((value) => !value)}
                         />
@@ -575,7 +574,7 @@ export function MemoryPage() {
                         />
                         <FieldHint>{t(MODE_HINT_KEY[mode])} {t('memoryPage.settings.injectionLater')}</FieldHint>
                     </div>
-                    <ListGroup title={t('memoryPage.settings.projects')}>
+                    <ListGroup title={<span className="inline-flex items-center gap-2">{t('memoryPage.settings.projects')}<InfoTip text={t('memoryPage.settings.projectsHint')} /></span>}>
                         {(data?.settings.knownProjects ?? []).map((project) => (
                             <ListRow
                                 key={project.name}
@@ -592,7 +591,6 @@ export function MemoryPage() {
                             />
                         ))}
                     </ListGroup>
-                    <FieldHint>{t('memoryPage.settings.projectsHint')}</FieldHint>
                     <ListGroup>
                         <ListRow title="Jev" trailing={data?.settings.jevReady ? t('memoryPage.settings.jevConnected') : t('memoryPage.settings.jevNoKey')} />
                         <ListRow title={t('memoryPage.settings.jevAccuracy')} trailing={t('memoryPage.settings.jevAccuracyValue', { judged: data?.stats.judged ?? 0, corrected: data?.stats.corrected ?? 0 })} />

@@ -14,8 +14,8 @@ const iconButtonVariants = cva(
             size: {
                 // 44px hit area on phones; the glyph stays small.
                 default: 'h-11 w-11',
-                // Dense toolbars and inside inputs; 36px.
-                sm: 'h-9 w-9',
+                // Dense toolbars and inside inputs: 36px visual, 44px hit area.
+                sm: "relative h-9 w-9 after:absolute after:-inset-1 after:content-['']",
                 // Inline in content (code blocks, attachments, card headers): 28px visual, still a 44px hit area.
                 xs: "relative h-7 w-7 after:absolute after:-inset-2 after:content-['']"
             }

@@ -1274,7 +1274,7 @@ function TimelineBubble(props: {
                         <button
                             type="button"
                             onClick={() => props.onOpenSession(actorSessionId)}
-                            className="relative mb-1 flex max-w-[88%] items-center gap-2 px-1 text-left before:absolute before:-inset-y-3 before:inset-x-0 before:content-['']"
+                            className="relative mb-1 flex max-w-[88%] items-center gap-2 px-1 text-left before:absolute before:-inset-y-[13px] before:inset-x-0 before:content-['']"
                             title={t('groups.message.openSession', { name: actorTitle })}
                         >
                             <SessionAvatar session={{ id: actorSessionId }} size={18} muted={!actorSession?.active} />

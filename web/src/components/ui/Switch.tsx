@@ -41,7 +41,8 @@ export function Switch(props: SwitchProps) {
             disabled={disabled}
             onClick={() => onCheckedChange(!checked)}
             className={cn(
-                'inline-flex shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--social-fg-subtle)]',
+                // 40x24 track, 48x44 hit area (Spaces 9): the pseudo-element reaches past the track, the look does not change.
+                "relative inline-flex shrink-0 rounded-full after:absolute after:-inset-x-1 after:-inset-y-2.5 after:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--social-fg-subtle)]",
                 disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
                 className
             )}

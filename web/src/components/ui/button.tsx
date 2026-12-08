@@ -21,7 +21,8 @@ export const buttonVariants = cva(
             },
             size: {
                 default: 'h-11 px-5 text-body',
-                sm: 'h-9 px-4 text-footnote',
+                // 36px visual, 44px hit area.
+                sm: "relative h-9 px-4 text-footnote after:absolute after:-inset-x-0 after:-inset-y-1 after:content-['']",
                 // Inline in content (voice strip, process list): 28px visual, still a 44px hit area.
                 xs: "relative h-7 px-3 text-footnote after:absolute after:-inset-2 after:content-['']",
                 lg: 'h-12 px-6 text-headline'

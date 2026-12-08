@@ -24,9 +24,12 @@ export const TextField = React.forwardRef<HTMLInputElement, TextFieldProps>(
                 variant === 'pill'
                     // White on the canvas: a fill on the grey canvas would drop the placeholder under 4.5:1.
                     ? 'rounded-full bg-[var(--social-surface)] shadow-[inset_0_0_0_0.5px_var(--social-border)] pl-4 pr-2'
-                    : 'rounded-xl border bg-[var(--social-surface)] pl-4 pr-2',
-                // Spaces .s-input: hairline box, 3:1 bottom edge so the field is findable (WCAG 1.4.11).
-                variant === 'field' && (invalid ? 'border-[var(--social-danger)]' : 'border-[var(--social-border)] border-b-[var(--social-control-border)]'),
+                    : 'rounded-xl bg-[var(--social-surface)] pl-4 pr-2',
+                // Spaces .s-input: hairline box, 3:1 bottom edge so the field is findable (WCAG 1.4.11). Drawn with inset
+                // shadows, not a border, so the input itself keeps the full 44px hit height (Spaces 9).
+                variant === 'field' && (invalid
+                    ? 'shadow-[inset_0_0_0_1px_var(--social-danger)]'
+                    : 'shadow-[inset_0_-1px_0_var(--social-control-border),inset_0_0_0_1px_var(--social-border)]'),
                 props.disabled && 'opacity-50',
                 wrapperClassName
             )}

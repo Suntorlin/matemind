@@ -596,7 +596,7 @@ function SessionItem(props: {
                 {isFeed ? (
                     <FeedRow
                         {...longPressHandlers}
-                        className={cn('session-list-item focus-visible:outline-none', sortable && 'max-lg:pr-12', waitingTotal > 0 && 'bg-[var(--social-muted)]/60')}
+                        className={cn('session-list-item focus-visible:outline-none', sortable && 'max-lg:pr-12', waitingTotal > 0 && 'bg-[var(--social-surface)]/60')}
                         style={{ WebkitTouchCallout: 'none' }}
                         aria-current={selected ? 'page' : undefined}
                         avatar={(

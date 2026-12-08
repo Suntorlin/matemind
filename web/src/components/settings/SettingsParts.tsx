@@ -114,10 +114,22 @@ export function SettingsNotice(props: { tone: 'error' | 'success'; children: Rea
     )
 }
 
+/** Title with its low-frequency explanation behind an (i) tip, not a line under it (Spaces 13.4, 13.5). */
+function TitleWithTip(props: { title: ReactNode; tip?: string }) {
+    if (!props.tip) return <>{props.title}</>
+    return (
+        <span className="inline-flex max-w-full items-center gap-2">
+            <span className="min-w-0">{props.title}</span>
+            <InfoTip text={props.tip} />
+        </span>
+    )
+}
+
 /** Row with a trailing switch. The switch carries a 44px hit area; the row keeps its 52px rhythm. */
 export function SettingsSwitchRow(props: {
     title: ReactNode
-    subtitle?: ReactNode
+    /** Explanation: shown behind an (i) tip next to the title. */
+    subtitle?: string
     label: string
     checked: boolean
     disabled?: boolean
@@ -126,8 +138,7 @@ export function SettingsSwitchRow(props: {
     return (
         <ListRow
             wrap
-            title={props.title}
-            subtitle={props.subtitle}
+            title={<TitleWithTip title={props.title} tip={props.subtitle} />}
             trailing={
                 <Switch
                     checked={props.checked}
@@ -154,7 +165,8 @@ export type SettingsChoice<T extends string> = { value: T; label: string; descri
  */
 export function SettingsSelectRow<T extends string>(props: {
     title: string
-    subtitle?: ReactNode
+    /** Explanation: shown at the top of the picker, not under the row (Spaces 13.5). */
+    subtitle?: string
     valueLabel: string
     options: ReadonlyArray<SettingsChoice<T>>
     value: T
@@ -182,7 +194,6 @@ export function SettingsSelectRow<T extends string>(props: {
                 ref={rowRef}
                 wrap
                 title={props.title}
-                subtitle={props.subtitle}
                 trailing={<span className="block max-w-[10rem] whitespace-normal text-right leading-5">{props.valueLabel}</span>}
                 disabled={props.disabled}
                 aria-haspopup={isMobileLayout ? 'dialog' : 'menu'}
@@ -191,6 +202,7 @@ export function SettingsSelectRow<T extends string>(props: {
             />
             {isMobileLayout ? (
                 <BottomSheet open={open && !props.disabled} onOpenChange={setOpen} title={props.title}>
+                    {props.subtitle ? <div className="px-5 pb-2"><FieldHint>{props.subtitle}</FieldHint></div> : null}
                     <SheetSection>
                         {props.options.map((option) => (
                             <SheetOption

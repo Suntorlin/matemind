@@ -27,7 +27,7 @@ export function LoopSettingsPanel({
 
     return (
         <div className="flex min-w-0 flex-col gap-3">
-            <div className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-2">
                 <div className="px-1 text-footnote font-semibold text-[var(--social-fg-muted)]">{t('loops.create.notify')}</div>
                 <SegmentedControl
                     label={t('loops.create.notify')}

@@ -22,7 +22,7 @@ export function CriteriaChecklist({ criteria }: { criteria: CriteriaItem[] }) {
     if (criteria.length === 0) return null
 
     return (
-        <ul className="flex min-w-0 flex-col gap-2.5">
+        <ul className="flex min-w-0 flex-col gap-2">
             {criteria.map((item, i) => {
                 const { icon, className } = statusIcon[item.status]
                 return (
@@ -37,7 +37,7 @@ export function CriteriaChecklist({ criteria }: { criteria: CriteriaItem[] }) {
                         <span className="min-w-0 flex-1">
                             <span className="block break-words text-body text-[var(--social-fg)]">{item.criteria}</span>
                             {item.note ? (
-                                <span className="mt-0.5 block break-words text-footnote text-[var(--social-fg-muted)]">{item.note}</span>
+                                <span className="mt-1 block break-words text-footnote text-[var(--social-fg-muted)]">{item.note}</span>
                             ) : null}
                         </span>
                     </li>

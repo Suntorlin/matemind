@@ -145,7 +145,7 @@ export function PreviewPanel(props: { sessionId: string; dockActions?: ReactNode
     const iconSize = 'h-4 w-4'
 
     return (
-        <div className="flex h-full min-h-0 flex-col bg-[var(--social-surface)]">
+        <div className="flex h-full min-h-0 flex-col bg-[var(--social-canvas)]">
             {/* The address bar lives in the header, like a browser tab bar. */}
             <header className="social-bar relative z-20 shrink-0 border-b border-[var(--social-border)] pt-[env(safe-area-inset-top)]">
                 <div className="flex h-[54px] items-center gap-1 px-2 lg:h-[60px] lg:pl-3">

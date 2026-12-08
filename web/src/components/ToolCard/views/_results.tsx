@@ -722,7 +722,7 @@ const CollabAgentResultView: ToolViewComponent = (props: ToolViewProps) => {
 
             {collab.prompt ? (
                 <div className="rounded-xl border border-[var(--social-border)] p-2 text-xs text-[var(--social-fg-muted)]">
-                    <div className="mb-1 font-semibold uppercase tracking-wide">prompt</div>
+                    <div className="mb-1 font-semibold">prompt</div>
                     <div className="break-words text-[var(--social-fg)]">{collab.prompt}</div>
                 </div>
             ) : null}

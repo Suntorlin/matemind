@@ -3,7 +3,7 @@ import { IconButton } from '@/components/ui/IconButton'
 import { TextField } from '@/components/ui/TextField'
 import { useTranslation } from '@/lib/use-translation'
 
-/** Rounded grey search field used at the top of lists and pickers. */
+/** Rounded search field at the top of lists and pickers (white pill on the canvas). */
 export function MobileSearchField(props: { value: string; onChange: (value: string) => void; placeholder: string; autoFocus?: boolean; onBlur?: () => void }) {
     const { t } = useTranslation()
     return (

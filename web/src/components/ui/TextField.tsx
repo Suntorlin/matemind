@@ -20,11 +20,13 @@ export const TextField = React.forwardRef<HTMLInputElement, TextFieldProps>(
     ({ variant = 'field', leading, trailing, invalid, className, wrapperClassName, ...props }, ref) => (
         <div
             className={cn(
-                'flex h-11 min-w-0 items-center gap-1.5 transition-shadow duration-150 focus-within:ring-2 focus-within:ring-[var(--social-fg-subtle)]',
+                'flex h-11 min-w-0 items-center gap-2 transition-shadow duration-150 focus-within:ring-2 focus-within:ring-[var(--social-fg-subtle)]',
                 variant === 'pill'
-                    ? 'rounded-full bg-[var(--social-muted)] pl-4 pr-1.5'
-                    : 'rounded-xl border bg-[var(--social-surface)] pl-3.5 pr-1.5',
-                variant === 'field' && (invalid ? 'border-[var(--social-danger)]' : 'border-[var(--social-border)]'),
+                    // White on the canvas: a fill on the grey canvas would drop the placeholder under 4.5:1.
+                    ? 'rounded-full bg-[var(--social-surface)] shadow-[inset_0_0_0_0.5px_var(--social-border)] pl-4 pr-2'
+                    : 'rounded-xl border bg-[var(--social-surface)] pl-4 pr-2',
+                // Spaces .s-input: hairline box, 3:1 bottom edge so the field is findable (WCAG 1.4.11).
+                variant === 'field' && (invalid ? 'border-[var(--social-danger)]' : 'border-[var(--social-border)] border-b-[var(--social-control-border)]'),
                 props.disabled && 'opacity-50',
                 wrapperClassName
             )}
@@ -40,7 +42,7 @@ export const TextField = React.forwardRef<HTMLInputElement, TextFieldProps>(
                 )}
                 {...props}
             />
-            {trailing ? <span className="flex shrink-0 items-center gap-0.5">{trailing}</span> : null}
+            {trailing ? <span className="flex shrink-0 items-center gap-1">{trailing}</span> : null}
         </div>
     )
 )

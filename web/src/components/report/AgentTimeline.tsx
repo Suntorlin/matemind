@@ -55,7 +55,7 @@ function Span(props: { span: TimelineSpan; window: number; thin?: boolean; onDec
             <span className={cn('absolute top-1/2 h-2 -translate-y-1/2 rounded-full', SPAN_TONE[span.state])} style={place(span.from, span.to, props.window)} />
         )
     }
-    const className = cn('absolute top-1/2 flex h-7 -translate-y-1/2 items-center gap-1.5 overflow-hidden rounded-full px-3 text-left text-footnote font-semibold', SPAN_TONE[span.state])
+    const className = cn('absolute top-1/2 flex h-7 -translate-y-1/2 items-center gap-2 overflow-hidden rounded-full px-3 text-left text-footnote font-semibold', SPAN_TONE[span.state])
     const body = (
         <>
             {span.state === 'live' ? <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[var(--social-badge)]" /> : null}
@@ -65,7 +65,7 @@ function Span(props: { span: TimelineSpan; window: number; thin?: boolean; onDec
     if (span.state === 'wait' && props.onDecide) {
         // The waiting stretch is itself the way to the decision: tap it to open the card.
         return (
-            <button type="button" onClick={props.onDecide} aria-label={`${span.label} · ${t('report.timeline.decide')}`} className={cn(className, 'pr-1.5 transition-opacity active:opacity-70')} style={place(span.from, span.to, props.window)}>
+            <button type="button" onClick={props.onDecide} aria-label={`${span.label} · ${t('report.timeline.decide')}`} className={cn(className, 'pr-2 transition-opacity active:opacity-70')} style={place(span.from, span.to, props.window)}>
                 {body}
                 <ChevronRightIcon className="h-3.5 w-3.5 shrink-0" />
             </button>
@@ -109,7 +109,7 @@ export function AgentTimeline(props: { agents: TimelineAgent[]; window?: number;
                     />
                 </div>
             </div>
-            <div className="overflow-hidden rounded-2xl border border-[var(--social-border)]">
+            <div className="overflow-hidden rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)]">
                 <div className="flex px-4 pt-2 text-caption tabular-nums text-[var(--social-fg-subtle)]">
                     <span className="w-[84px] shrink-0 sm:w-28" />
                     <span className="relative h-4 flex-1">
@@ -137,7 +137,7 @@ export function AgentTimeline(props: { agents: TimelineAgent[]; window?: number;
                                     ) : (
                                         <ProgressOrb seed={agent.seed ?? agent.id} size={24} progress={agent.progress} tone={agent.tone} />
                                     )}
-                                    <span className="min-w-0 flex-1 leading-tight">
+                                    <span className="min-w-0 flex-1 leading-5">
                                         <FitText kind="title" lines={1} text={agent.name} className="text-body text-[var(--social-fg)]" />
                                         {agent.model ? <FitText kind="id" text={agent.model} className="text-caption text-[var(--social-fg-subtle)] max-sm:hidden" /> : null}
                                     </span>

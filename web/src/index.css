@@ -21,7 +21,6 @@
     --scrim-strong: rgba(0, 0, 0, 0.6);
     --bubble-code-bg: rgba(127, 127, 127, 0.22);
     --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.08);
-    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 24px rgba(0, 0, 0, 0.04);
     --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.14);
     --shadow-sheet: 0 -8px 40px rgba(0, 0, 0, 0.12);
     --shadow-panel: -16px 0 48px rgba(0, 0, 0, 0.08);
@@ -60,7 +59,7 @@
     /* Report gallery: the wall and stage are the app's own surfaces; prints are white paper on them. The risograph
        inks below are the artwork, like the orb colours. Prints stay light paper in dark mode, so the inks overprint
        (multiply) the same way there. */
-    --gallery-wall: var(--social-surface);
+    --gallery-wall: var(--social-canvas);
     --gallery-stage: var(--social-muted);
     --gallery-paper: #ffffff;
     --gallery-hang: 0 1px 1px rgba(9, 9, 11, 0.04), 0 12px 28px -14px rgba(9, 9, 11, 0.24);
@@ -89,46 +88,52 @@
     --app-diff-removed-text: #24292e;
 
     /* Git status colors (light) */
-    --app-git-staged-color: #34C759;
-    --app-git-unstaged-color: #FF9500;
-    --app-git-deleted-color: #FF3B30;
-    --app-git-renamed-color: #2563eb;
-    --app-git-untracked-color: #8E8E93;
+    --app-git-staged-color: #127a47;
+    --app-git-unstaged-color: #b4400f;
+    --app-git-deleted-color: #c42b3f;
+    --app-git-renamed-color: #1565c0;
+    --app-git-untracked-color: #68686f;
 
     /* Badge colors (light) */
-    --app-badge-info-bg: rgba(37, 99, 235, 0.12);
-    --app-badge-info-text: #2563eb;
-    --app-badge-info-border: rgba(37, 99, 235, 0.25);
-    --app-badge-warning-bg: rgba(245, 158, 11, 0.2);
-    --app-badge-warning-text: #b45309;
-    --app-badge-warning-border: rgba(245, 158, 11, 0.3);
-    --app-badge-success-bg: rgba(34, 197, 94, 0.2);
-    --app-badge-success-text: #15803d;
-    --app-badge-success-border: rgba(34, 197, 94, 0.3);
-    --app-badge-error-bg: rgba(239, 68, 68, 0.18);
-    --app-badge-error-text: #b91c1c;
-    --app-badge-error-border: rgba(239, 68, 68, 0.3);
+    --app-badge-info-bg: #e8f0fa;
+    --app-badge-info-text: #1565c0;
+    --app-badge-info-border: transparent;
+    --app-badge-warning-bg: #fbece4;
+    --app-badge-warning-text: #a33a0d;
+    --app-badge-warning-border: transparent;
+    --app-badge-success-bg: #e5f2eb;
+    --app-badge-success-text: #106d3f;
+    --app-badge-success-border: transparent;
+    --app-badge-error-bg: #f6e8eb;
+    --app-badge-error-text: #b42639;
+    --app-badge-error-border: transparent;
 
     /* Scrollbar (light) */
 
-    /* Social layout tokens: zinc monochrome (light) */
-    --social-fg: #09090b;
-    --social-fg-muted: #71717a;
-    --social-fg-subtle: #a1a1aa;
-    --social-surface: #ffffff;
+    /* Social layout tokens = Spaces v1.2.1 sys tokens (light). Canvas grey + white cards + shadow-2. */
+    --social-fg: #111114;              /* --fg-primary */
+    --social-fg-muted: #68686f;        /* --fg-secondary: meta, values, times (4.95:1 on canvas) */
+    --social-fg-subtle: #68686f;       /* placeholders and tertiary icons use secondary too (Spaces 14) */
+    --social-canvas: #f2f2f4;          /* --bg-canvas: page ground */
+    --social-surface: #ffffff;         /* --bg-surface: cards, sheets, menus, inputs */
+    --social-muted: rgba(17, 17, 20, 0.07);   /* --bg-fill: pill inputs, segmented track, secondary buttons */
+    --social-hover: rgba(17, 17, 20, 0.04);   /* row hover / press */
+    --social-selected: #ffffff;        /* the open row in a list on the canvas: a white card, secondary text keeps 4.95:1 */
+    --social-border: rgba(17, 17, 20, 0.1);   /* --border-hairline */
+    --social-divider: rgba(17, 17, 20, 0.1);
+    --social-control-border: #8a8a91;  /* --border-control: text-field edge (3:1) */
+    --social-primary: #111114;
+    --social-primary-fg: #ffffff;
+    --social-success: #127a47;         /* --status-positive */
+    --social-warning: #b4400f;         /* --status-caution */
+    --social-critical: #c42b3f;        /* --status-critical (text and icons) */
+    --social-info: #1565c0;            /* --status-info */
+    --social-badge: #c42b3f;           /* count / live fill under white text (5.6:1), both themes */
+    --social-danger: #c42b3f;          /* --action-destructive-fg */
+    --social-bar-bg: rgba(242, 242, 244, 0.9);  /* --glass-bar-bg: canvas 90% */
+    --shadow-card: 0 1px 3px rgba(20, 20, 40, 0.04), 0 10px 30px rgba(20, 20, 40, 0.06);  /* --shadow-2 */
     /* Logo only: the sunset gradient on the mark's bottom-line bar (avatar orbs' warm families). */
     --brand-bar-0: #f0a95c; --brand-bar-1: #e2735a; --brand-bar-2: #d96aa8;
-    --social-muted: #f4f4f5;
-    --social-hover: #f8f8f9;
-    --social-border: #e4e4e7;
-    --social-divider: #f0f0f2;
-    --social-primary: #18181b;
-    --social-primary-fg: #fafafa;
-    --social-success: #10b981;
-    --social-warning: #f59e0b;
-    --social-badge: #ff3040;
-    --social-danger: #e5484d;
-    --social-bar-bg: rgba(255, 255, 255, 0.86);
 
     --app-font-scale: 1;
 }
@@ -141,7 +146,6 @@
     --scrim: rgba(0, 0, 0, 0.6);
     --scrim-strong: rgba(0, 0, 0, 0.75);
     --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.4);
-    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.2), 0 6px 24px rgba(0, 0, 0, 0.2);
     --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.5);
     --shadow-sheet: 0 -8px 40px rgba(0, 0, 0, 0.5);
     --shadow-panel: -16px 0 48px rgba(0, 0, 0, 0.4);
@@ -156,44 +160,50 @@
     --app-diff-removed-text: #c9d1d9;
 
     /* Git status colors (dark) */
-    --app-git-staged-color: #4ade80;
-    --app-git-unstaged-color: #f59e0b;
-    --app-git-deleted-color: #f87171;
-    --app-git-renamed-color: #60a5fa;
-    --app-git-untracked-color: #9ca3af;
+    --app-git-staged-color: #3ecf86;
+    --app-git-unstaged-color: #ff9a5c;
+    --app-git-deleted-color: #ff6b7d;
+    --app-git-renamed-color: #6aa8ff;
+    --app-git-untracked-color: #a6a6ae;
 
     /* Badge colors (dark) */
-    --app-badge-info-bg: rgba(96, 165, 250, 0.2);
-    --app-badge-info-text: #60a5fa;
-    --app-badge-info-border: rgba(96, 165, 250, 0.3);
-    --app-badge-warning-bg: rgba(251, 191, 36, 0.2);
-    --app-badge-warning-text: #fbbf24;
-    --app-badge-warning-border: rgba(251, 191, 36, 0.3);
-    --app-badge-success-bg: rgba(74, 222, 128, 0.2);
-    --app-badge-success-text: #4ade80;
-    --app-badge-success-border: rgba(74, 222, 128, 0.3);
-    --app-badge-error-bg: rgba(248, 113, 113, 0.2);
-    --app-badge-error-text: #fca5a5;
-    --app-badge-error-border: rgba(248, 113, 113, 0.35);
+    --app-badge-info-bg: #16233a;
+    --app-badge-info-text: #6aa8ff;
+    --app-badge-info-border: transparent;
+    --app-badge-warning-bg: #3a2418;
+    --app-badge-warning-text: #ff9a5c;
+    --app-badge-warning-border: transparent;
+    --app-badge-success-bg: #12301f;
+    --app-badge-success-text: #3ecf86;
+    --app-badge-success-border: transparent;
+    --app-badge-error-bg: #3a1c22;
+    --app-badge-error-text: #ff6b7d;
+    --app-badge-error-border: transparent;
 
     /* Scrollbar (dark) */
 
-    /* Social layout tokens: zinc monochrome (dark) */
-    --social-fg: #fafafa;
-    --social-fg-muted: #a1a1aa;
-    --social-fg-subtle: #71717a;
-    --social-surface: #09090b;
-    --social-muted: #1c1c1f;
-    --social-hover: #141416;
-    --social-border: #27272a;
-    --social-divider: #1c1c1f;
-    --social-primary: #fafafa;
-    --social-primary-fg: #09090b;
-    --social-success: #34d399;
-    --social-warning: #fbbf24;
-    --social-badge: #ff3040;
-    --social-danger: #ff6369;
-    --social-bar-bg: rgba(9, 9, 11, 0.86);
+    /* Social layout tokens = Spaces v1.2.1 sys tokens (dark). */
+    --social-fg: #f2f2f5;
+    --social-fg-muted: #a6a6ae;        /* 8.08:1 on canvas, 7.03:1 on cards */
+    --social-fg-subtle: #a6a6ae;
+    --social-canvas: #0c0c0e;
+    --social-surface: #1c1c1f;
+    --social-muted: rgba(255, 255, 255, 0.06);
+    --social-hover: rgba(255, 255, 255, 0.05);
+    --social-selected: rgba(255, 255, 255, 0.06);
+    --social-border: rgba(255, 255, 255, 0.09);
+    --social-divider: rgba(255, 255, 255, 0.09);
+    --social-control-border: #7c7c84;
+    --social-primary: #f2f2f5;
+    --social-primary-fg: #111114;
+    --social-success: #3ecf86;
+    --social-warning: #ff9a5c;
+    --social-critical: #ff6b7d;
+    --social-info: #6aa8ff;
+    --social-badge: #c42b3f;
+    --social-danger: #ff6b7d;
+    --social-bar-bg: rgba(12, 12, 14, 0.9);
+    --shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.07), 0 10px 30px rgba(0, 0, 0, 0.35);
 }
 
 html {
@@ -230,12 +240,20 @@ body {
 
 body {
     font-size: 1rem;
-    background: var(--social-surface);
+    line-height: 1.5rem;
+    background: var(--social-canvas);
     color: var(--social-fg);
 }
 
 #root {
     height: 100%;
+}
+
+/* Spaces caps weight at 500 (no bold): browser defaults for b / strong / th would render 700. */
+b,
+strong,
+th {
+    font-weight: 500;
 }
 
 /* Home-screen apps on iOS: dvh stops 62px short of the screen (WebKit bug 254868); vh is the real height. */
@@ -356,7 +374,7 @@ html[data-theme="dark"] .shiki span {
 .rainbow-letter {
   display: inline-block;
   animation: rainbow-wave 2s linear infinite, sparkle-wave 2s ease-in-out infinite;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 @keyframes menu-pop {
@@ -402,7 +420,7 @@ html[data-theme="dark"] .shiki span {
 .cli-thread {
   font-family: var(--cli-font);
   font-size: 0.8125rem;
-  line-height: 1.6;
+  line-height: 1.25rem;  /* 13 / 20 */
   min-width: 0;
   overflow-wrap: break-word;
   word-break: break-word;
@@ -507,12 +525,13 @@ html.social-app {
 }
 
 .social-chat {
-    background: var(--social-surface);
+    background: var(--social-canvas);
 }
 
+/* Their bubble is a small white card on the canvas (Spaces 7: canvas grey + white surface, no border). */
 .social-bubble-other {
     background: var(--social-surface);
-    border: 1px solid var(--social-border);
+    box-shadow: var(--shadow-card);
 }
 
 .social-bubble-self {
@@ -533,7 +552,7 @@ html.social-app {
 /* Chat text sized for phones: 15px body, roomy line height, compact headings. */
 .social-chat .aui-md {
     font-size: 0.9375rem;
-    line-height: 1.65;
+    line-height: 1.5rem;  /* 15 / 24 */
 }
 
 .social-chat .aui-md > :first-child {
@@ -545,7 +564,7 @@ html.social-app {
 }
 
 .social-chat .aui-md-p + .aui-md-p {
-    margin-top: 0.55em;
+    margin-top: 0.5rem;
 }
 
 .social-chat .aui-md-h1,
@@ -553,23 +572,23 @@ html.social-app {
 .social-chat .aui-md-h3,
 .social-chat .aui-md-h4 {
     font-size: 1em;
-    margin-top: 0.8em;
-    margin-bottom: 0.25em;
+    margin-top: 0.75rem;
+    margin-bottom: 0.25rem;
 }
 
 .social-chat .aui-md-ul,
 .social-chat .aui-md-ol {
     padding-left: 1.25rem;
-    margin: 0.35em 0;
+    margin: 0.25rem 0;
 }
 
 .social-chat .aui-md code {
-    font-size: 0.85em;
+    font-size: 0.8125rem;  /* 13, on the type scale */
 }
 
 .social-chat .social-bubble-other .aui-md-pre-wrapper,
 .social-chat .social-bubble-other .aui-md-table-wrapper {
-    margin: 0.55em 0;
+    margin: 0.5rem 0;
 }
 
 .social-chat .social-bubble-other .aui-md-codeheader {
@@ -583,7 +602,7 @@ html.social-app {
 
 .social-process .aui-md {
     font-size: 0.8125rem;
-    line-height: 1.6;
+    line-height: 1.25rem;  /* 13 / 20 */
     color: var(--social-fg-muted);
 }
 
@@ -669,9 +688,12 @@ html.social-app {
     }
 }
 
-.social-pressable:active,
-.social-pressable[aria-current="page"] {
+.social-pressable:active {
     background-color: var(--social-muted);
+}
+
+.social-pressable[aria-current="page"] {
+    background-color: var(--social-selected);
 }
 
 /* Matte orb avatars: dim a little more on dark backgrounds; offline sessions fade out. */
@@ -732,7 +754,7 @@ html.social-app {
         border-radius: 1rem 1rem 0 0;
         border-top: 1px solid var(--social-border);
         background: var(--social-surface);
-        padding: 26px 20px calc(20px + env(safe-area-inset-bottom));
+        padding: 24px 20px calc(20px + env(safe-area-inset-bottom));
         box-shadow: var(--shadow-sheet);
         animation: sheet-up 0.28s cubic-bezier(0.32, 0.72, 0, 1);
     }
@@ -769,7 +791,7 @@ html.social-app {
 
 .gallery-serif {
     font-family: 'Songti SC', 'STSong', 'Noto Serif SC', 'Source Han Serif SC', 'New York', Georgia, serif;
-    font-weight: 600;
+    font-weight: 500;
     letter-spacing: -0.01em;
     font-variant-numeric: lining-nums;
 }
@@ -822,3 +844,106 @@ html.social-app {
 .gallery-ink-screen {
     mix-blend-mode: screen;
 }
+
+/* ------------------------------------------------------------------ */
+/* System settings (Spaces 14 / 15 / 8)                                */
+/* ------------------------------------------------------------------ */
+
+/* Increased contrast: darker greys, opaque hairlines, cards get an edge. */
+@media (prefers-contrast: more) {
+    :root:not([data-theme="dark"]) {
+        --social-fg-muted: #4a4a51;
+        --social-fg-subtle: #4a4a51;
+        --social-border: #c4c4cc;
+        --social-divider: #c4c4cc;
+        --social-muted: #e4e4ea;
+        --social-control-border: #66666d;
+        --social-bar-bg: rgba(242, 242, 244, 0.96);
+        --shadow-card: 0 0 0 1px rgba(17, 17, 20, 0.24), 0 10px 30px rgba(20, 20, 40, 0.06);
+    }
+    [data-theme="dark"] {
+        --social-fg-muted: #c2c2ca;
+        --social-fg-subtle: #c2c2ca;
+        --social-border: #4a4a52;
+        --social-divider: #4a4a52;
+        --social-muted: #34343a;
+        --social-control-border: #9a9aa2;
+        --social-bar-bg: rgba(12, 12, 14, 0.96);
+        --shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.22);
+    }
+}
+
+/* Reduced transparency: bars become solid. */
+@media (prefers-reduced-transparency: reduce) {
+    :root:not([data-theme="dark"]) { --social-bar-bg: #f2f2f4; }
+    [data-theme="dark"] { --social-bar-bg: #0c0c0e; }
+}
+
+/* Reduced motion: loops stop and show their resting state; moves become near-instant. */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 1ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 1ms !important;
+        scroll-behavior: auto !important;
+    }
+}
+
+/* Diff view (@git-diff-view): line numbers are text, so they get the secondary colour at full opacity (Spaces 14). */
+html .diff-tailwindcss-wrapper .opacity-\[0\.5\] {
+    opacity: 1;
+}
+html .diff-tailwindcss-wrapper[data-theme] .diff-style-root {
+    --diff-plain-lineNumber-color--: var(--social-fg-muted);
+    --diff-expand-lineNumber-color--: var(--social-fg-muted);
+}
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-style-root {
+    --diff-plain-lineNumber-color--: #3c3c43;
+    --diff-expand-lineNumber-color--: #3c3c43;
+}
+html .diff-tailwindcss-wrapper[data-theme="light"] [class*="diff-line-num"],
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-num {
+    color: #3c3c43;
+}
+/* Diff rows on the 4 grid: 12 / 20 code lines (the library ships line-height 1.6) and 8 / 12 cell padding (it ships 10). */
+html .diff-tailwindcss-wrapper .diff-table-body,
+html .diff-tailwindcss-wrapper .diff-table-body * {
+    line-height: 1.25rem;
+}
+html .diff-tailwindcss-wrapper td.diff-line-num {
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
+}
+html .diff-tailwindcss-wrapper td.diff-line-content {
+    padding-right: 0.75rem;
+}
+/* Syntax colours of the light diff theme (GitHub), darkened to >= 4.5:1 on the added / removed row tints. */
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-doctag,
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-keyword,
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-template-tag,
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-template-variable,
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-type,
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-variable.language_ { color: #b42639; }
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-title,
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-title.function_,
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-title.class_ { color: #5a32a3; }
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-attr,
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-attribute,
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-literal,
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-meta,
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-number,
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-operator,
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-variable,
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-section { color: #0550ae; }
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-built_in,
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-symbol { color: #a33a0d; }
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-comment,
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-code,
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-formula { color: #5c636a; }
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-name,
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-quote,
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-selector-tag,
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-addition { color: #106d3f; }
+html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-deletion { color: #b42639; }

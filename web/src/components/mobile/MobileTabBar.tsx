@@ -161,7 +161,7 @@ export function DesktopNavRail() {
     }
 
     return (
-        <nav className="flex h-full w-[72px] shrink-0 flex-col items-center border-r border-[var(--social-border)] bg-[var(--social-surface)] pb-4 pt-[calc(1rem+env(safe-area-inset-top))]">
+        <nav className="flex h-full w-[72px] shrink-0 flex-col items-center border-r border-[var(--social-border)] bg-[var(--social-canvas)] pb-4 pt-[calc(1rem+env(safe-area-inset-top))]">
             <IconButton
                 label="Matemind"
                 onClick={() => navigate({ to: '/sessions' })}
@@ -180,8 +180,8 @@ export function DesktopNavRail() {
 }
 
 /** Title and summary line of a top-level page. Shared with the memory page, which scrolls its title with the list. */
-export const PAGE_TITLE_CLASS = 'text-title font-semibold leading-tight tracking-[-0.035em] text-[var(--social-fg)]'
-export const PAGE_SUBTITLE_CLASS = 'mt-0.5 text-caption leading-tight text-[var(--social-fg-muted)] lg:mt-1'
+export const PAGE_TITLE_CLASS = 'text-title font-normal tracking-[-0.015em] text-[var(--social-fg)]'
+export const PAGE_SUBTITLE_CLASS = 'mt-1 text-caption text-[var(--social-fg-muted)]'
 
 /**
  * Large-title page header of the top-level pages (phone pages, desktop list columns).
@@ -196,7 +196,7 @@ export function MobilePageHeader(props: {
 }) {
     return (
         <header className="social-bar relative z-20 shrink-0 pt-[env(safe-area-inset-top)]">
-            <div className={cn('mx-auto flex h-[54px] items-center gap-2 pr-3 lg:h-[72px]', props.contentWidth ? 'max-w-content pl-3 lg:pl-4' : 'max-w-xl pl-5')}>
+            <div className={cn('mx-auto flex h-14 items-center gap-2 pr-3 lg:h-[72px]', props.contentWidth ? 'max-w-content pl-5' : 'max-w-xl pl-5')}>
                 <div className="min-w-0 flex-1">
                     <FitLine text={props.title} className={PAGE_TITLE_CLASS} />
                     {props.subtitle ? (

@@ -117,7 +117,7 @@ export function LoginPrompt(props: LoginPromptProps) {
     const submitLabel = isBindMode ? t('login.bind.submit') : t('login.submit')
 
     return (
-        <div className="relative h-full flex items-center justify-center p-4">
+        <div className="relative h-full flex items-center justify-center px-5 py-4">
             {/* Language switcher */}
             <div className="absolute top-4 right-4">
                 <LanguageSwitcher />
@@ -127,7 +127,7 @@ export function LoginPrompt(props: LoginPromptProps) {
                 {/* Header */}
                 <div className="text-center space-y-2">
                     <MatemindMark className="mx-auto mb-4 h-14 w-14 text-[var(--social-fg)]" />
-                    <div className="text-title font-semibold text-[var(--social-fg)]">{title}</div>
+                    <div className="text-title font-normal text-[var(--social-fg)]">{title}</div>
                     <div className="text-body text-[var(--social-fg-muted)]">
                         {subtitle}
                     </div>
@@ -230,9 +230,8 @@ export function LoginPrompt(props: LoginPromptProps) {
             </div>
 
             {/* Footer */}
-            <div className="absolute bottom-4 left-0 right-0 text-center text-caption text-[var(--social-fg-muted)] space-y-1">
-                <div>{t('login.footer')}</div>
-                <div>{t('login.footer.copyright')} {new Date().getFullYear()} Matemind</div>
+            <div className="absolute bottom-4 left-0 right-0 text-center text-caption text-[var(--social-fg-muted)]">
+                {t('login.footer.copyright')} {new Date().getFullYear()} Matemind
             </div>
         </div>
     )

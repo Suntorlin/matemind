@@ -53,13 +53,13 @@ export function DetailText(props: { brief: ReactNode; points?: string[]; full?: 
     const { level } = useReportDetail()
     return (
         <div>
-            <p className="m-0 text-body leading-relaxed text-[var(--social-fg)]">{props.brief}</p>
+            <p className="m-0 text-body leading-6 text-[var(--social-fg)]">{props.brief}</p>
             {props.points && props.points.length > 0 ? (
                 <Fold open={level !== 'brief'}>
-                    <ul className="m-0 flex list-none flex-col gap-1.5 p-0 pt-2">
+                    <ul className="m-0 flex list-none flex-col gap-2 p-0 pt-2">
                         {props.points.map((point) => (
-                            <li key={point} className="flex gap-2.5 text-body leading-relaxed text-[var(--social-fg-muted)]">
-                                <span className="mt-[9px] h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--social-fg-subtle)]" />
+                            <li key={point} className="flex gap-2 text-body leading-6 text-[var(--social-fg-muted)]">
+                                <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--social-fg-subtle)]" />
                                 {point}
                             </li>
                         ))}
@@ -68,7 +68,7 @@ export function DetailText(props: { brief: ReactNode; points?: string[]; full?: 
             ) : null}
             {props.full ? (
                 <Fold open={level === 'full'}>
-                    <div className="pt-2 text-body leading-relaxed text-[var(--social-fg-muted)]">{props.full}</div>
+                    <div className="pt-2 text-body leading-6 text-[var(--social-fg-muted)]">{props.full}</div>
                 </Fold>
             ) : null}
         </div>

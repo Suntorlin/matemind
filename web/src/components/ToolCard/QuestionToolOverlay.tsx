@@ -360,7 +360,7 @@ export function QuestionToolOverlay(props: {
                         ) : null}
 
                         {currentQuestion.question ? (
-                            <div className="text-headline font-semibold leading-snug text-[var(--social-fg)] break-words">
+                            <div className="text-headline font-semibold text-[var(--social-fg)] break-words">
                                 {currentQuestion.question}
                             </div>
                         ) : null}

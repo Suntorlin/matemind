@@ -1115,7 +1115,7 @@ export function HappyComposer(props: {
             {restoredDraftAttachments.map((attachment) => (
                 <div
                     key={`draft:${attachment.path}`}
-                    className="flex max-w-full items-center gap-2 rounded-full border border-[var(--social-border)] bg-[var(--social-surface)] py-1 pl-3.5 pr-1 text-footnote text-[var(--social-fg)]"
+                    className="flex max-w-full items-center gap-2 rounded-full border border-[var(--social-border)] bg-[var(--social-surface)] py-1 pl-4 pr-1 text-footnote text-[var(--social-fg)]"
                     title={attachment.path}
                 >
                     <FitText kind="id" text={attachment.filename} title={attachment.path} className="max-w-[180px]" />
@@ -1292,9 +1292,9 @@ export function HappyComposer(props: {
 
                             <MobileComposerToggle open={showToolPanel} onClick={toggleToolPanel} />
 
-                            <div className="flex min-h-11 min-w-0 flex-1 items-center rounded-[22px] border border-[var(--social-border)] bg-[var(--social-surface)] px-4 py-[10px] transition-colors focus-within:border-[var(--social-fg-subtle)]">
+                            <div className="flex min-h-11 min-w-0 flex-1 items-center rounded-[22px] border border-[var(--social-border)] bg-[var(--social-surface)] px-4 py-3 transition-colors focus-within:border-[var(--social-fg-subtle)]">
                                 {cliMode ? (
-                                    <span className="mr-1.5 shrink-0 select-none text-body font-semibold text-[var(--cli-prompt-color,var(--app-badge-info-text))]">{'❯'}</span>
+                                    <span className="mr-1 shrink-0 select-none text-body font-semibold text-[var(--cli-prompt-color,var(--app-badge-info-text))]">{'❯'}</span>
                                 ) : null}
                                 <ComposerPrimitive.Input
                                     ref={textareaRef}
@@ -1311,7 +1311,7 @@ export function HappyComposer(props: {
                                     onKeyDown={handleKeyDown}
                                     onPaste={handlePaste}
                                     onFocus={() => setShowToolPanel(false)}
-                                    className={`w-full flex-1 resize-none bg-transparent text-headline leading-[1.375rem] text-[var(--social-fg)] placeholder-[var(--social-fg-subtle)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${cliMode ? 'font-mono' : ''}`}
+                                    className={`w-full flex-1 resize-none bg-transparent text-headline leading-6 text-[var(--social-fg)] placeholder-[var(--social-fg-subtle)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${cliMode ? 'font-mono' : ''}`}
                                 />
                                 {dictationButton('-my-1 -mr-2 ml-1 self-end')}
                             </div>
@@ -1369,7 +1369,7 @@ export function HappyComposer(props: {
                 <ComposerPrimitive.AttachmentDropzone asChild disabled={controlsDisabled}>
                     <div className="relative overflow-hidden rounded-2xl border border-[var(--social-border)] bg-[var(--social-surface)] shadow-[var(--shadow-card)] transition-colors focus-within:border-[var(--social-fg-subtle)] data-[dragging=true]:border-[var(--social-fg)] data-[dragging=true]:bg-[var(--social-muted)]">
                         {!active ? (
-                            <div className="absolute inset-0 z-20 flex items-center justify-between gap-3 bg-[var(--social-surface)] pl-5 pr-2.5 text-body text-[var(--social-fg-muted)]">
+                            <div className="absolute inset-0 z-20 flex items-center justify-between gap-3 bg-[var(--social-surface)] pl-5 pr-3 text-body text-[var(--social-fg-muted)]">
                                 <FitText kind="label" lines={2} text={offlineWakeMessage ?? t('session.inactiveMessage')} />
                                 <Button
                                     size="sm"
@@ -1388,7 +1388,7 @@ export function HappyComposer(props: {
 
                         <div className="flex items-start px-4 pt-3">
                             {cliMode ? (
-                                <span className="mr-1.5 shrink-0 select-none text-body font-semibold leading-[1.375rem] text-[var(--cli-prompt-color,var(--app-badge-info-text))]">{'❯'}</span>
+                                <span className="mr-1 shrink-0 select-none text-body font-semibold leading-6 text-[var(--cli-prompt-color,var(--app-badge-info-text))]">{'❯'}</span>
                             ) : null}
                             <ComposerPrimitive.Input
                                 ref={textareaRef}
@@ -1404,7 +1404,7 @@ export function HappyComposer(props: {
                                 onSelect={handleSelect}
                                 onKeyDown={handleKeyDown}
                                 onPaste={handlePaste}
-                                className={`min-h-[44px] w-full flex-1 resize-none bg-transparent text-body leading-[1.375rem] text-[var(--social-fg)] placeholder-[var(--social-fg-subtle)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${cliMode ? 'font-mono text-footnote' : ''}`}
+                                className={`min-h-[44px] w-full flex-1 resize-none bg-transparent text-body leading-6 text-[var(--social-fg)] placeholder-[var(--social-fg-subtle)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${cliMode ? 'font-mono text-footnote' : ''}`}
                             />
                         </div>
 
@@ -1416,7 +1416,7 @@ export function HappyComposer(props: {
                             extras={composerExtras}
                             action={(
                                 <>
-                                    {dictationButton('mr-1.5')}
+                                    {dictationButton('mr-1')}
                                     <MobileComposerAction
                                         hasDraft={hasDraft}
                                         canSend={canSend}

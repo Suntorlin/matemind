@@ -35,7 +35,7 @@ describe('LoginPrompt', () => {
         )
 
         fireEvent.change(screen.getByPlaceholderText('Access token'), { target: { value: 'token' } })
-        fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
 
         const hubInput = await screen.findByPlaceholderText('https://matemind.example.com')
         expect(screen.getByText('Hub URL required. Please set it before signing in.')).toBeInTheDocument()

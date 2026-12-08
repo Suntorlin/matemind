@@ -24,12 +24,12 @@ export function PaneTitle(props: {
                 <FitLine
                     text={props.title}
                     candidates={props.titleCandidates}
-                    className={cn('font-semibold leading-tight tracking-[-0.01em] text-[var(--social-fg)]', props.large ? 'text-headline' : 'text-body')}
+                    className={cn('font-semibold leading-5 tracking-[-0.01em] text-[var(--social-fg)]', props.large ? 'text-headline' : 'text-body')}
                 />
                 {typeof props.subtitle === 'string' ? (
-                    <FitText kind={props.subtitleKind ?? 'preview'} text={props.subtitle} className="mt-[3px] text-caption leading-tight text-[var(--social-fg-muted)]" />
+                    <FitText kind={props.subtitleKind ?? 'preview'} text={props.subtitle} className="mt-1 text-caption text-[var(--social-fg-muted)]" />
                 ) : props.subtitle ? (
-                    <div className="mt-[3px] flex min-w-0 items-center gap-1.5 text-caption leading-tight text-[var(--social-fg-muted)]">{props.subtitle}</div>
+                    <div className="mt-1 flex min-w-0 items-center gap-2 text-caption text-[var(--social-fg-muted)]">{props.subtitle}</div>
                 ) : null}
             </div>
         </>

@@ -47,8 +47,8 @@ function MemoryNode(props: NodeProps<MemoryFlowNode>) {
         <>
             <NodeToolbar isVisible={tip} position={Position.Top} offset={10}>
                 <div className="w-[280px] rounded-2xl border border-[var(--social-border)] bg-[var(--social-surface)] px-4 py-3 shadow-[var(--shadow-float)]">
-                    <p className="text-footnote leading-relaxed text-[var(--social-fg)]">{memory.text}</p>
-                    <p className="mt-1.5 text-caption text-[var(--social-fg-muted)]">
+                    <p className="text-footnote leading-5 text-[var(--social-fg)]">{memory.text}</p>
+                    <p className="mt-1 text-caption text-[var(--social-fg-muted)]">
                         {levelLabel(memory.level, t)} · {scopeLabel(memory.scope, t)}{memory.status === 'pending' ? ` · ${t('memoryPage.status.pending')}` : memory.status === 'candidate' ? ` · ${t('memoryPage.status.candidate')}` : ''} · {t('memoryPage.graph.clickToEdit')}
                     </p>
                 </div>
@@ -82,7 +82,7 @@ function BoxNode(props: NodeProps<BoxFlowNode>) {
     return (
         <div style={{ width: box.width, height: box.height }} className="relative rounded-2xl border border-[var(--social-border)] bg-[var(--social-hover)]">
             <div className="flex items-baseline gap-2 px-6 pt-4">
-                <span className="text-caption font-semibold uppercase tracking-wide text-[var(--social-fg)]">{scopeLabel(box.scope, t)}</span>
+                <span className="text-footnote text-[var(--social-fg)]">{scopeLabel(box.scope, t)}</span>
                 <span className="text-caption text-[var(--social-fg-muted)]">{t('memoryPage.graph.boxCount', { count: box.count })}</span>
             </div>
             {(['principle', 'experience', 'fact'] as const).map((level) => (
@@ -114,11 +114,11 @@ function Legend() {
     const { t } = useTranslation()
     return (
         <div className="flex items-center gap-4 text-caption text-[var(--social-fg-muted)]">
-            <span className="flex items-center gap-1.5"><LevelIcon level="principle" className="h-3.5 w-3.5 text-[var(--social-fg)]" />{levelLabel('principle', t)}</span>
-            <span className="flex items-center gap-1.5"><LevelIcon level="experience" className="h-3.5 w-3.5 text-[var(--social-fg)]" />{levelLabel('experience', t)}</span>
-            <span className="flex items-center gap-1.5"><LevelIcon level="fact" className="h-3.5 w-3.5 text-[var(--social-fg)]" />{levelLabel('fact', t)}</span>
-            <span className="flex items-center gap-1.5"><span className="h-3 w-5 rounded-full border border-dashed border-[var(--social-warning)]" />{t('memoryPage.status.pending')}</span>
-            <span className="flex items-center gap-1.5"><span className="h-px w-5 bg-[var(--social-danger)]" />{t('memoryPage.graph.conflict')}</span>
+            <span className="flex items-center gap-2"><LevelIcon level="principle" className="h-3.5 w-3.5 text-[var(--social-fg)]" />{levelLabel('principle', t)}</span>
+            <span className="flex items-center gap-2"><LevelIcon level="experience" className="h-3.5 w-3.5 text-[var(--social-fg)]" />{levelLabel('experience', t)}</span>
+            <span className="flex items-center gap-2"><LevelIcon level="fact" className="h-3.5 w-3.5 text-[var(--social-fg)]" />{levelLabel('fact', t)}</span>
+            <span className="flex items-center gap-2"><span className="h-3 w-5 rounded-full border border-dashed border-[var(--social-warning)]" />{t('memoryPage.status.pending')}</span>
+            <span className="flex items-center gap-2"><span className="h-px w-5 bg-[var(--social-danger)]" />{t('memoryPage.graph.conflict')}</span>
         </div>
     )
 }

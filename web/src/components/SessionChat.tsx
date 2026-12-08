@@ -1453,7 +1453,7 @@ export function SessionChat(props: {
                             <div className="px-3 pt-2">
                                 <Card className="mx-auto w-full max-w-content p-3">
                                     <div className="flex items-center gap-2">
-                                        <span className="text-caption font-semibold uppercase tracking-wide text-[var(--social-fg-muted)]">
+                                        <span className="text-footnote text-[var(--social-fg-muted)]">
                                             {t('queuePlan.title')}
                                         </span>
                                         <span className="text-caption text-[var(--social-fg-subtle)]">
@@ -1487,7 +1487,7 @@ export function SessionChat(props: {
                                     </div>
 
                                     {!isCodexPlanCollapsed ? (
-                                        <div className="mt-2 space-y-1.5">
+                                        <div className="mt-2 space-y-1">
                                             {latestCodexPlan.explanation ? (
                                                 <div className="text-footnote text-[var(--social-fg-muted)]">
                                                     {latestCodexPlan.explanation}
@@ -1503,7 +1503,7 @@ export function SessionChat(props: {
                                                                     ? t('queuePlan.status.inProgress')
                                                                     : t('queuePlan.status.pending')}
                                                         </Badge>
-                                                        <span className="min-w-0 flex-1 break-words pt-0.5 text-[var(--social-fg)]">
+                                                        <span className="min-w-0 flex-1 break-words pt-1 text-[var(--social-fg)]">
                                                             {entry.step}
                                                         </span>
                                                     </div>
@@ -1697,7 +1697,7 @@ export function SessionChat(props: {
                                 aria-expanded={isMcpGuideExpanded}
                             >
                                 <div className="flex items-center justify-between gap-2">
-                                    <div className="text-caption font-semibold uppercase tracking-wide text-[var(--social-fg-muted)]">
+                                    <div className="text-footnote text-[var(--social-fg-muted)]">
                                         {t('mcp.guide.title')}
                                     </div>
                                     <Button
@@ -1821,28 +1821,28 @@ export function SessionChat(props: {
                                             </div>
                                             <div className="mt-2 grid grid-cols-1 gap-2 text-footnote text-[var(--social-fg-muted)] sm:grid-cols-2">
                                                 <div>
-                                                    <span className="text-caption uppercase tracking-wide">{t('mcp.server.status')}</span>
+                                                    <span className="text-caption">{t('mcp.server.status')}</span>
                                                     <div className="mt-1 break-all text-body text-[var(--social-fg)]">{server.status}</div>
                                                 </div>
                                                 <div>
-                                                    <span className="text-caption uppercase tracking-wide">{t('mcp.server.transport')}</span>
+                                                    <span className="text-caption">{t('mcp.server.transport')}</span>
                                                     <div className="mt-1 text-body text-[var(--social-fg)]">{server.transport ?? 'unknown'}</div>
                                                 </div>
                                                 {server.source ? (
                                                     <div>
-                                                        <span className="text-caption uppercase tracking-wide">{t('mcp.server.source')}</span>
+                                                        <span className="text-caption">{t('mcp.server.source')}</span>
                                                         <div className="mt-1 text-body text-[var(--social-fg)]">{server.source}</div>
                                                     </div>
                                                 ) : null}
                                                 {server.target ? (
                                                     <div>
-                                                        <span className="text-caption uppercase tracking-wide">{t('mcp.server.target')}</span>
+                                                        <span className="text-caption">{t('mcp.server.target')}</span>
                                                         <div className="mt-1 break-all text-footnote font-mono text-[var(--social-fg)]">{server.target}</div>
                                                     </div>
                                                 ) : null}
                                                 {server.auth ? (
                                                     <div className="sm:col-span-2">
-                                                        <span className="text-caption uppercase tracking-wide">{t('mcp.server.auth')}</span>
+                                                        <span className="text-caption">{t('mcp.server.auth')}</span>
                                                         <div className="mt-1 break-all text-body text-[var(--social-fg)]">{server.auth}</div>
                                                     </div>
                                                 ) : null}

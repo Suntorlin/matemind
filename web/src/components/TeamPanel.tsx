@@ -219,7 +219,7 @@ export function TeamPanel(props: {
             </button>
 
             {expanded && (
-                <Card className="mt-1.5 flex flex-col gap-4 p-4">
+                <Card className="mt-1 flex flex-col gap-4 p-4">
                     {teamState?.description && (
                         <p className="text-footnote text-[var(--social-fg-muted)]">{teamState.description}</p>
                     )}
@@ -240,8 +240,8 @@ export function TeamPanel(props: {
 
                     {runningAgents.length > 0 && (
                         <div>
-                            <div className="mb-1.5 px-1 text-caption font-semibold uppercase tracking-wide text-[var(--social-fg-muted)]">{t('team.runningNow')}</div>
-                            <div className="flex flex-col gap-1.5">
+                            <div className="mb-1 px-1 text-footnote text-[var(--social-fg-muted)]">{t('team.runningNow')}</div>
+                            <div className="flex flex-col gap-2">
                                 {runningAgents.map((agent, index) => (
                                     <div
                                         key={`${agent.name}:${agent.startedAt ?? index}`}
@@ -249,7 +249,7 @@ export function TeamPanel(props: {
                                     >
                                         <div className="font-semibold text-[var(--social-fg)]">{agent.name}</div>
                                         {agent.task ? (
-                                            <div className="mt-0.5 text-[var(--social-fg-muted)]">{agent.task}</div>
+                                            <div className="mt-1 text-[var(--social-fg-muted)]">{agent.task}</div>
                                         ) : null}
                                     </div>
                                 ))}
@@ -259,8 +259,8 @@ export function TeamPanel(props: {
 
                     {visibleMembers.length > 0 && (
                         <div>
-                            <div className="mb-1.5 px-1 text-caption font-semibold uppercase tracking-wide text-[var(--social-fg-muted)]">{t('team.members')}</div>
-                            <div className="flex flex-col gap-1.5">
+                            <div className="mb-1 px-1 text-footnote text-[var(--social-fg-muted)]">{t('team.members')}</div>
+                            <div className="flex flex-col gap-2">
                                 {visibleMembers.map((member) => (
                                     <div
                                         key={member.name}
@@ -310,8 +310,8 @@ export function TeamPanel(props: {
 
                     {tasks.length > 0 && (
                         <div>
-                            <div className="mb-1.5 px-1 text-caption font-semibold uppercase tracking-wide text-[var(--social-fg-muted)]">{t('team.tasks')}</div>
-                            <div className="flex flex-col gap-1.5">
+                            <div className="mb-1 px-1 text-footnote text-[var(--social-fg-muted)]">{t('team.tasks')}</div>
+                            <div className="flex flex-col gap-2">
                                 {tasks.map((task, idx) => (
                                     <div key={task.id ?? String(idx)} className="flex items-center gap-2 rounded-xl bg-[var(--social-muted)] px-3 py-2">
                                         <div className={`min-w-0 flex-1 text-footnote ${taskStatusColor(task.status)}`}>
@@ -347,7 +347,7 @@ export function TeamPanel(props: {
                                 <div className="text-body font-semibold text-[var(--social-fg)]">
                                     {actionLabel(pendingControl.action, t)}
                                 </div>
-                                <div className="mt-0.5 text-footnote text-[var(--social-fg-muted)]">
+                                <div className="mt-1 text-footnote text-[var(--social-fg-muted)]">
                                     {actionDescription(pendingControl.action, t)}
                                 </div>
                             </div>
@@ -409,10 +409,10 @@ export function TeamPanel(props: {
                             )}
 
                             {pendingControl.confirmRequired ? (
-                                <label className="flex min-h-11 items-start gap-3 rounded-xl bg-[var(--app-badge-warning-bg)] px-3 py-2.5 text-footnote text-[var(--social-fg)]">
+                                <label className="flex min-h-11 items-start gap-3 rounded-xl bg-[var(--app-badge-warning-bg)] px-3 py-3 text-footnote text-[var(--social-fg)]">
                                     <input
                                         type="checkbox"
-                                        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--social-primary)]"
+                                        className="mt-1 h-4 w-4 shrink-0 accent-[var(--social-primary)]"
                                         checked={!pendingControl.confirmRequired}
                                         onChange={(event) => setPendingControl((current) => current
                                             ? { ...current, confirmRequired: !event.target.checked }
@@ -455,7 +455,7 @@ export function TeamPanel(props: {
 
                     {messages.length > 0 && (
                         <div>
-                            <div className="mb-1.5 px-1 text-caption font-semibold uppercase tracking-wide text-[var(--social-fg-muted)]">{t('team.recentMessages')}</div>
+                            <div className="mb-1 px-1 text-footnote text-[var(--social-fg-muted)]">{t('team.recentMessages')}</div>
                             <div className="flex flex-col gap-1 px-1">
                                 {messages.slice(-5).map((msg, idx) => (
                                     <div key={idx} className="text-footnote text-[var(--social-fg-muted)]">

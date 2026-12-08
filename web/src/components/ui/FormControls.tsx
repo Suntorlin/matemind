@@ -27,7 +27,7 @@ export function FormField(props: {
     )
 
     return (
-        <div className="flex min-w-0 flex-col gap-1.5">
+        <div className="flex min-w-0 flex-col gap-2">
             {props.htmlFor ? (
                 <label htmlFor={props.htmlFor} className={CAPTION_CLASS}>{caption}</label>
             ) : (
@@ -41,7 +41,7 @@ export function FormField(props: {
 
 /** Small muted line under a control. */
 export function FieldHint(props: { children: ReactNode }) {
-    return <p className="px-1 text-caption leading-snug text-[var(--social-fg-subtle)]">{props.children}</p>
+    return <p className="px-1 text-caption text-[var(--social-fg-subtle)]">{props.children}</p>
 }
 
 /**
@@ -89,7 +89,7 @@ export function ChoiceChips<T extends string>(props: {
     onChange: (value: T) => void
 }) {
     return (
-        <div role="radiogroup" aria-label={props.label} className={cn('flex flex-wrap gap-1.5', props.className)}>
+        <div role="radiogroup" aria-label={props.label} className={cn('flex flex-wrap gap-x-2 gap-y-3', props.className)}>
             {props.options.map((option) => {
                 const selected = option.value === props.value
                 return (
@@ -136,7 +136,7 @@ export function SegmentedControl<T extends string>(props: {
                         disabled={props.disabled}
                         onClick={() => props.onChange(option.value)}
                         className={cn(
-                            'min-h-11 min-w-0 flex-1 rounded-xl px-2 py-2 text-body transition-colors disabled:cursor-not-allowed disabled:opacity-50',
+                            'min-h-11 min-w-max flex-1 rounded-xl px-4 py-2 text-body transition-colors disabled:cursor-not-allowed disabled:opacity-50',
                             selected
                                 ? 'bg-[var(--social-surface)] font-semibold text-[var(--social-fg)] shadow-[var(--shadow-raised)]'
                                 : 'text-[var(--social-fg-muted)] hover:text-[var(--social-fg)]'
@@ -152,5 +152,5 @@ export function SegmentedControl<T extends string>(props: {
     if (props.framed === false) {
         return track
     }
-    return <div className="overflow-hidden rounded-2xl border border-[var(--social-border)]">{track}</div>
+    return <div className="overflow-hidden rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)]">{track}</div>
 }

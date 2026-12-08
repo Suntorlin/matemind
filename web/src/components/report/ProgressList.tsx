@@ -29,7 +29,7 @@ export function ProgressRow(props: { item: ProgressItem; onOpen: () => void }) {
 /** Compact grouped list of every goal: ring, name, one-line status, count or time. */
 export function ProgressList(props: { items: ProgressItem[]; onOpen: (item: ProgressItem) => void }) {
     return (
-        <div className="divide-y divide-[var(--social-divider)] overflow-hidden rounded-2xl border border-[var(--social-border)]">
+        <div className="divide-y divide-[var(--social-divider)] overflow-hidden rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)]">
             {props.items.map((item) => (
                 <ProgressRow key={item.id} item={item} onOpen={() => props.onOpen(item)} />
             ))}

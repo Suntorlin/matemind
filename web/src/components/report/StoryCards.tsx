@@ -35,7 +35,7 @@ export function StoryCards(props: { title: string; seed: string; stories: Story[
             </div>
             <div className="flex items-center gap-3 px-4 py-2">
                 <Orb seed={story.seed ?? props.seed} size={28} />
-                <div className="min-w-0 flex-1 leading-tight">
+                <div className="min-w-0 flex-1 leading-5">
                     <FitText kind="title" lines={1} text={props.title} className="text-footnote font-semibold text-[var(--social-fg)]" />
                     <div className="text-caption tabular-nums text-[var(--social-fg-muted)]">{story.label} · {index + 1}/{count}</div>
                 </div>

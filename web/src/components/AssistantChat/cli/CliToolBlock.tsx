@@ -79,21 +79,21 @@ function ResultPanel(props: {
     const displayText = expanded ? resultText : truncatedText
 
     return (
-        <div className="ml-5 mt-0.5 border-l border-[var(--social-divider)] pl-3 text-xs text-[var(--social-fg-muted)]">
-            <pre className="whitespace-pre-wrap break-words leading-relaxed">
+        <div className="ml-5 mt-1 border-l border-[var(--social-divider)] pl-3 text-xs text-[var(--social-fg-muted)]">
+            <pre className="whitespace-pre-wrap break-words leading-6">
                 {displayText}
             </pre>
             {truncated && !expanded && (
                 <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); onExpand() }}
-                    className={cn('mt-0.5 text-[var(--social-fg)] hover:underline', TEXT_HIT_AREA_CLASS)}
+                    className={cn('mt-1 text-[var(--social-fg)] hover:underline', TEXT_HIT_AREA_CLASS)}
                 >
                     show more…
                 </button>
             )}
             {isError && (
-                <div className="text-[var(--app-badge-error-text)] mt-0.5">
+                <div className="text-[var(--app-badge-error-text)] mt-1">
                     error
                 </div>
             )}
@@ -134,12 +134,12 @@ export const CliToolBlock = memo(function CliToolBlock(props: { block: ToolCallB
                 : 'text-[var(--social-fg-muted)] opacity-60'
 
     return (
-        <div className="py-0.5">
+        <div className="py-1">
             {/* Inline one-liner */}
             <button
                 type="button"
                 onClick={() => setExpanded(!expanded)}
-                className={cn('flex w-full items-center gap-1.5 rounded-md px-1 -mx-1 text-left text-xs transition-colors', TEXT_HIT_AREA_CLASS, hasResult ? 'cursor-pointer hover:bg-[var(--social-hover)]' : 'cursor-default')}
+                className={cn('flex w-full items-center gap-2 rounded-md px-1 -mx-1 text-left text-xs transition-colors', TEXT_HIT_AREA_CLASS, hasResult ? 'cursor-pointer hover:bg-[var(--social-hover)]' : 'cursor-default')}
             >
                 {/* Status indicator */}
                 <span className={`shrink-0 w-3.5 text-center ${stateColor}`}>

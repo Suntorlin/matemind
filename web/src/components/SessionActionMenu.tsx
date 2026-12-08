@@ -95,7 +95,7 @@ function TagsSubmenu(props: {
                     )}
                 />
             )) : (
-                <div className="px-3 py-2.5 text-body text-[var(--social-fg-muted)]">{t('session.action.noTags')}</div>
+                <div className="px-3 py-3 text-body text-[var(--social-fg-muted)]">{t('session.action.noTags')}</div>
             )}
             <ContextMenuSeparator />
             <ContextMenuItem
@@ -118,7 +118,7 @@ function TaskOptions(props: {
 }) {
     const { t } = useTranslation()
     if (props.tasks.length === 0) {
-        return <div className="px-3 py-2.5 text-body text-[var(--social-fg-muted)]">{t('session.action.noTasks')}</div>
+        return <div className="px-3 py-3 text-body text-[var(--social-fg-muted)]">{t('session.action.noTasks')}</div>
     }
     return (
         <>

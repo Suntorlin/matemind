@@ -18,7 +18,7 @@ export function CompareTable(props: { title: string; columns: CompareColumn[]; r
             <div className="sm:hidden">
                 <SegmentedControl label={props.title} value={picked} options={props.columns.map((c) => ({ value: c.id, label: c.label }))} onChange={setPicked} />
             </div>
-            <div className="overflow-hidden rounded-2xl border border-[var(--social-border)]">
+            <div className="overflow-hidden rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)]">
                 <table className="w-full border-collapse text-body">
                     <thead>
                         <tr>

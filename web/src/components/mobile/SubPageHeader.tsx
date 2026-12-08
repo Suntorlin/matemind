@@ -55,12 +55,12 @@ export function SubPageHeader(props: {
                     <button
                         type="button"
                         onClick={props.onTitleClick}
-                        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl py-1 pr-1 text-left [-webkit-tap-highlight-color:transparent]"
+                        className="flex min-w-0 flex-1 items-center gap-2 rounded-xl py-1 pr-1 text-left [-webkit-tap-highlight-color:transparent]"
                     >
                         {identity}
                     </button>
                 ) : (
-                    <div className="flex min-w-0 flex-1 items-center gap-2.5">{identity}</div>
+                    <div className="flex min-w-0 flex-1 items-center gap-2">{identity}</div>
                 )}
                 {props.actions ? <div className="flex shrink-0 items-center gap-1">{props.actions}</div> : null}
             </div>

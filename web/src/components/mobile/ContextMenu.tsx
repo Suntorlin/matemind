@@ -6,7 +6,7 @@ import { FitLine, FitText } from '@/components/ui/FitText'
 type Point = { x: number; y: number }
 
 /** Surface + item classes, for the few menus that position themselves (submenus). */
-export const CONTEXT_MENU_SURFACE = 'max-h-[70vh] overflow-y-auto rounded-2xl border border-[var(--social-border)] bg-[var(--social-surface)] p-1.5 text-[var(--social-fg)] shadow-[var(--shadow-float)]'
+export const CONTEXT_MENU_SURFACE = 'max-h-[70vh] overflow-y-auto rounded-2xl border border-[var(--social-border)] bg-[var(--social-surface)] p-2 text-[var(--social-fg)] shadow-[var(--shadow-float)]'
 
 /**
  * The one context menu used by every list (long-press on phones, right-click on desktop):
@@ -130,7 +130,7 @@ export function ContextMenuItem(props: {
             onClick={props.onSelect}
             onFocus={props.onFocus}
             className={cn(
-                'flex w-full items-center gap-3 min-h-11 rounded-xl px-3 py-2.5 text-left text-body leading-tight transition-colors hover:bg-[var(--social-muted)] focus-visible:bg-[var(--social-muted)] focus-visible:outline-none disabled:opacity-40',
+                'flex w-full items-center gap-3 min-h-11 rounded-xl px-3 py-3 text-left text-body transition-colors hover:bg-[var(--social-muted)] focus-visible:bg-[var(--social-muted)] focus-visible:outline-none disabled:opacity-40',
                 props.active && 'bg-[var(--social-muted)]',
                 props.destructive ? 'text-[var(--social-danger)]' : 'text-[var(--social-fg)]'
             )}
@@ -146,7 +146,7 @@ export function ContextMenuItem(props: {
                     : <FitLine text={props.label} />}
                 {props.description ? (
                     typeof props.description === 'string'
-                        ? <FitText kind="preview" lines={props.wrapDescription ? 2 : 1} text={props.description} className="mt-1 text-caption leading-snug text-[var(--social-fg-muted)]" />
+                        ? <FitText kind="preview" lines={props.wrapDescription ? 2 : 1} text={props.description} className="mt-1 text-caption text-[var(--social-fg-muted)]" />
                         : <FitLine text={props.description} className="mt-1 text-caption text-[var(--social-fg-muted)]" />
                 ) : null}
             </span>

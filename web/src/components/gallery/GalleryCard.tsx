@@ -108,7 +108,7 @@ export function GalleryCard(props: {
                         {late ? phaseText(item, phase, now, t) : shortDate(item.createdAt, now)}
                     </span>
                 </div>
-                <FitText kind="title" lines={2} text={item.title} className="gallery-serif mt-1.5 text-body leading-snug text-[var(--social-fg)]" />
+                <FitText kind="title" lines={2} text={item.title} className="gallery-serif mt-1 text-body text-[var(--social-fg)]" />
             </button>
         </article>
     )
@@ -124,7 +124,7 @@ export function StatCells(props: { stats: GalleryItem['stats']; className?: stri
                     <dt className="gallery-mono text-caption uppercase text-[var(--social-fg-subtle)]">
                         <FitText kind="preview" lines={1} text={stat.label || '—'} />
                     </dt>
-                    <dd className="gallery-serif mt-1 text-title leading-tight text-[var(--social-fg)]">{stat.value}</dd>
+                    <dd className="gallery-serif mt-1 text-title text-[var(--social-fg)]">{stat.value}</dd>
                 </div>
             ))}
         </dl>
@@ -163,8 +163,8 @@ export function FeaturedWork(props: {
                 <div className="gallery-mono text-caption uppercase text-[var(--social-fg-subtle)]">
                     {catalogueNumber(props.number)} · {shortDate(item.createdAt, now)}
                 </div>
-                <h2 className="gallery-serif mt-4 text-title leading-snug text-[var(--social-fg)] xl:text-display xl:leading-tight">{item.title}</h2>
-                {item.lead ? <FitText kind="preview" lines={3} text={item.lead} className="mt-4 text-footnote leading-relaxed text-[var(--social-fg-muted)]" /> : null}
+                <h2 className="gallery-serif mt-4 text-title text-[var(--social-fg)] xl:text-display ">{item.title}</h2>
+                {item.lead ? <FitText kind="preview" lines={3} text={item.lead} className="mt-4 text-footnote leading-5 text-[var(--social-fg-muted)]" /> : null}
                 <StatCells stats={item.stats.slice(0, 3)} className="mt-6" />
             </button>
         </article>

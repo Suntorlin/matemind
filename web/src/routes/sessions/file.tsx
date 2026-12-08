@@ -309,7 +309,7 @@ export default function FilePage() {
             <SubPageHeader title={fileName} subtitle={filePath || t('file.unknownPath')} subtitleKind="id" onBack={goBack} />
 
             <div className="bg-[var(--social-surface)]">
-                <div className="mx-auto w-full max-w-content px-3 py-2 flex items-center gap-2 border-b border-[var(--social-divider)]">
+                <div className="mx-auto w-full max-w-content px-5 py-2 flex items-center gap-2 border-b border-[var(--social-divider)]">
                     <FileIcon fileName={fileName} size={20} />
                     <FitText kind="id" text={filePath} className="flex-1 text-xs text-[var(--social-fg-muted)]" />
                     <IconButton label={t('file.copyPath')} onClick={() => copyPath(filePath)} className="-my-2">
@@ -332,7 +332,7 @@ export default function FilePage() {
 
             {diffContent ? (
                 <div className="bg-[var(--social-surface)]">
-                    <div className="mx-auto w-full max-w-content px-3 py-2 flex items-center gap-2 border-b border-[var(--social-divider)]">
+                    <div className="mx-auto w-full max-w-content px-5 py-2 flex items-center gap-2 border-b border-[var(--social-divider)]">
                         <SegmentedControl
                             label={`${t('file.mode.diff')} / ${t('file.mode.file')}`}
                             value={displayMode}

@@ -35,7 +35,7 @@ export function ChatTimeSeparator(props: { at: number }) {
     const { t, locale } = useTranslation()
     return (
         <div className="flex justify-center py-1" role="separator">
-            <span className="text-caption leading-[1.125rem] text-[var(--social-fg-subtle)]">
+            <span className="text-caption leading-5 text-[var(--social-fg-subtle)]">
                 {formatChatTimestamp(props.at, locale, t('mobile.time.yesterday'))}
             </span>
         </div>
@@ -177,7 +177,7 @@ function ProcessReasoning() {
             <button
                 type="button"
                 onClick={() => setOpen((value) => !value)}
-                className={cn('flex items-center gap-1.5 py-0.5 text-footnote text-[var(--social-fg-muted)]', TEXT_HIT_AREA_CLASS)}
+                className={cn('flex items-center gap-2 py-1 text-footnote text-[var(--social-fg-muted)]', TEXT_HIT_AREA_CLASS)}
             >
                 <ChevronRightIcon className={cn('h-3 w-3 transition-transform', open ? 'rotate-90' : '')} />
                 {t('mobile.turn.reasoning')}
@@ -267,14 +267,14 @@ function LiveStatusCard(props: {
 
     return (
         <div {...props.pressProps} className={cn('social-bubble-other w-full min-w-0 rounded-2xl rounded-tl-md px-4 py-3', props.pressClass)}>
-            <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex min-w-0 items-center gap-2">
                 <Spinner size="sm" label={null} className="shrink-0 text-[var(--social-fg)]" />
                 <FitText kind="title" lines={1} text={title} className="flex-1 text-body font-semibold text-[var(--social-fg)]" />
             </div>
             {progress ? (
-                <FitText kind="preview" lines={3} text={progress} className="mt-1.5 pl-[26px] text-body leading-relaxed text-[var(--social-fg-muted)]" />
+                <FitText kind="preview" lines={3} text={progress} className="mt-1 pl-6 text-body leading-6 text-[var(--social-fg-muted)]" />
             ) : toolDetail ? (
-                <FitText kind="preview" text={toolDetail} className="mt-1.5 pl-[26px] font-mono text-footnote text-[var(--social-fg-muted)]" />
+                <FitText kind="preview" text={toolDetail} className="mt-1 pl-6 font-mono text-footnote text-[var(--social-fg-muted)]" />
             ) : null}
             {props.onToggle ? (
                 <button
@@ -282,13 +282,13 @@ function LiveStatusCard(props: {
                     type="button"
                     onClick={props.onToggle}
                     aria-expanded={props.expanded}
-                    className={cn('ml-[26px] mt-1.5 flex w-fit items-center gap-1 text-caption tabular-nums text-[var(--social-fg-subtle)] transition-colors hover:text-[var(--social-fg-muted)] [-webkit-tap-highlight-color:transparent]', TEXT_HIT_AREA_CLASS)}
+                    className={cn('ml-6 mt-1 flex w-fit items-center gap-1 text-caption tabular-nums text-[var(--social-fg-subtle)] transition-colors hover:text-[var(--social-fg-muted)] [-webkit-tap-highlight-color:transparent]', TEXT_HIT_AREA_CLASS)}
                 >
                     {meta}
                     <ChevronRightIcon className={cn('h-3 w-3 transition-transform', props.expanded ? '-rotate-90' : 'rotate-90')} />
                 </button>
             ) : (
-                <div className="mt-1.5 pl-[26px] text-caption tabular-nums text-[var(--social-fg-subtle)]">{meta}</div>
+                <div className="mt-1 pl-6 text-caption tabular-nums text-[var(--social-fg-subtle)]">{meta}</div>
             )}
         </div>
     )
@@ -479,7 +479,7 @@ export function SocialAssistantMessage() {
     ].filter(Boolean).join(' · ')
 
     const processList = expanded ? (
-        <div ref={processRef} className="social-process animate-process-in ml-1 flex min-w-0 flex-col gap-2 py-1 pl-3.5">
+        <div ref={processRef} className="social-process animate-process-in ml-1 flex min-w-0 flex-col gap-2 py-1 pl-4">
             {hiddenProcessCount > 0 ? (
                 <Button
                     variant="secondary"
@@ -512,7 +512,7 @@ export function SocialAssistantMessage() {
         <MessagePrimitive.Root ref={rootRef} className="group/turn flex min-w-0 max-w-full flex-col gap-2" data-happy-message-id={messageId} data-sz-item="">
             {separatorAt !== undefined ? <ChatTimeSeparator at={separatorAt} /> : null}
             {/* One-to-one chat: no avatar beside replies, the header already shows who this is. */}
-            <div className="flex min-w-0 flex-col gap-1.5 overflow-x-hidden">
+            <div className="flex min-w-0 flex-col gap-2 overflow-x-hidden">
                 {isCliOutput ? (
                     <CliOutputBlock text={content.find((part) => part.type === 'text')?.text ?? ''} />
                 ) : isRunning ? (
@@ -547,13 +547,13 @@ export function SocialAssistantMessage() {
                                 ))}
                             </div>
                         ) : (
-                            <div className="social-bubble-other w-fit rounded-2xl rounded-tl-md px-4 py-2.5 text-body text-[var(--social-fg-muted)]">
+                            <div className="social-bubble-other w-fit rounded-2xl rounded-tl-md px-4 py-3 text-body text-[var(--social-fg-muted)]">
                                 {layout.steps > 0 ? t('mobile.turn.done', { n: layout.steps }) : t('mobile.turn.noReply')}
                             </div>
                         )}
 
                         {zoomSnap !== ZOOM_BRIEF && (hasProcess || reportLinks.length > 0 || answerText) ? (
-                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-1 text-caption text-[var(--social-fg-subtle)]">
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-1 text-caption text-[var(--social-fg-subtle)]">
                                 {hasProcess ? (
                                     <button
                                         ref={footerRef}
@@ -654,14 +654,14 @@ export function SocialUserMessage() {
                     <CliOutputBlock text={text} />
                 </div>
             ) : (
-                <div className="flex min-w-0 items-end justify-end gap-1.5 pl-12">
+                <div className="flex min-w-0 items-end justify-end gap-2 pl-12">
                     {status ? (
-                        <div className="shrink-0 pb-1.5">
+                        <div className="shrink-0 pb-2">
                             <MessageStatusIndicator status={status} onRetry={onRetry} />
                         </div>
                     ) : null}
                     <div className={cn(
-                        'social-bubble-self min-w-0 max-w-full rounded-2xl rounded-br-md px-4 py-2.5 text-body leading-[1.55] break-words [overflow-wrap:anywhere]',
+                        'social-bubble-self min-w-0 max-w-full rounded-2xl rounded-br-md px-4 py-3 text-body leading-6 break-words [overflow-wrap:anywhere]',
                         // Same reason as the reply card: moving words keep their measured width.
                         showZoomMorph ? 'w-full' : ''
                     )}>

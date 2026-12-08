@@ -128,7 +128,7 @@ export function BottomSheet(props: {
 /** Muted (or error) line of text between sheet sections: loading, empty and error states. */
 export function SheetNote(props: { children: ReactNode; tone?: 'error' }) {
     return (
-        <div className={cn('px-5 pb-3 text-footnote leading-relaxed', props.tone === 'error' ? 'text-[var(--social-danger)]' : 'text-[var(--social-fg-muted)]')}>
+        <div className={cn('px-5 pb-3 text-footnote leading-5', props.tone === 'error' ? 'text-[var(--social-danger)]' : 'text-[var(--social-fg-muted)]')}>
             {props.children}
         </div>
     )
@@ -143,7 +143,7 @@ export function SheetSection(props: { title?: string; children: ReactNode; class
                     {props.title}
                 </div>
             ) : null}
-            <div className="overflow-hidden rounded-2xl border border-[var(--social-border)]">
+            <div className="overflow-hidden rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)]">
                 {props.children}
             </div>
         </section>
@@ -238,7 +238,7 @@ export function SheetOption(props: {
                     {props.label}
                 </span>
                 {props.description ? (
-                    <span className="mt-0.5 block text-caption leading-snug text-[var(--social-fg-muted)]">{props.description}</span>
+                    <span className="mt-1 block text-caption text-[var(--social-fg-muted)]">{props.description}</span>
                 ) : null}
             </span>
             <span className={cn('shrink-0 text-[var(--social-fg)] transition-opacity', props.selected ? 'opacity-100' : 'opacity-0')}>
@@ -270,7 +270,7 @@ export function SheetSwitchRow(props: {
             <span className="min-w-0 flex-1">
                 <span className="block text-body text-[var(--social-fg)]">{props.label}</span>
                 {props.description ? (
-                    <span className="mt-0.5 block text-caption leading-snug text-[var(--social-fg-muted)]">{props.description}</span>
+                    <span className="mt-1 block text-caption text-[var(--social-fg-muted)]">{props.description}</span>
                 ) : null}
             </span>
             <SwitchTrack checked={props.checked} />

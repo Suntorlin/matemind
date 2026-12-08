@@ -81,21 +81,18 @@ function PermissionRowButton(props: {
     disabled: boolean
     onClick: () => void
 }) {
-    const tone = props.tone === 'allow'
-        ? 'text-[var(--app-badge-success-text)] hover:text-[var(--app-badge-success-text)]'
-        : props.tone === 'deny'
-            ? 'text-[var(--social-danger)] hover:text-[var(--social-danger)]'
-            : 'text-[var(--social-fg)]'
+    // Spaces 10 / 12: the main answer is the one primary capsule; every other answer is a neutral row.
+    const primary = props.tone === 'allow'
 
     return (
         <Button
-            variant="ghost"
-            className={cn('w-full justify-between rounded-xl px-3 text-left font-normal', tone)}
+            variant={primary ? 'default' : 'ghost'}
+            className={cn('w-full', primary ? 'justify-center' : 'justify-between rounded-xl px-3 text-left font-normal text-[var(--social-fg)]')}
             disabled={props.disabled}
             aria-busy={props.loading === true}
             onClick={props.onClick}
         >
-            <span className="flex-1">{props.label}</span>
+            <span className={primary ? undefined : 'flex-1'}>{props.label}</span>
             {props.loading ? (
                 <span className="ml-2 shrink-0">
                     <Spinner size="sm" label={null} className="text-current" />
@@ -235,7 +232,8 @@ export function PermissionFooter(props: {
 
     return (
         <div className="mt-2">
-            <div className="text-xs text-[var(--social-fg-muted)]">{summary}</div>
+            {/* The buttons already say an answer is awaited; only a plan review keeps its line. */}
+            {isPlanTool ? <div className="text-xs text-[var(--social-fg-muted)]">{summary}</div> : null}
 
             {error ? (
                 <div className="mt-2 text-xs text-[var(--social-danger)]">

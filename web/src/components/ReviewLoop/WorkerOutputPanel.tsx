@@ -6,7 +6,7 @@ import { useTranslation } from '@/lib/use-translation'
 import { cn } from '@/lib/utils'
 import type { WorkerOutput } from '@/types/api'
 
-const CODE_BLOCK_CLASS = 'min-w-0 overflow-auto rounded-xl bg-[var(--social-muted)] px-3 py-2 font-mono text-caption leading-relaxed text-[var(--social-fg)]'
+const CODE_BLOCK_CLASS = 'min-w-0 overflow-auto rounded-xl bg-[var(--social-muted)] px-3 py-2 font-mono text-caption leading-5 text-[var(--social-fg)]'
 
 function Section({
     title,
@@ -49,7 +49,7 @@ function CommandEntry({ command, exitCode, stdout, stderr }: {
 }) {
     const { t } = useTranslation()
     return (
-        <div className="flex min-w-0 flex-col gap-1.5">
+        <div className="flex min-w-0 flex-col gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <span className="break-all font-mono text-footnote text-[var(--social-fg)]">$ {command}</span>
                 <Badge variant={exitCode === 0 ? 'success' : 'destructive'}>{t('loops.output.exit', { code: exitCode })}</Badge>

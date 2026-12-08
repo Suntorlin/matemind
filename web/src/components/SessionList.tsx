@@ -22,6 +22,8 @@ import type { ApiClient } from '@/api/client'
 import { useLongPress } from '@/hooks/useLongPress'
 import { cn } from '@/lib/utils'
 import { FeedRow } from '@/components/ui/FeedRow'
+import { CountBadge } from '@/components/ui/badge'
+import { StatusText } from '@/components/ui/StatusText'
 import { usePlatform } from '@/hooks/usePlatform'
 import { useSessionActions } from '@/hooks/mutations/useSessionActions'
 import { SessionActionMenu } from '@/components/SessionActionMenu'
@@ -371,8 +373,9 @@ function FeedPreviewStatus(props: { session: SessionSummary; active: boolean; th
     const { session: s } = props
     if (props.active && s.pendingRequestsCount > 0) {
         return (
-            <span className="shrink-0 font-semibold text-[var(--social-badge)]">
-                {t('mobile.feed.pending', { n: s.pendingRequestsCount })} ·
+            <span className="inline-flex shrink-0 items-center gap-1">
+                <StatusText tone="caution">{t('mobile.feed.pending', { n: s.pendingRequestsCount })}</StatusText>
+                <span aria-hidden="true">·</span>
             </span>
         )
     }
@@ -380,7 +383,7 @@ function FeedPreviewStatus(props: { session: SessionSummary; active: boolean; th
     return (
         <span className="inline-flex shrink-0 items-center font-semibold text-[var(--social-fg)]">
             {t('mobile.feed.thinking')}
-            <span className="typing-dots ml-0.5 inline-flex items-center" aria-hidden="true">
+            <span className="typing-dots ml-1 inline-flex items-center" aria-hidden="true">
                 <span /><span /><span />
             </span>
         </span>
@@ -628,7 +631,7 @@ function SessionItem(props: {
                     <button
                         type="button"
                         {...longPressHandlers}
-                        className={`session-list-item flex w-full flex-col text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--social-fg)] select-none ${isCompact ? 'gap-0.5 px-2.5 py-1.5' : 'gap-1.5 px-3 py-3'} ${selected ? 'bg-[var(--social-muted)]' : ''}`}
+                        className={`session-list-item flex w-full flex-col text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--social-fg)] select-none ${isCompact ? 'gap-1 px-3 py-2' : 'gap-2 px-3 py-3'} ${selected ? 'bg-[var(--social-selected)]' : ''}`}
                         style={{ WebkitTouchCallout: 'none' }}
                         aria-current={selected ? 'page' : undefined}
                     >
@@ -658,9 +661,9 @@ function SessionItem(props: {
                                     )
                                 })()}
                                 {s.pendingRequestsCount + familyWaiting > 0 ? (
-                                    <span className="text-[var(--app-badge-warning-text)]">
+                                    <StatusText tone="caution">
                                         {t('session.item.pending')} {s.pendingRequestsCount + familyWaiting}
-                                    </span>
+                                    </StatusText>
                                 ) : null}
                                 <span
                                     className={`text-[var(--social-fg-muted)] transition-opacity ${sessionQuickArchiveEnabled && isQuickArchiveVisible ? 'opacity-0 pointer-events-none' : ''}`}
@@ -677,7 +680,7 @@ function SessionItem(props: {
                                 {userTags.map((tag) => (
                                     <span
                                         key={tag}
-                                        className="rounded-full bg-[var(--social-muted)] px-2 py-0.5 text-caption text-[var(--social-fg-muted)]"
+                                        className="rounded-full bg-[var(--social-muted)] px-2 py-1 text-caption text-[var(--social-fg-muted)]"
                                     >
                                         #{tagLabel(tag, employees)}
                                     </span>
@@ -835,7 +838,7 @@ function FamilyFoldChip(props: { family: EmployeeFamily; expanded: boolean; feed
                 onClick={props.onToggle}
                 aria-expanded={props.expanded}
                 title={t('employeeFold.toggle')}
-                className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--social-border)] bg-[var(--social-surface)] px-2.5 py-0.5 text-caption text-[var(--social-fg)] transition-colors hover:bg-[var(--social-hover)]"
+                className="inline-flex max-w-full items-center gap-2 rounded-full border border-[var(--social-border)] bg-[var(--social-surface)] px-3 py-1 text-caption text-[var(--social-fg)] transition-colors hover:bg-[var(--social-hover)]"
             >
                 <DisclosureIcon className="h-3 w-3 shrink-0 text-[var(--social-fg-muted)]" open={props.expanded} />
                 <span className="shrink-0">{t('employeeFold.children', { n: family.children.length })}</span>
@@ -872,7 +875,7 @@ function FamilySectionRow(props: { section: FoldSection; open: boolean; feed: bo
                 type="button"
                 onClick={props.onToggle}
                 aria-expanded={props.open}
-                className="flex w-full items-center gap-1.5 border-l-2 border-[var(--social-border)] py-1.5 pl-3 text-left text-caption text-[var(--social-fg-muted)] transition-colors hover:text-[var(--social-fg)]"
+                className="flex w-full items-center gap-2 border-l-2 border-[var(--social-border)] py-2 pl-3 text-left text-caption text-[var(--social-fg-muted)] transition-colors hover:text-[var(--social-fg)]"
             >
                 <DisclosureIcon className="h-3 w-3 shrink-0" open={props.open} />
                 <FitText
@@ -910,9 +913,9 @@ function FamilyChildRow(props: {
     const mini = (
         <span
             className={cn(
-                'flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--social-muted)] text-[11px] font-semibold text-[var(--social-fg-muted)]',
-                child.state === 'running' && 'ring-2 ring-[var(--social-success)] ring-offset-1 ring-offset-[var(--social-surface)]',
-                child.state === 'waiting' && 'ring-2 ring-[var(--social-warning)] ring-offset-1 ring-offset-[var(--social-surface)]'
+                'flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--social-muted)] text-micro font-semibold text-[var(--social-fg-muted)]',
+                child.state === 'running' && 'ring-2 ring-[var(--social-success)] ring-offset-1 ring-offset-[var(--social-canvas)]',
+                child.state === 'waiting' && 'ring-2 ring-[var(--social-warning)] ring-offset-1 ring-offset-[var(--social-canvas)]'
             )}
             aria-hidden="true"
         >
@@ -925,7 +928,7 @@ function FamilyChildRow(props: {
                 <button
                     type="button"
                     onClick={() => props.onSelect(child.session.id)}
-                    className="flex w-full items-center gap-2 rounded-xl border border-[var(--app-badge-warning-border)] bg-[var(--app-badge-warning-bg)] px-2.5 py-1.5 text-left text-footnote text-[var(--social-fg)]"
+                    className="flex w-full items-center gap-2 rounded-xl border border-[var(--app-badge-warning-border)] bg-[var(--app-badge-warning-bg)] px-3 py-2 text-left text-footnote text-[var(--social-fg)]"
                 >
                     {mini}
                     <FitText kind="preview" text={title} className="min-w-0 flex-1" />
@@ -941,8 +944,8 @@ function FamilyChildRow(props: {
                 onClick={() => props.onSelect(child.session.id)}
                 aria-current={props.selected ? 'page' : undefined}
                 className={cn(
-                    'flex w-full items-center gap-2 border-l-2 border-[var(--social-border)] py-1.5 pl-3 pr-2 text-left text-footnote transition-colors hover:bg-[var(--social-hover)]',
-                    props.selected && 'bg-[var(--social-muted)]',
+                    'flex w-full items-center gap-2 border-l-2 border-[var(--social-border)] py-2 pl-3 pr-2 text-left text-footnote transition-colors hover:bg-[var(--social-hover)]',
+                    props.selected && 'bg-[var(--social-selected)]',
                     (child.state === 'done' || child.state === 'idle' || child.state === 'stopped') && !props.selected && 'text-[var(--social-fg-muted)]'
                 )}
             >
@@ -988,10 +991,10 @@ function FamilyAvatarToggle(props: { family?: EmployeeFamily; expanded: boolean;
             {props.children}
             <span
                 className={cn(
-                    'absolute -bottom-1 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center gap-px rounded-full px-1 text-[10px] font-semibold tabular-nums leading-none shadow-[0_0_0_2px_var(--social-surface)] transition-colors',
+                    'absolute -bottom-1 -right-2 flex h-5 min-w-5 items-center justify-center gap-px rounded-full px-1 text-micro font-semibold tabular-nums shadow-[0_0_0_2px_var(--social-canvas)] transition-colors',
                     props.expanded
                         ? 'bg-[var(--social-fg)] text-[var(--social-surface)]'
-                        : 'bg-[var(--social-muted)] text-[var(--social-fg)]'
+                        : 'bg-[var(--social-surface)] text-[var(--social-fg)]'
                 )}
                 aria-hidden="true"
             >
@@ -1012,7 +1015,7 @@ function FamilyHistoryRow(props: { family: EmployeeFamily; count: number; feed: 
             <button
                 type="button"
                 onClick={() => void navigate({ to: '/employees/$employeeId', params: { employeeId: employee.id } })}
-                className="flex w-full items-center gap-1.5 border-l-2 border-[var(--social-border)] py-1.5 pl-3 text-left text-caption text-[var(--social-fg-muted)] transition-colors hover:text-[var(--social-fg)]"
+                className="flex w-full items-center gap-2 border-l-2 border-[var(--social-border)] py-2 pl-3 text-left text-caption text-[var(--social-fg-muted)] transition-colors hover:text-[var(--social-fg)]"
             >
                 <span className="min-w-0 flex-1">{t('employeeFold.history', { n: props.count })}</span>
                 <span className="shrink-0" aria-hidden="true">›</span>
@@ -1040,12 +1043,12 @@ function EmployeeStubRow(props: { family: EmployeeFamily; feed: boolean; expande
                 >
                 <span className={cn(
                     'relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--social-muted)] text-xl',
-                    waiting > 0 ? 'ring-2 ring-[var(--social-warning)] ring-offset-2 ring-offset-[var(--social-surface)]'
-                        : live ? 'ring-2 ring-[var(--social-success)] ring-offset-2 ring-offset-[var(--social-surface)]' : ''
+                    waiting > 0 ? 'ring-2 ring-[var(--social-warning)] ring-offset-2 ring-offset-[var(--social-canvas)]'
+                        : live ? 'ring-2 ring-[var(--social-success)] ring-offset-2 ring-offset-[var(--social-canvas)]' : ''
                 )}>
                     {employee.emoji ?? '👤'}
                     {waiting > 0 ? (
-                        <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--social-danger)] px-1 text-[10px] font-semibold text-white">{waiting}</span>
+                        <CountBadge count={waiting} className="absolute -right-1 -top-1" />
                     ) : null}
                 </span>
                 </FamilyAvatarToggle>
@@ -1174,7 +1177,7 @@ function SessionGroupRow(props: {
         <div
             ref={setNodeRef}
             style={dragStyle}
-            className={`z-10 flex w-full items-center gap-1 cursor-grab active:cursor-grabbing select-none ${minimal ? 'px-4 pb-1 pt-4' : `border-b border-[var(--social-divider)] ${density === 'compact' ? 'px-2.5 py-1.5' : 'px-3 py-2'}`} ${isDropTarget ? 'bg-[var(--social-muted)]' : 'bg-[var(--social-surface)]'} ${isDragging ? 'opacity-70' : ''}`}
+            className={`z-10 flex w-full items-center gap-1 cursor-grab active:cursor-grabbing select-none ${minimal ? 'px-4 pb-1 pt-4' : `border-b border-[var(--social-divider)] ${density === 'compact' ? 'px-3 py-2' : 'px-3 py-2'}`} ${isDropTarget ? 'bg-[var(--social-muted)]' : 'bg-[var(--social-surface)]'} ${isDragging ? 'opacity-70' : ''}`}
             onContextMenu={(event) => {
                 event.preventDefault()
                 event.stopPropagation()
@@ -1202,7 +1205,7 @@ function SessionGroupRow(props: {
                             : `font-semibold ${density === 'compact' ? 'text-body' : 'text-base'}`}
                     />
                     {isProjectOffline ? (
-                        <span className="shrink-0 rounded-md bg-[var(--social-hover)] px-1.5 py-0.5 text-caption uppercase tracking-wide text-[var(--social-fg-muted)]">
+                        <span className="shrink-0 rounded-md bg-[var(--social-hover)] px-2 py-1 text-caption text-[var(--social-fg-muted)]">
                             {t('misc.offline')}
                         </span>
                     ) : null}
@@ -1254,13 +1257,13 @@ function OfflineSectionRow(props: {
             type="button"
             onClick={() => onToggleGroup(directory, isCollapsed)}
             aria-expanded={!isCollapsed}
-            className={`flex w-full items-center gap-2 text-left text-xs text-[var(--social-fg-muted)] transition-colors hover:text-[var(--social-fg)] ${props.minimal ? 'min-h-11 px-5 py-2' : `border-b border-[var(--social-divider)] ${density === 'compact' ? 'px-2.5 py-1.5' : 'px-3 py-2'}`}`}
+            className={`flex w-full items-center gap-2 text-left text-xs text-[var(--social-fg-muted)] transition-colors hover:text-[var(--social-fg)] ${props.minimal ? 'min-h-11 px-5 py-2' : `border-b border-[var(--social-divider)] ${density === 'compact' ? 'px-3 py-2' : 'px-3 py-2'}`}`}
         >
             <DisclosureIcon
                 className="h-3.5 w-3.5 text-[var(--social-fg-muted)]"
                 open={!isCollapsed}
             />
-            <span className="uppercase tracking-wide">{label ?? t('misc.offline')}</span>
+            <span>{label ?? t('misc.offline')}</span>
             <span className="text-[var(--social-fg-muted)]">
                 ({count})
             </span>

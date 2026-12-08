@@ -20,9 +20,10 @@ function addBadge() {
     badge.textContent = 'Demo · mock data, no AI calls'
     badge.setAttribute('style', [
         'position:fixed', 'left:50%', 'transform:translateX(-50%)', 'top:calc(env(safe-area-inset-top) + 6px)', 'z-index:2147483000',
-        'padding:3px 10px', 'border-radius:999px', 'font:600 11px/16px -apple-system,system-ui,sans-serif',
-        'color:#fff', 'background:linear-gradient(90deg,#f0a95c,#e2735a,#d96aa8)',
-        'box-shadow:0 1px 6px rgba(0,0,0,.18)', 'opacity:.92', 'pointer-events:none'
+        // A Spaces toast: ink pill, white text, weight 500, 12/16, shadow-2.
+        'padding:4px 12px', 'border-radius:999px', 'font:500 12px/16px -apple-system,system-ui,sans-serif',
+        'color:var(--social-primary-fg,#fff)', 'background:var(--social-primary,#111114)',
+        'box-shadow:var(--shadow-card)', 'pointer-events:none'
     ].join(';'))
     document.body.appendChild(badge)
     // Show it on arrival, then get out of the way of the page headers.
@@ -39,11 +40,11 @@ const GITHUB_MARK = '<svg viewBox="0 0 16 16" width="20" height="20" aria-hidden
 function addGitHubLink() {
     const style = document.createElement('style')
     style.textContent = `
-.matemind-demo-github{position:fixed;z-index:2147483000;display:flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:999px;
-  color:var(--social-fg,#09090b);background:var(--social-surface,#fff);border:1px solid var(--social-border,#e4e4e7);box-shadow:0 2px 10px rgba(0,0,0,.12);
-  right:14px;bottom:calc(env(safe-area-inset-bottom) + 136px);text-decoration:none}
-.matemind-demo-github:hover{background:var(--social-muted,#f4f4f5)}
-@media (min-width:1024px){.matemind-demo-github{right:auto;left:16px;bottom:76px;box-shadow:none}}`
+.matemind-demo-github{position:fixed;z-index:2147483000;display:flex;align-items:center;justify-content:center;width:44px;height:44px;border-radius:999px;
+  color:var(--social-fg);background:var(--social-surface);box-shadow:var(--shadow-card);
+  right:20px;bottom:calc(env(safe-area-inset-bottom) + 136px);text-decoration:none}
+.matemind-demo-github:hover{background:var(--social-hover)}
+@media (min-width:1024px){.matemind-demo-github{right:auto;left:14px;bottom:76px;box-shadow:none;background:transparent}}`
     document.head.appendChild(style)
     const link = document.createElement('a')
     link.className = 'matemind-demo-github'

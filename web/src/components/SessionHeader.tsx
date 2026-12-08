@@ -52,6 +52,7 @@ import { accountsKey } from '@/components/ClaudeAccounts/Settings'
 import { machineDefaultLabel, quotaOptionLabel } from '@/components/ClaudeAccounts/Selector'
 import { getMachineTitle } from '@/components/NewSession/MachineSelector'
 import { FitLine, FitText } from '@/components/ui/FitText'
+import { StatusIcon, type StatusTone } from '@/components/ui/StatusText'
 import { SubPageHeader } from '@/components/mobile/SubPageHeader'
 import { useMachines } from '@/hooks/queries/useMachines'
 import { getSessionLabelCandidates, getSessionTitle } from '@/lib/session-title'
@@ -67,13 +68,13 @@ const PERMISSION_TONE_TEXT: Record<PermissionModeTone, string> = {
 function getChatStatus(
     session: Session,
     t: (key: string) => string
-): { text: string; dotClass: string; textClass: string; pulse: boolean } {
+): { text: string; dotClass: string; textClass: string; pulse: boolean; tone?: StatusTone } {
     if (!session.active) {
         return { text: t('misc.offline'), dotClass: 'bg-[var(--social-fg-subtle)]', textClass: 'text-[var(--social-fg-muted)]', pulse: false }
     }
     const pendingRequests = session.agentState?.requests ? Object.keys(session.agentState.requests).length : 0
     if (pendingRequests > 0) {
-        return { text: t('misc.permissionRequired'), dotClass: 'bg-[var(--social-warning)]', textClass: 'text-[var(--social-warning)]', pulse: true }
+        return { text: t('misc.permissionRequired'), dotClass: 'bg-[var(--social-warning)]', textClass: 'text-[var(--social-warning)]', pulse: false, tone: 'caution' }
     }
     if (session.thinking) {
         return { text: t('mobile.chat.thinking'), dotClass: 'bg-[var(--social-fg)]', textClass: 'font-semibold text-[var(--social-fg)]', pulse: true }
@@ -313,7 +314,9 @@ export function SessionHeader(props: {
 
     const statusLine = (
         <>
-            <span className={cn('h-[7px] w-[7px] shrink-0 rounded-full', status.dotClass, status.pulse ? 'animate-pulse' : '')} />
+            {status.tone
+                ? <StatusIcon tone={status.tone} className={cn('h-[13px] w-[13px]', status.textClass)} />
+                : <span className={cn('h-[7px] w-[7px] shrink-0 rounded-full', status.dotClass, status.pulse ? 'animate-pulse' : '')} />}
             <span className={cn('shrink-0', status.textClass)}>{status.text}</span>
             {/* Only red shows here; yellow waits in the info sheet. */}
             {guard?.status === 'alert' ? (
@@ -347,12 +350,14 @@ export function SessionHeader(props: {
     // Session info: bottom sheet on phones, floating card under the "…" button on desktop.
     const infoSheet = (
         <BottomSheet open={infoOpen} onOpenChange={setInfoOpen} title={t('mobile.chat.info')} hideTitle popoverAnchor={isMobileLayout ? null : infoAnchor}>
-            <div className="flex items-center gap-3.5 px-5 pb-5 pt-2">
+            <div className="flex items-center gap-3 px-5 pb-5 pt-2">
                 <SessionAvatar session={session} size={48} ring={avatarRing} muted={!session.active} />
                 <div className="min-w-0 flex-1">
-                    <FitText kind="title" text={title} className="text-headline font-semibold leading-snug tracking-[-0.01em] text-[var(--social-fg)]" />
-                    <div className="mt-1 flex min-w-0 items-center gap-1.5 text-footnote text-[var(--social-fg-muted)]">
-                        <span className={cn('h-[7px] w-[7px] shrink-0 rounded-full', status.dotClass)} />
+                    <FitText kind="title" text={title} className="text-headline font-semibold tracking-[-0.01em] text-[var(--social-fg)]" />
+                    <div className="mt-1 flex min-w-0 items-center gap-2 text-footnote text-[var(--social-fg-muted)]">
+                        {status.tone
+                            ? <StatusIcon tone={status.tone} className={cn('h-[13px] w-[13px]', status.textClass)} />
+                            : <span className={cn('h-[7px] w-[7px] shrink-0 rounded-full', status.dotClass)} />}
                         <span className={cn('shrink-0', status.textClass)}>{status.text}</span>
                         <FitText kind="preview" className="flex-1" text={`· ${flavor ?? 'unknown'} · ${getProjectName(getSessionProjectPath(session))}`} />
                     </div>

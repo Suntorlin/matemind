@@ -198,7 +198,7 @@ function TurnPage(props: { turn: ConversationTurn; running: boolean; picked: num
         <div className="mx-auto w-full max-w-content pb-6">
             {/* The question and one line of facts; the report under it is the page. */}
             <div className="px-4 pb-4 pt-3">
-                <FitText kind="title" lines={3} text={question.text || t('turnPages.noQuestion')} className="text-headline leading-relaxed text-[var(--social-fg)]" />
+                <FitText kind="title" lines={3} text={question.text || t('turnPages.noQuestion')} className="text-headline leading-6 text-[var(--social-fg)]" />
                 <div className="mt-1 flex flex-wrap items-baseline gap-x-3 text-caption text-[var(--social-fg-muted)]">
                     <button
                         type="button"
@@ -869,7 +869,7 @@ export function TurnPages(props: {
 
             <BottomSheet open={tocOpen && Boolean(pageToc)} onOpenChange={setTocOpen} title={t('turnPages.contents')}>
                 <div className="px-4 pb-4">
-                    <div className="overflow-hidden rounded-2xl border border-[var(--social-border)]">
+                    <div className="overflow-hidden rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)]">
                         {(pageToc ?? []).map((item, index) => (
                             <SheetOption
                                 key={item.id}
@@ -905,7 +905,7 @@ export function TurnPages(props: {
                                     goTo(index, false)
                                 }}
                                 className={cn(
-                                    'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-[var(--social-hover)]',
+                                    'flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors hover:bg-[var(--social-hover)]',
                                     index === current && 'bg-[var(--social-muted)] hover:bg-[var(--social-muted)]'
                                 )}
                             >

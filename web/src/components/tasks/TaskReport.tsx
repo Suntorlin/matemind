@@ -50,7 +50,7 @@ function SourceBadge(props: { source: CriterionSource; t: Translate }) {
 
 /** A grouped card, same frame as the report kit's Checklist. */
 function Group(props: { children: ReactNode }) {
-    return <div className="mx-4 divide-y divide-[var(--social-divider)] overflow-hidden rounded-2xl border border-[var(--social-border)]">{props.children}</div>
+    return <div className="mx-4 divide-y divide-[var(--social-divider)] overflow-hidden rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)]">{props.children}</div>
 }
 
 function AddButton(props: { label: string; onClick: () => void }) {
@@ -80,7 +80,7 @@ function InlineEditor(props: { value: string; label: string; maxLength: number; 
 function LineRow(props: { text: string; onEdit: () => void; onRemove: () => void; t: Translate }) {
     return (
         <div className="flex min-h-[52px] items-center gap-1 py-1 pl-4 pr-1">
-            <p className="min-w-0 flex-1 py-2 text-body leading-snug text-[var(--social-fg)]">{props.text}</p>
+            <p className="min-w-0 flex-1 py-2 text-body text-[var(--social-fg)]">{props.text}</p>
             <IconButton label={props.t('taskGuide.edit')} onClick={props.onEdit} className="shrink-0 text-[var(--social-fg-muted)]">
                 <PencilIcon className="h-[18px] w-[18px]" />
             </IconButton>
@@ -212,7 +212,7 @@ function DraftReport(props: {
             ) : null}
 
             <SectionCaption trailing={edits.added.length < 4 ? <AddButton label={t('taskGuide.addCriterion')} onClick={() => { patch({ added: [...edits.added, ''] }); setEditing(`add:${edits.added.length}`) }} /> : undefined}>
-                <span className="inline-flex items-center gap-1.5">{t('taskGuide.criteria')}<InfoTip text={`${t('taskGuide.criteriaHint')}${t('taskReport.confirmHint')}`} /></span>
+                <span className="inline-flex items-center gap-2">{t('taskGuide.criteria')}<InfoTip text={`${t('taskGuide.criteriaHint')}${t('taskReport.confirmHint')}`} /></span>
             </SectionCaption>
             <Group>
                 {draft.criteria.map((criterion) => {
@@ -222,7 +222,7 @@ function DraftReport(props: {
                     return (
                         <CheckRow
                             key={key}
-                            className="pl-1.5 pr-1"
+                            className="pl-2 pr-1"
                             checked={edits.kept[criterion.id] !== false}
                             onCheckedChange={(checked) => patch({ kept: { ...edits.kept, [criterion.id]: checked } })}
                             label={text}
@@ -243,7 +243,7 @@ function DraftReport(props: {
                     return (
                         <CheckRow
                             key={key}
-                            className="pl-1.5 pr-1"
+                            className="pl-2 pr-1"
                             checked
                             onCheckedChange={() => setAdded(null)}
                             label={text}
@@ -419,7 +419,7 @@ export function TaskReport(props: {
                     {guiding && task.guide.request && !draft ? (
                         <>
                             <SectionCaption>{t('taskGuide.request')}</SectionCaption>
-                            <p className="mx-4 whitespace-pre-line rounded-2xl bg-[var(--social-muted)] px-4 py-3 text-body leading-relaxed text-[var(--social-fg)]">{task.guide.request}</p>
+                            <p className="mx-4 whitespace-pre-line rounded-2xl bg-[var(--social-muted)] px-4 py-3 text-body leading-6 text-[var(--social-fg)]">{task.guide.request}</p>
                         </>
                     ) : null}
 

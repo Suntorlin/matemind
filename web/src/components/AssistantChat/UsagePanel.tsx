@@ -67,7 +67,7 @@ function ProgressRow(props: {
 }) {
     const safePct = props.percentage === null ? 0 : Math.min(100, Math.max(0, props.percentage))
     return (
-        <div className="flex flex-col gap-1.5">
+        <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between gap-3 text-caption">
                 <span className="text-[var(--social-fg)]">{props.label}</span>
                 <span className="shrink-0 text-[var(--social-fg-muted)]">
@@ -111,7 +111,7 @@ export function UsagePanel(props: UsagePanelProps) {
 
     return (
         <div className="flex w-72 flex-col gap-3 rounded-2xl border border-[var(--social-border)] bg-[var(--social-surface)] p-3 shadow-[var(--shadow-float)]">
-            <div className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between text-caption font-semibold">
                     <span className="text-[var(--social-fg)]">{t('usage.contextWindow')}</span>
                     {contextRow ? (

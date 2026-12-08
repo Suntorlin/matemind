@@ -337,7 +337,7 @@ export function ScheduleFormDialog(props: {
                         </FormField>
                     ) : null}
 
-                    <div className="rounded-xl bg-[var(--social-hover)] px-3.5 py-3 text-footnote" aria-live="polite">
+                    <div className="rounded-xl bg-[var(--social-hover)] px-4 py-3 text-footnote" aria-live="polite">
                         {check.error ? (
                             <span className="text-[var(--social-danger)]">{specErrorText(check.error, t)}</span>
                         ) : state.draft.kind === 'manual' ? (
@@ -349,7 +349,7 @@ export function ScheduleFormDialog(props: {
                                 <div className="font-semibold text-[var(--social-fg-muted)]">
                                     {otherZone ? t('scheduled.form.previewLocal') : t('scheduled.form.preview')}
                                 </div>
-                                <ul className="mt-1 flex flex-col gap-0.5 text-[var(--social-fg)]">
+                                <ul className="mt-1 flex flex-col gap-1 text-[var(--social-fg)]">
                                     {upcoming.map((at) => <li key={at}>{formatScheduleTime(at, locale)}</li>)}
                                 </ul>
                             </>

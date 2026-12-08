@@ -58,7 +58,8 @@ function OverviewSection(props: {
             <ListGroup>
                 <ListRow
                     title={t('employees.detail.active')}
-                    subtitle={t(`employees.status.${employee.status}`)}
+                    // The switch already says on / off; only a status the switch cannot show gets a subtitle (Spaces 12).
+                    subtitle={employee.status === 'active' || employee.status === 'paused' ? undefined : t(`employees.status.${employee.status}`)}
                     trailing={(
                         <Switch
                             checked={employee.status === 'active'}
@@ -124,7 +125,7 @@ function IdentityEditor(props: { label: string; hint: string; value: string; bus
             <AutoTextarea
                 minRows={4}
                 maxRows={18}
-                className="w-full resize-none bg-transparent px-4 py-3 text-footnote leading-relaxed text-[var(--social-fg)] outline-none"
+                className="w-full resize-none bg-transparent px-4 py-3 text-footnote leading-5 text-[var(--social-fg)] outline-none"
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
             />
@@ -197,7 +198,7 @@ function MemorySection(props: {
                                 <p className="pb-2 text-caption text-[var(--social-fg-muted)]">
                                     {t('employees.detail.memoryViewAt', { when: new Date(view.generatedAt).toLocaleString(locale) })}
                                 </p>
-                                <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded-xl bg-[var(--social-muted)] p-3 text-footnote leading-relaxed text-[var(--social-fg)]">
+                                <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded-xl bg-[var(--social-muted)] p-3 text-footnote leading-5 text-[var(--social-fg)]">
                                     {view.content}
                                 </pre>
                             </div>
@@ -421,7 +422,7 @@ export default function EmployeeDetailPage() {
 
     if (!employee) {
         return (
-            <div className="flex h-full min-h-0 flex-col bg-[var(--social-surface)]">
+            <div className="flex h-full min-h-0 flex-col bg-[var(--social-canvas)]">
                 {isMobile ? <SubPageHeader title={t('employees.title')} onBack={goBack} /> : <DesktopPaneHeader title={t('employees.title')} />}
                 <div className="min-h-0 flex-1 overflow-y-auto">
                     {isLoading ? (
@@ -478,14 +479,14 @@ export default function EmployeeDetailPage() {
     const memoryBusy = generateMemory.isPending || syncMemory.isPending || maintain.isPending
 
     return (
-        <div className="flex h-full min-h-0 flex-col bg-[var(--social-surface)]">
+        <div className="flex h-full min-h-0 flex-col bg-[var(--social-canvas)]">
             {isMobile ? (
                 <SubPageHeader title={name} subtitle={employee.directory} onBack={goBack} />
             ) : (
                 <DesktopPaneHeader avatar={<Orb seed={employee.id} size={36} muted={employee.status !== 'active'} />} title={name} subtitle={employee.directory} />
             )}
             <div className="min-h-0 flex-1 overflow-y-auto">
-                <div className="mx-auto w-full max-w-content px-4 pb-10 pt-4">
+                <div className="mx-auto w-full max-w-content px-5 pb-10 pt-4">
                     <div className="flex flex-col gap-5">
                         <div className="flex flex-col gap-2">
                             <TextField
@@ -515,7 +516,8 @@ export default function EmployeeDetailPage() {
                                     onClaudeAccountChange={clone.edit('claudeAccount')}
                                 />
                             ) : null}
-                            <div className="flex gap-2">
+                            {/* Three buttons do not fit 358px: the row wraps instead of running off the edge (Spaces 16). */}
+                            <div className="flex flex-wrap gap-2">
                                 <Button className="flex-1 sm:flex-none" onClick={handleWake} disabled={wake.isPending || employee.status !== 'active'}>
                                     {wake.isPending ? t('employees.detail.waking') : t('employees.detail.wakeNow')}
                                 </Button>
@@ -537,7 +539,7 @@ export default function EmployeeDetailPage() {
                             {notice ? <p role="status" className="px-1 text-footnote text-[var(--social-fg-muted)]">{notice}</p> : null}
                         </div>
 
-                        <div className="flex flex-wrap gap-2" role="tablist" aria-label={t('employees.title')}>
+                        <div className="flex flex-wrap gap-x-2 gap-y-3" role="tablist" aria-label={t('employees.title')}>
                             {SECTIONS.map((key) => (
                                 <Chip key={key} role="tab" aria-selected={section === key} selected={section === key} onClick={() => setSection(key)}>
                                     {t(`employees.detail.section.${key}`)}

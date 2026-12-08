@@ -71,7 +71,7 @@ function HappyNestedBlockList(props: {
                                     <LazyRainbowText text={block.text} />
                                 </div>
                                 {status ? (
-                                    <div className="shrink-0 self-end pb-0.5">
+                                    <div className="shrink-0 self-end pb-1">
                                         <MessageStatusIndicator status={status} onRetry={onRetry} />
                                     </div>
                                 ) : null}
@@ -121,7 +121,7 @@ function HappyNestedBlockList(props: {
                     const taskChildren = isTask ? splitTaskChildren(block) : null
 
                     return (
-                        <div key={`tool:${block.id}`} className={isReasoningTool ? 'py-0' : (isCompact ? 'py-0.5' : 'py-1')}>
+                        <div key={`tool:${block.id}`} className={isReasoningTool ? 'py-0' : (isCompact ? 'py-1' : 'py-1')}>
                             <ToolCard
                                 api={ctx.api}
                                 sessionId={ctx.sessionId}
@@ -135,23 +135,23 @@ function HappyNestedBlockList(props: {
                                 isTask ? (
                                     <>
                                         {taskChildren && taskChildren.pending.length > 0 ? (
-                                            <div className={isCompact ? 'mt-1.5 pl-2.5' : 'mt-2 pl-3'}>
+                                            <div className={isCompact ? 'mt-1 pl-3' : 'mt-2 pl-3'}>
                                                 <HappyNestedBlockList blocks={taskChildren.pending} density={props.density} />
                                             </div>
                                         ) : null}
                                         {taskChildren && taskChildren.rest.length > 0 ? (
-                                            <details className={isCompact ? 'mt-1.5' : 'mt-2'}>
+                                            <details className={isCompact ? 'mt-1' : 'mt-2'}>
                                                 <summary className="cursor-pointer text-xs text-[var(--social-fg-muted)]">
                                                     Task details ({taskChildren.rest.length})
                                                 </summary>
-                                                <div className={isCompact ? 'mt-1.5 pl-2.5' : 'mt-2 pl-3'}>
+                                                <div className={isCompact ? 'mt-1 pl-3' : 'mt-2 pl-3'}>
                                                     <HappyNestedBlockList blocks={taskChildren.rest} density={props.density} />
                                                 </div>
                                             </details>
                                         ) : null}
                                     </>
                                 ) : (
-                                    <div className={isCompact ? 'mt-1.5 pl-2.5' : 'mt-2 pl-3'}>
+                                    <div className={isCompact ? 'mt-1 pl-3' : 'mt-2 pl-3'}>
                                         <HappyNestedBlockList blocks={block.children} density={props.density} />
                                     </div>
                                 )
@@ -179,8 +179,8 @@ export function HappyToolMessage(props: ToolCallMessagePartProps) {
         const resultText = hasResult ? safeStringify(props.result) : ''
 
         return (
-            <div className={`${isCompact ? 'py-0.5' : 'py-1'} min-w-0 max-w-full overflow-x-hidden`}>
-                <div className={`rounded-xl bg-[var(--social-muted)] ${isCompact ? 'p-2.5' : 'p-3'}`}>
+            <div className={`${isCompact ? 'py-1' : 'py-1'} min-w-0 max-w-full overflow-x-hidden`}>
+                <div className={`rounded-xl bg-[var(--social-muted)] ${isCompact ? 'p-3' : 'p-3'}`}>
                     <div className="flex items-center gap-2 text-xs">
                         <div className="font-mono text-[var(--social-fg-muted)]">
                             {t('tool.label', { name: props.toolName })}
@@ -194,13 +194,13 @@ export function HappyToolMessage(props: ToolCallMessagePartProps) {
                     </div>
 
                     {hasArgsText ? (
-                        <div className={isCompact ? 'mt-1.5' : 'mt-2'}>
+                        <div className={isCompact ? 'mt-1' : 'mt-2'}>
                             <CodeBlock code={argsText} language="json" />
                         </div>
                     ) : null}
 
                     {hasResult ? (
-                        <div className={isCompact ? 'mt-1.5' : 'mt-2'}>
+                        <div className={isCompact ? 'mt-1' : 'mt-2'}>
                             <CodeBlock code={resultText} language={typeof props.result === 'string' ? 'text' : 'json'} />
                         </div>
                     ) : null}
@@ -215,7 +215,7 @@ export function HappyToolMessage(props: ToolCallMessagePartProps) {
     const taskChildren = isTask ? splitTaskChildren(block) : null
 
     return (
-        <div className={`${isReasoningTool ? 'py-0' : (isCompact ? 'py-0.5' : 'py-1')} min-w-0 max-w-full overflow-x-hidden`}>
+        <div className={`${isReasoningTool ? 'py-0' : (isCompact ? 'py-1' : 'py-1')} min-w-0 max-w-full overflow-x-hidden`}>
             <ToolCard
                 api={ctx.api}
                 sessionId={ctx.sessionId}
@@ -229,23 +229,23 @@ export function HappyToolMessage(props: ToolCallMessagePartProps) {
                 isTask ? (
                     <>
                         {taskChildren && taskChildren.pending.length > 0 ? (
-                            <div className={isCompact ? 'mt-1.5 pl-2.5' : 'mt-2 pl-3'}>
+                            <div className={isCompact ? 'mt-1 pl-3' : 'mt-2 pl-3'}>
                                 <HappyNestedBlockList blocks={taskChildren.pending} density={ctx.density} />
                             </div>
                         ) : null}
                         {taskChildren && taskChildren.rest.length > 0 ? (
-                            <details className={isCompact ? 'mt-1.5' : 'mt-2'}>
+                            <details className={isCompact ? 'mt-1' : 'mt-2'}>
                                 <summary className="cursor-pointer text-xs text-[var(--social-fg-muted)]">
                                     Task details ({taskChildren.rest.length})
                                 </summary>
-                                <div className={isCompact ? 'mt-1.5 pl-2.5' : 'mt-2 pl-3'}>
+                                <div className={isCompact ? 'mt-1 pl-3' : 'mt-2 pl-3'}>
                                     <HappyNestedBlockList blocks={taskChildren.rest} density={ctx.density} />
                                 </div>
                             </details>
                         ) : null}
                     </>
                 ) : (
-                    <div className={isCompact ? 'mt-1.5 pl-2.5' : 'mt-2 pl-3'}>
+                    <div className={isCompact ? 'mt-1 pl-3' : 'mt-2 pl-3'}>
                         <HappyNestedBlockList blocks={block.children} density={ctx.density} />
                     </div>
                 )

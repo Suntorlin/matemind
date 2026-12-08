@@ -60,7 +60,7 @@ export function InfoTip(props: { text: string; label?: string; align?: 'start' |
                 <span
                     role="tooltip"
                     style={{ top: place.top, bottom: place.bottom, left: place.left, maxWidth: place.width }}
-                    className="social-float-card fixed z-[90] w-max rounded-xl px-3 py-2 text-left text-footnote font-normal normal-case leading-snug tracking-normal text-[var(--social-fg)]"
+                    className="social-float-card fixed z-[90] w-max rounded-xl px-3 py-2 text-left text-footnote font-normal normal-case tracking-normal text-[var(--social-fg)]"
                 >
                     {props.text}
                 </span>,

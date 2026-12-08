@@ -31,7 +31,7 @@ export function BriefCardMarkdownPreview(props: BriefCardMarkdownPreviewProps) {
         >
             <div
                 className={cn(
-                    'aui-md min-w-0 max-w-full break-words text-body leading-[1.4rem] [overflow-wrap:anywhere]',
+                    'aui-md min-w-0 max-w-full break-words text-body leading-6 [overflow-wrap:anywhere]',
                     '[&_.aui-md-p]:m-0',
                     '[&_.aui-md-p+_.aui-md-p]:mt-1',
                     '[&_.aui-md-h1]:mt-0 [&_.aui-md-h1]:text-body',

@@ -25,7 +25,7 @@ export function RoundTimeline({ rounds }: { rounds: ReviewRound[] }) {
                         <button
                             type="button"
                             aria-expanded={isExpanded}
-                            className="flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-xl px-3 text-left transition-colors hover:bg-[var(--social-hover)] [-webkit-tap-highlight-color:transparent]"
+                            className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-xl px-3 text-left transition-colors hover:bg-[var(--social-hover)] [-webkit-tap-highlight-color:transparent]"
                             onClick={() => setExpandedId(isExpanded ? null : round.id)}
                         >
                             <ChevronRightIcon className={cn('h-4 w-4 shrink-0 text-[var(--social-fg-subtle)] transition-transform', isExpanded && 'rotate-90')} />

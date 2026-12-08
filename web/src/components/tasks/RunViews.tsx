@@ -109,7 +109,7 @@ function WatchLog(props: { run: TaskRun; live: boolean; now: number; t: Translat
     return (
         <>
             <SectionCaption trailing={<InfoTip text={t('taskRun.watch.rules')} align="end" />}>{t('taskRun.watch.title')}</SectionCaption>
-            <div className="mx-4 divide-y divide-[var(--social-divider)] overflow-hidden rounded-2xl border border-[var(--social-border)]">
+            <div className="mx-4 divide-y divide-[var(--social-divider)] overflow-hidden rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)]">
                 {summary ? (
                     <p className="flex items-center gap-2 px-4 py-3 text-footnote text-[var(--social-fg-muted)]">
                         {props.live ? <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--social-success)]" aria-hidden="true" /> : null}
@@ -121,7 +121,7 @@ function WatchLog(props: { run: TaskRun; live: boolean; now: number; t: Translat
                 ) : shown.map((entry, index) => (
                     <div key={`${entry.at}-${index}`} className="flex items-start gap-3 px-4 py-3">
                         <span className="w-11 shrink-0 pt-px text-footnote tabular-nums text-[var(--social-fg-subtle)]">{clock(entry.at)}</span>
-                        <span className="min-w-0 flex-1 text-body leading-snug text-[var(--social-fg)]">{entry.text}</span>
+                        <span className="min-w-0 flex-1 text-body text-[var(--social-fg)]">{entry.text}</span>
                         {entry.notified ? <span className="shrink-0 pt-px text-caption text-[var(--social-fg-subtle)]">{t('taskRun.watch.pushed')}</span> : null}
                     </div>
                 ))}
@@ -166,13 +166,13 @@ function CheckSheet(props: { task: TaskView; run: TaskRun; criterion: Acceptance
                     {criterion.verify ? (
                         <div>
                             <p className="text-caption font-semibold text-[var(--social-fg-muted)]">{t('taskRun.howVerified')}</p>
-                            <p className="mt-1 text-body leading-relaxed text-[var(--social-fg)]">{criterion.verify}</p>
+                            <p className="mt-1 text-body leading-6 text-[var(--social-fg)]">{criterion.verify}</p>
                         </div>
                     ) : null}
                     {result ? (
                         <div>
                             <p className="text-caption font-semibold text-[var(--social-fg-muted)]">{t('taskRun.evidence')}</p>
-                            <p className="mt-1 whitespace-pre-line text-body leading-relaxed text-[var(--social-fg)]">{result.evidence}</p>
+                            <p className="mt-1 whitespace-pre-line text-body leading-6 text-[var(--social-fg)]">{result.evidence}</p>
                         </div>
                     ) : null}
                     {owner ? (
@@ -238,8 +238,8 @@ function Summary(props: { text: string; t: Translate }) {
             <SectionCaption>{props.t('taskRun.summary')}</SectionCaption>
             <button type="button" onClick={() => setOpen(!open)} className="mx-5 block text-left">
                 {open
-                    ? <span className="block whitespace-pre-line text-body leading-relaxed text-[var(--social-fg-muted)]">{props.text}</span>
-                    : <FitText kind="preview" lines={3} text={props.text} className="whitespace-pre-line text-body leading-relaxed text-[var(--social-fg-muted)]" />}
+                    ? <span className="block whitespace-pre-line text-body leading-6 text-[var(--social-fg-muted)]">{props.text}</span>
+                    : <FitText kind="preview" lines={3} text={props.text} className="whitespace-pre-line text-body leading-6 text-[var(--social-fg-muted)]" />}
             </button>
         </>
     )
@@ -457,7 +457,7 @@ export function RunReport(props: {
     const toDecisions = () => document.getElementById('task-decisions')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     // The same report as a few cards, one idea each, for a quick look on a phone.
     const stories = [
-        { id: 'result', label: t('taskRun.story.result'), content: <div className="flex flex-col gap-4"><p className="m-0 text-title font-semibold leading-snug text-[var(--social-fg)]">{runHeadline(task, run, t)}</p><StatTiles stats={stats} /></div> },
+        { id: 'result', label: t('taskRun.story.result'), content: <div className="flex flex-col gap-4"><p className="m-0 text-title font-semibold text-[var(--social-fg)]">{runHeadline(task, run, t)}</p><StatTiles stats={stats} /></div> },
         ...(open.length > 0 ? [{ id: 'waiting', label: t('taskReport.waiting'), content: <Decisions run={run} decisions={open} onAnswer={props.onAnswer} onAsk={props.onAsk} now={now} t={t} /> }] : []),
         ...(timeline && timeline.agents.length > 0 ? [{ id: 'progress', label: t('taskRun.progress'), content: <AgentTimeline agents={timeline.agents} window={timeline.window} /> }] : items.length > 0 ? [{ id: 'progress', label: t('taskRun.progress'), content: <ProgressList items={items} onOpen={() => {}} /> }] : []),
         ...(risks.length > 0 ? [{ id: 'risks', label: t('taskRun.risks'), content: <RiskNotice risks={risks} /> }] : []),
@@ -493,7 +493,7 @@ export function RunReport(props: {
                     {delivery.details ? (
                         // One line / key points / everything: the lead's conclusion, its body, and the folded details.
                         <ReportDetailProvider initial="points">
-                            <div className="mx-4 flex flex-col gap-3 rounded-2xl border border-[var(--social-border)] bg-[var(--social-surface)] p-4">
+                            <div className="mx-4 flex flex-col gap-3 rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)] p-4">
                                 <DetailSwitch />
                                 <p className="m-0 text-body font-semibold text-[var(--social-fg)]">{delivery.conclusion}</p>
                                 <AtDetail from="points"><BriefFullMarkdownContent content={reportMarkdownForApp(delivery.body)} className="text-body [&>*:first-child]:!mt-0" /></AtDetail>
@@ -501,7 +501,7 @@ export function RunReport(props: {
                             </div>
                         </ReportDetailProvider>
                     ) : (
-                        <div className="mx-4 rounded-2xl border border-[var(--social-border)] bg-[var(--social-surface)] p-4">
+                        <div className="mx-4 rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)] p-4">
                             <BriefFullMarkdownContent content={reportMarkdownForApp(delivery.body)} className="text-body [&>*:first-child]:!mt-0" />
                         </div>
                     )}
@@ -509,7 +509,7 @@ export function RunReport(props: {
             ) : revision ? (
                 <>
                     <SectionCaption>{run.phase === 'reporting' && revision.summary ? t('taskRun.revision.done') : t('taskRun.revision.working')}</SectionCaption>
-                    <div className="mx-4 rounded-2xl border border-[var(--social-border)] bg-[var(--social-surface)] p-4">
+                    <div className="mx-4 rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)] p-4">
                         <p className="text-footnote text-[var(--social-fg-muted)]">{t('taskRun.revision.request', { text: revision.request })}</p>
                         {run.phase === 'reporting' && revision.summary ? (
                             <BriefFullMarkdownContent content={reportMarkdownForApp(revision.summary)} className="mt-2 text-body" />
@@ -562,7 +562,7 @@ export function RunReport(props: {
             {answered.length > 0 ? (
                 <>
                     <SectionCaption>{t('taskRun.decided')}</SectionCaption>
-                    <div className="mx-4 divide-y divide-[var(--social-divider)] overflow-hidden rounded-2xl border border-[var(--social-border)]">
+                    <div className="mx-4 divide-y divide-[var(--social-divider)] overflow-hidden rounded-3xl bg-[var(--social-surface)] shadow-[var(--shadow-card)]">
                         {answered.map((d) => (
                             <div key={d.id} className="flex min-h-[52px] items-center gap-3 px-4 py-3">
                                 <span className="min-w-0 flex-1 text-body text-[var(--social-fg)]">{d.question} → {d.answer!.label}</span>

@@ -30,12 +30,12 @@ export function ActionTile({
             {...rest}
             disabled={disabled ?? !rest.onClick}
             className={cn(
-                'relative flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-2xl border border-[var(--social-border)] px-1 py-3 text-caption text-[var(--social-fg)] transition-[background-color,transform] duration-150 hover:bg-[var(--social-hover)] active:scale-[0.98] active:bg-[var(--social-muted)] disabled:pointer-events-none disabled:opacity-40 [-webkit-tap-highlight-color:transparent]',
+                'relative flex min-h-[72px] flex-col items-center justify-center gap-2 rounded-2xl border border-[var(--social-border)] px-1 py-3 text-caption text-[var(--social-fg)] transition-[background-color,transform] duration-150 hover:bg-[var(--social-hover)] active:scale-[0.98] active:bg-[var(--social-muted)] disabled:pointer-events-none disabled:opacity-40 [-webkit-tap-highlight-color:transparent]',
                 className
             )}
         >
             {icon}
-            <FitText kind="label" text={label} className="w-full text-center leading-tight" />
+            <FitText kind="label" text={label} className="w-full text-center leading-5" />
             {badge ? <CountBadge count={badge} className="absolute -right-1 -top-1" /> : null}
         </button>
     )

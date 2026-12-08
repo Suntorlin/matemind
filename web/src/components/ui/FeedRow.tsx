@@ -2,7 +2,7 @@ import type { ButtonHTMLAttributes, ReactNode, Ref } from 'react'
 import { cn } from '@/lib/utils'
 import { FitText } from './FitText'
 
-const FEED_ROW_CLASS = 'social-pressable flex w-full items-center gap-3.5 px-5 py-2.5 text-left select-none lg:mx-2 lg:w-[calc(100%-1rem)] lg:rounded-2xl lg:px-3'
+const FEED_ROW_CLASS = 'social-pressable flex w-full items-center gap-3 px-5 py-3 text-left select-none lg:mx-2 lg:w-[calc(100%-1rem)] lg:rounded-2xl lg:px-3'
 
 /**
  * Feed row (sessions, groups, review loops, scheduled tasks): avatar + title + one line under it,
@@ -28,11 +28,11 @@ export function FeedRow(props: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'ti
             {avatar}
             <div className="flex min-w-0 flex-1 flex-col justify-center">
                 <div className="flex items-baseline gap-2">
-                    <FitText kind="title" text={title} className={cn('flex-1 text-body leading-snug tracking-[-0.01em] text-[var(--social-fg)]', titleClassName)} />
+                    <FitText kind="title" text={title} className={cn('flex-1 text-body tracking-[-0.01em] text-[var(--social-fg)]', titleClassName)} />
                     {aside ? <span className="flex shrink-0 items-center gap-2 text-caption text-[var(--social-fg-subtle)]">{aside}</span> : null}
                 </div>
                 {status || subtitle || end ? (
-                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-footnote leading-snug text-[var(--social-fg-muted)]">
+                    <div className="mt-1 flex min-w-0 items-center gap-2 text-footnote text-[var(--social-fg-muted)]">
                         {status}
                         {subtitle ? <FitText kind="preview" text={subtitle} className="flex-1" /> : <span className="flex-1" />}
                         {end}

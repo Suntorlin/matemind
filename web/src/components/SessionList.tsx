@@ -1891,7 +1891,7 @@ export function SessionFeed(props: {
                         isCollapsed={offlineCollapsed}
                         density="comfortable"
                         minimal
-                        label={t('misc.offline')}
+                        label={t('offline.title')}
                         onToggleGroup={(_directory, isCollapsed) => setOfflineCollapsed(!isCollapsed)}
                     />
                 ) : row.family ? (

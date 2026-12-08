@@ -396,7 +396,7 @@ describe('SessionFeed snoozed section', () => {
         )
 
         const sections = screen.getAllByRole('button', { expanded: false }).map((button) => button.textContent)
-        expect(sections).toEqual(['Snoozed(1)', 'offline(1)'])
+        expect(sections).toEqual(['Snoozed(1)', 'Offline(1)'])
         expect(screen.queryByText('Later Session')).not.toBeInTheDocument()
 
         fireEvent.click(screen.getByRole('button', { name: /snoozed/i }))

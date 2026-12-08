@@ -675,7 +675,7 @@ function AddMemberSheet(props: {
                         </SheetSection>
                     ) : null}
                     {offline.length > 0 ? (
-                        <SheetSection title={`${t('misc.offline')} · ${offline.length}`}>
+                        <SheetSection title={`${t('offline.title')} · ${offline.length}`}>
                             {visibleOffline.length > 0 ? visibleOffline.map((session) => (
                                 <SessionPickRow key={session.id} session={session} disabled={rowDisabled} onPick={() => { void handleAdd(session.id) }} />
                             )) : (

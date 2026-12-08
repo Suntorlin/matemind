@@ -1,22 +1,18 @@
-import { Button } from "@/components/ui/button";
 import { useTranslation } from "react-i18next";
 
 export function LanguageToggle() {
-  const { i18n } = useTranslation();
-
-  const toggleLanguage = () => {
-    const newLang = i18n.language.startsWith('zh') ? 'en' : 'zh';
-    i18n.changeLanguage(newLang);
-  };
+  const { i18n, t } = useTranslation();
+  const isZh = i18n.language.startsWith("zh");
 
   return (
-    <Button
-      variant="outline"
-      size="sm"
-      onClick={toggleLanguage}
-      className="font-bold border-2 border-border shadow-hard hover:translate-y-0.5 hover:shadow-none transition-all w-12"
+    <button
+      type="button"
+      onClick={() => i18n.changeLanguage(isZh ? "en" : "zh")}
+      aria-label={t("nav.language")}
+      lang={isZh ? "en" : "zh"}
+      className="s-icon-btn text-body-sm font-medium"
     >
-      {i18n.language.startsWith('zh') ? 'EN' : '中'}
-    </Button>
+      {isZh ? "EN" : "中"}
+    </button>
   );
 }

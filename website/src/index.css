@@ -1,14 +1,20 @@
-@import url('https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&family=Space+Mono:ital,wght@0,400;0,700;1,400&display=swap');
 @import "tailwindcss";
 @import "tw-animate-css";
 
+/* Dark follows the system. ThemeContext sets .dark from prefers-color-scheme; there is no in-page switch. */
 @custom-variant dark (&:is(.dark *));
 
+/* =====================================================================
+   Spaces Design System v1.2.1 — the tokens this site uses.
+   Colour lives in materials only; chrome is neutral ink on canvas.
+   Every size, spacing and line-height is a multiple of 4.
+   ===================================================================== */
 @theme inline {
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-card: 24px;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -28,209 +34,234 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-ring: var(--sidebar-ring);
+  --color-fill: var(--bg-fill);
+  --color-fill-hover: var(--bg-fill-hover);
+
+  --font-sans: var(--font-stack);
+  --font-mono: "Geist Mono", "SF Mono", ui-monospace, "JetBrains Mono", Menlo, monospace;
+
+  /* Type scale (iOS text styles). Line-heights are fixed px on the 4 grid. */
+  --text-display: 34px;  --text-display--line-height: 40px;
+  --text-title-1: 28px;  --text-title-1--line-height: 36px;
+  --text-title-2: 22px;  --text-title-2--line-height: 28px;
+  --text-title-3: 20px;  --text-title-3--line-height: 24px;
+  --text-body: 17px;     --text-body--line-height: 24px;
+  --text-callout: 16px;  --text-callout--line-height: 20px;
+  --text-body-sm: 15px;  --text-body-sm--line-height: 20px;
+  --text-footnote: 13px; --text-footnote--line-height: 16px;
+  --text-caption: 12px;  --text-caption--line-height: 16px;
+  /* Tailwind defaults used by shadcn/ui, mapped onto the scale */
+  --text-xs: 12px;   --text-xs--line-height: 16px;
+  --text-sm: 15px;   --text-sm--line-height: 20px;
+  --text-base: 17px; --text-base--line-height: 24px;
+  --text-lg: 20px;   --text-lg--line-height: 24px;
+
+  --shadow-card: var(--shadow-2);
 }
 
 :root {
-  /* Cozy Maker Workshop Theme - Light Mode */
-  /* Primary: Soft but vibrant Coral/Orange for that "Happy" vibe */
-  --primary: oklch(0.65 0.2 30); 
-  --primary-foreground: oklch(0.98 0 0);
-  
-  /* Background: Creamy/Warm White */
-  --background: oklch(0.98 0.01 85);
-  --foreground: oklch(0.2 0.02 85); /* Soft Black */
-  
-  /* Card: White with a slight warmth */
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.2 0.02 85);
-  
-  /* Popover */
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.2 0.02 85);
-  
-  /* Secondary: Mint Green for accents */
-  --secondary: oklch(0.9 0.1 150);
-  --secondary-foreground: oklch(0.25 0.05 150);
-  
-  /* Muted: Warm Grey */
-  --muted: oklch(0.92 0.01 85);
-  --muted-foreground: oklch(0.5 0.02 85);
-  
-  /* Accent: Soft Lavender */
-  --accent: oklch(0.92 0.05 300);
-  --accent-foreground: oklch(0.3 0.1 300);
-  
-  /* Destructive: Soft Red */
-  --destructive: oklch(0.65 0.2 20);
-  --destructive-foreground: oklch(0.98 0 0);
-  
-  /* Border: Darker for Neo-Brutalist feel */
-  --border: oklch(0.2 0.02 85);
-  --input: oklch(0.2 0.02 85);
-  --ring: oklch(0.65 0.2 30);
-  
-  /* Radius: Larger for friendly feel */
-  --radius: 1rem;
-  
-  /* Chart Colors */
-  --chart-1: oklch(0.65 0.2 30);
-  --chart-2: oklch(0.7 0.15 150);
-  --chart-3: oklch(0.7 0.15 250);
-  --chart-4: oklch(0.8 0.15 85);
-  --chart-5: oklch(0.6 0.1 300);
+  --font-stack: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto,
+    "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", Helvetica, Arial, sans-serif;
 
-  --sidebar: oklch(0.98 0.01 85);
-  --sidebar-foreground: oklch(0.2 0.02 85);
-  --sidebar-primary: oklch(0.65 0.2 30);
-  --sidebar-primary-foreground: oklch(0.98 0 0);
-  --sidebar-accent: oklch(0.92 0.05 300);
-  --sidebar-accent-foreground: oklch(0.3 0.1 300);
-  --sidebar-border: oklch(0.2 0.02 85);
-  --sidebar-ring: oklch(0.65 0.2 30);
-  
-  /* Custom Fonts */
-  --font-sans: "Nunito", sans-serif;
-  --font-mono: "Space Mono", monospace;
+  /* tier 2 — light */
+  --fg-primary: #111114;
+  --fg-secondary: #68686f;   /* 4.95:1 on canvas */
+  --bg-canvas: #f2f2f4;
+  --bg-surface: #ffffff;
+  --bg-fill: rgba(17, 17, 20, .07);
+  --bg-fill-hover: rgba(17, 17, 20, .1);
+  --border-hairline: rgba(17, 17, 20, .1);
+  --action-primary-bg: #111114;
+  --action-primary-bg-hover: #2a2a2f;
+  --action-primary-fg: #ffffff;
+  --shadow-2: 0 1px 3px rgba(20, 20, 40, .04), 0 10px 30px rgba(20, 20, 40, .06);
+  --focus-ring: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--fg-primary);
+  --glass-bar-bg: color-mix(in srgb, var(--bg-canvas) 90%, transparent);
+  --glass-bar-blur: blur(40px) saturate(180%);
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --dur-micro: 160ms;
+  --dur-press: 100ms;
+
+  /* shadcn/ui names → Spaces tokens */
+  --background: var(--bg-canvas);
+  --foreground: var(--fg-primary);
+  --card: var(--bg-surface);
+  --card-foreground: var(--fg-primary);
+  --popover: var(--bg-surface);
+  --popover-foreground: var(--fg-primary);
+  --primary: var(--action-primary-bg);
+  --primary-foreground: var(--action-primary-fg);
+  --secondary: var(--bg-fill);
+  --secondary-foreground: var(--fg-primary);
+  --muted: var(--bg-fill);
+  --muted-foreground: var(--fg-secondary);
+  --accent: var(--bg-fill);
+  --accent-foreground: var(--fg-primary);
+  --destructive: #c42b3f;
+  --destructive-foreground: #ffffff;
+  --border: var(--border-hairline);
+  --input: #8a8a91;
+  --ring: var(--fg-primary);
 }
 
 .dark {
-  /* Cyberpunk Neon Palette */
-  --primary: oklch(0.7 0.2 145); /* Neon Green */
-  --primary-foreground: oklch(0.1 0.1 145);
-  
-  --background: oklch(0.12 0.02 260); /* Deep Void Blue */
-  --foreground: oklch(0.92 0.01 260);
-  
-  --card: oklch(0.15 0.03 260);
-  --card-foreground: oklch(0.92 0.01 260);
-  
-  --popover: oklch(0.15 0.03 260);
-  --popover-foreground: oklch(0.92 0.01 260);
-  
-  --secondary: oklch(0.25 0.05 260);
-  --secondary-foreground: oklch(0.92 0.01 260);
-  
-  --muted: oklch(0.2 0.03 260);
-  --muted-foreground: oklch(0.6 0.05 260);
-  
-  --accent: oklch(0.25 0.05 260);
-  --accent-foreground: oklch(0.92 0.01 260);
-  
-  --destructive: oklch(0.6 0.2 20);
-  --destructive-foreground: oklch(0.98 0 0);
-  
-  --border: oklch(0.3 0.05 260);
-  --input: oklch(0.3 0.05 260);
-  --ring: oklch(0.7 0.2 145);
-  
-  --sidebar: oklch(0.12 0.02 260);
-  --sidebar-foreground: oklch(0.92 0.01 260);
-  --sidebar-primary: oklch(0.7 0.2 145);
-  --sidebar-primary-foreground: oklch(0.1 0.1 145);
-  --sidebar-accent: oklch(0.25 0.05 260);
-  --sidebar-accent-foreground: oklch(0.92 0.01 260);
-  --sidebar-border: oklch(0.3 0.05 260);
-  --sidebar-ring: oklch(0.7 0.2 145);
+  --fg-primary: #f2f2f5;
+  --fg-secondary: #a6a6ae;   /* 8.08:1 on canvas */
+  --bg-canvas: #0c0c0e;
+  --bg-surface: #1c1c1f;
+  --bg-fill: rgba(255, 255, 255, .06);
+  --bg-fill-hover: rgba(255, 255, 255, .1);
+  --border-hairline: rgba(255, 255, 255, .09);
+  --action-primary-bg: #f2f2f5;
+  --action-primary-bg-hover: #ffffff;
+  --action-primary-fg: #111114;
+  --shadow-2: 0 0 0 .5px rgba(255, 255, 255, .07), 0 10px 30px rgba(0, 0, 0, .35);
+  --destructive: #ff6b7d;
+  --input: #7c7c84;
+}
+
+/* Increased contrast: deeper greys, cards get an outline, bigger focus ring, a more solid bar */
+@media (prefers-contrast: more) {
+  :root {
+    --fg-secondary: #4a4a51;
+    --border-hairline: #c4c4cc;
+    --bg-fill: #e4e4ea;
+    --shadow-2: 0 0 0 1px rgba(17, 17, 20, .24), 0 10px 30px rgba(20, 20, 40, .06);
+    --focus-ring: 0 0 0 2px var(--bg-surface), 0 0 0 5px var(--fg-primary);
+    --glass-bar-bg: color-mix(in srgb, var(--bg-canvas) 96%, transparent);
+  }
+  .dark {
+    --fg-secondary: #c2c2ca;
+    --border-hairline: #4a4a52;
+    --bg-fill: #34343a;
+    --shadow-2: 0 0 0 1px rgba(255, 255, 255, .22);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root { --glass-bar-bg: var(--bg-canvas); --glass-bar-blur: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border;
+  }
+  html {
+    color-scheme: light dark;
   }
   body {
     @apply bg-background text-foreground font-sans;
+    font-size: 17px;
+    line-height: 24px;
+    -webkit-font-smoothing: antialiased;
   }
   h1, h2, h3, h4, h5, h6 {
-    @apply font-bold tracking-tight;
+    font-weight: 400;
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
   }
   code, pre {
     @apply font-mono;
   }
+  :focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]),
-  [type="button"]:not(:disabled),
-  [type="submit"]:not(:disabled),
-  [type="reset"]:not(:disabled),
-  a[href],
-  select:not(:disabled),
-  input[type="checkbox"]:not(:disabled),
-  input[type="radio"]:not(:disabled) {
+  a[href] {
     @apply cursor-pointer;
   }
 }
 
 @layer components {
-  /**
-   * Custom container utility that centers content and adds responsive padding.
-   *
-   * This overrides Tailwind's default container behavior to:
-   * - Auto-center content (mx-auto)
-   * - Add responsive horizontal padding
-   * - Set max-width for large screens
-   *
-   * Usage: <div className="container">...</div>
-   *
-   * For custom widths, use max-w-* utilities directly:
-   * <div className="max-w-6xl mx-auto px-4">...</div>
-   */
+  /* Page container: gutter 20 on phones, 32 from 1024, max width 1240 */
   .container {
     width: 100%;
     margin-left: auto;
     margin-right: auto;
-    padding-left: 1.5rem;
-    padding-right: 1.5rem;
+    padding-left: 20px;
+    padding-right: 20px;
+    max-width: 1240px;
   }
-  
-  /* Neo-Brutalist Shadow Utility */
-  .shadow-hard {
-    box-shadow: 4px 4px 0px 0px var(--color-border);
-  }
-  .shadow-hard-sm {
-    box-shadow: 2px 2px 0px 0px var(--color-border);
-  }
-  .shadow-hard-lg {
-    box-shadow: 8px 8px 0px 0px var(--color-border);
-  }
-  
-  /* Card Hover Effect */
-  .hover-lift {
-    transition: transform 0.2s ease, box-shadow 0.2s ease;
-  }
-  .hover-lift:hover {
-    transform: translate(-2px, -2px);
-    box-shadow: 6px 6px 0px 0px var(--color-border);
-  }
-
-  .flex {
-    min-height: 0;
-    min-width: 0;
-  }
-
-  @media (min-width: 640px) {
-    .container {
-      padding-left: 1.5rem; /* 24px - tablet padding */
-      padding-right: 1.5rem;
-    }
-  }
-
   @media (min-width: 1024px) {
     .container {
-      padding-left: 2rem; /* 32px - desktop padding */
-      padding-right: 2rem;
-      max-width: 1280px; /* Standard content width */
+      padding-left: 32px;
+      padding-right: 32px;
     }
+  }
+
+  /* .s-card: surface, radius 24, inset 16, shadow-2, no border */
+  .s-card {
+    background: var(--bg-surface);
+    border-radius: 24px;
+    box-shadow: var(--shadow-2);
+    padding: 16px;
+  }
+
+  /* .s-btn: capsule. lg = 44 high. Text 15/20, weight 500 */
+  .s-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 44px;
+    padding: 0 20px;
+    border: 0;
+    border-radius: 9999px;
+    font-size: 15px;
+    line-height: 20px;
+    font-weight: 500;
+    white-space: nowrap;
+    text-decoration: none;
+    transition: background-color var(--dur-micro), transform var(--dur-press) var(--ease-out);
+  }
+  .s-btn:active { transform: scale(.96); }
+  .s-btn--primary { background: var(--action-primary-bg); color: var(--action-primary-fg); }
+  .s-btn--primary:hover { background: var(--action-primary-bg-hover); }
+  .s-btn--secondary { background: var(--bg-fill); color: var(--fg-primary); }
+  .s-btn--secondary:hover { background: var(--bg-fill-hover); }
+  .s-btn--ghost { background: transparent; color: var(--fg-primary); }
+  .s-btn--ghost:hover { background: var(--bg-fill); }
+
+  /* .s-icon-btn: 44 × 44 hit, needs aria-label */
+  .s-icon-btn {
+    display: inline-grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 9999px;
+    background: transparent;
+    color: var(--fg-primary);
+    transition: background-color var(--dur-micro);
+  }
+  .s-icon-btn:hover { background: var(--bg-fill); }
+
+  /* Header: functional glass layer. Canvas 90% + blur 40; content fades out under its bottom edge. */
+  .s-glass-bar {
+    background: var(--glass-bar-bg);
+    backdrop-filter: var(--glass-bar-blur);
+    -webkit-backdrop-filter: var(--glass-bar-blur);
+  }
+  .s-glass-bar::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    height: 16px;
+    pointer-events: none;
+    background: linear-gradient(var(--glass-bar-bg), transparent);
   }
 }

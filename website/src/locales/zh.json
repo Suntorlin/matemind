@@ -4,23 +4,20 @@
     "howItWorks": "工作原理",
     "installation": "安装指南",
     "getStarted": "立即开始",
-    "viewOnGithub": "GitHub"
+    "viewOnGithub": "GitHub",
+    "menu": "菜单",
+    "closeMenu": "关闭菜单",
+    "github": "Matemind 的 GitHub 仓库",
+    "language": "Switch to English"
   },
   "hero": {
-    "version": "{{version}} 现已发布",
-    "title": "你只管说要什么。<br/> <span class=\"text-primary block mt-4 text-3xl md:text-5xl\">Matemind 帮你拆、帮你盯、给你结论。</span>",
-    "subtitle": "你的 AI 编程团队的大副。agent 在你的电脑上干活。Matemind 学你的标准，盯住会话，把结论发到你手机上。",
+    "title": "你只管说要什么。",
+    "titleSub": "Matemind 帮你拆、帮你盯、给你结论。",
     "startBtn": "阅读文档",
-    "githubBtn": "查看 GitHub",
-    "notification": {
-      "title": "审查通过",
-      "content": "\"改了 3 个文件。审查结果：通过。<br/>报告已可分享。\""
-    }
+    "imageAlt": "Matemind 在电脑和手机上"
   },
   "showcase": {
-    "handoff": "无缝切换",
-    "title": "在终端开始，<br class=\"hidden md:block\" /> <span class=\"text-primary\">在手机上继续，随时切回。</span>",
-    "subtitle": "会话跑在你的电脑上，手机只是一个窗口。在终端里用官方 Claude Code 或 Codex。离开时切到手机。回来连按两次空格切回本地。",
+    "title": "在终端开始，在手机上继续。",
     "localCore": {
       "title": "跑在你的电脑上",
       "desc": "agent 在你自己的电脑上运行。数据留在那里。"
@@ -62,7 +59,6 @@
   },
   "lifestyle": {
     "title": "Matemind 补上了什么",
-    "subtitle": "Matemind 不做 agent 编排。它懂你。agent 是你的船员。",
     "cards": {
       "explore": {
         "title": "懂你",
@@ -110,17 +106,18 @@
   },
   "installation": {
     "title": "开始使用",
-    "e2ee": "🔒 中继使用 WireGuard + TLS 端到端加密",
+    "e2ee": "中继使用 WireGuard + TLS 端到端加密",
     "npm": {
       "step1": "1. 启动 hub",
       "step2": "2. 启动编程会话",
       "step3": "3. 打开网址",
       "step3Hint": "终端会显示网址和二维码"
-    }
+    },
+    "copy": "复制命令",
+    "copied": "已复制"
   },
   "cta": {
     "title": "你来当船长。",
-    "subtitle": "你说要什么。agent 干活。Matemind 汇报。",
     "btn": "开始使用"
   },
   "footer": {
@@ -129,5 +126,13 @@
     "community": "社区",
     "copyright": "© {{year}} Matemind contributors。基于 AGPL-3.0 开源，派生自 hapi 和 haqi。",
     "designedWith": "agent 是船员，你是船长。"
+  },
+  "notFound": {
+    "title": "页面不存在",
+    "home": "回到首页"
+  },
+  "carousel": {
+    "prev": "上一张截图",
+    "next": "下一张截图"
   }
 }

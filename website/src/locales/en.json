@@ -1,26 +1,23 @@
 {
   "nav": {
     "features": "Features",
-    "howItWorks": "How it Works",
+    "howItWorks": "How it works",
     "installation": "Installation",
-    "getStarted": "Get Started",
-    "viewOnGithub": "View on GitHub"
+    "getStarted": "Get started",
+    "viewOnGithub": "View on GitHub",
+    "menu": "Menu",
+    "closeMenu": "Close menu",
+    "github": "Matemind on GitHub",
+    "language": "切换到中文"
   },
   "hero": {
-    "version": "{{version}} is now available",
-    "title": "Say what you want. <br/> <span class=\"text-primary block mt-4 text-3xl md:text-5xl\">Matemind splits it up, keeps watch, and gives you the bottom line.</span>",
-    "subtitle": "The first mate for your AI coding agents. Your agents do the work on your machine. Matemind learns your standards, watches the sessions, and reports back to your phone.",
+    "title": "Say what you want.",
+    "titleSub": "Matemind splits it up, keeps watch, and gives you the bottom line.",
     "startBtn": "Read the docs",
-    "githubBtn": "View on GitHub",
-    "notification": {
-      "title": "Review passed",
-      "content": "\"3 files changed. Reviewer: pass.<br/>Report ready to share.\""
-    }
+    "imageAlt": "Matemind on a laptop and a phone"
   },
   "showcase": {
-    "handoff": "Seamless handoff",
-    "title": "Start in the terminal. <br class=\"hidden md:block\" /> <span class=\"text-primary\">Continue on your phone. Switch back any time.</span>",
-    "subtitle": "Your session runs on your machine. Your phone is a window into it. Work in the terminal with the official Claude Code or Codex. Switch to the phone when you leave. Press space twice to switch back.",
+    "title": "Start in the terminal. Continue on your phone.",
     "localCore": {
       "title": "Runs on your machine",
       "desc": "Agents run on your own computer. Your data stays there."
@@ -62,7 +59,6 @@
   },
   "lifestyle": {
     "title": "What Matemind adds",
-    "subtitle": "Matemind does not orchestrate agents. It understands you. Your agents are the crew.",
     "cards": {
       "explore": {
         "title": "Understand you",
@@ -110,17 +106,18 @@
   },
   "installation": {
     "title": "Get started",
-    "e2ee": "🔒 The relay is end-to-end encrypted with WireGuard + TLS",
+    "e2ee": "The relay is end-to-end encrypted with WireGuard + TLS",
     "npm": {
       "step1": "1. Start the hub",
       "step2": "2. Start a coding session",
       "step3": "3. Open the URL",
       "step3Hint": "The terminal shows the URL and a QR code"
-    }
+    },
+    "copy": "Copy command",
+    "copied": "Copied"
   },
   "cta": {
     "title": "Be the captain.",
-    "subtitle": "Say what you want. Your agents do the work. Matemind reports back.",
     "btn": "Get started"
   },
   "footer": {
@@ -129,5 +126,13 @@
     "community": "Community",
     "copyright": "© {{year}} Matemind contributors. Open source under AGPL-3.0. Derived from hapi and haqi.",
     "designedWith": "Your agents are the crew. You are the captain."
+  },
+  "notFound": {
+    "title": "Page not found",
+    "home": "Go home"
+  },
+  "carousel": {
+    "prev": "Previous screenshot",
+    "next": "Next screenshot"
   }
 }

@@ -20,7 +20,8 @@ export function StatTiles(props: { stats: ReportStat[] }) {
                 <div key={stat.label} className="rounded-2xl bg-[var(--social-surface)] px-3 py-3 shadow-[var(--shadow-card)]">
                     {/* keep-all: a narrow tile breaks "3 小时 59 分" between its parts, never inside one. */}
                     <div className="text-title font-semibold tracking-[-0.02em] text-[var(--social-fg)] [word-break:keep-all]">{stat.value}</div>
-                    <div className="mt-1 text-caption text-[var(--social-fg-muted)]">{stat.label}</div>
+                    {/* Primary ink: the tile is a fill, and secondary text on a fill over the canvas is 4.27:1 (Spaces 14). */}
+                    <div className="mt-1 text-caption text-[var(--social-fg)]">{stat.label}</div>
                 </div>
             ))}
         </div>

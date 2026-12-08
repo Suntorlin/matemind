@@ -126,7 +126,7 @@ export function AgentTimeline(props: { agents: TimelineAgent[]; window?: number;
                         <div key={agent.id}>
                             <div className="flex min-h-[52px] items-center gap-3 px-4">
                                 <span
-                                    className={cn('flex w-[84px] shrink-0 items-center gap-2 text-left sm:w-28 sm:gap-3', props.onOpen && 'cursor-pointer transition-opacity active:opacity-70')}
+                                    className={cn('flex w-[84px] shrink-0 items-center gap-2 self-stretch text-left sm:w-28 sm:gap-3', props.onOpen && 'cursor-pointer transition-opacity active:opacity-70')}
                                     role={props.onOpen ? 'button' : undefined}
                                     tabIndex={props.onOpen ? 0 : undefined}
                                     onClick={props.onOpen ? () => props.onOpen?.(agent) : undefined}

@@ -27,12 +27,12 @@ export function LatestLine(props: {
                         {latest.from === 'lead' ? t('report.composer.lead') : t('report.composer.me')} · {latest.when}
                     </span>
                     {props.allChatsHref ? (
-                        <a href={props.allChatsHref} className="relative -my-1 flex items-center gap-1 text-caption text-[var(--social-fg-muted)] after:absolute after:-inset-3 after:content-['']">
+                        <a href={props.allChatsHref} className="relative -my-1 flex items-center gap-1 text-caption text-[var(--social-fg-muted)] after:absolute after:-inset-x-3 after:-inset-y-3.5 after:content-['']">
                             {t('report.composer.allChats')}
                             <ChevronRightIcon className="h-3 w-3" />
                         </a>
                     ) : props.onAllChats ? (
-                        <button type="button" onClick={props.onAllChats} className="relative -my-1 flex items-center gap-1 text-caption text-[var(--social-fg-muted)] after:absolute after:-inset-3 after:content-['']">
+                        <button type="button" onClick={props.onAllChats} className="relative -my-1 flex items-center gap-1 text-caption text-[var(--social-fg-muted)] after:absolute after:-inset-x-3 after:-inset-y-3.5 after:content-['']">
                             {t('report.composer.allChats')}
                             <ChevronRightIcon className="h-3 w-3" />
                         </button>

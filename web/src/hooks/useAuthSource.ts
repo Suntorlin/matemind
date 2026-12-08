@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getTelegramWebApp, isTelegramEnvironment } from './useTelegram'
+import { clearPersistedQueries } from '@/lib/query-cache-persist'
 import type { AuthSource } from './useAuth'
 
 const ACCESS_TOKEN_PREFIX = 'matemind_access_token::'
@@ -55,6 +56,34 @@ function clearStoredAccessToken(key: string): void {
     }
 }
 
+function readInitialAuthSource(accessTokenKey: string): {
+    authSource: AuthSource | null
+    isLoading: boolean
+    isTelegram: boolean
+} {
+    if (typeof window === 'undefined') {
+        return { authSource: null, isLoading: true, isTelegram: false }
+    }
+
+    const telegramInitData = getTelegramInitData()
+    if (telegramInitData) {
+        return { authSource: { type: 'telegram', initData: telegramInitData }, isLoading: false, isTelegram: true }
+    }
+
+    const urlToken = getTokenFromUrlParams()
+    if (urlToken) {
+        storeAccessToken(accessTokenKey, urlToken)
+        return { authSource: { type: 'accessToken', token: urlToken }, isLoading: false, isTelegram: false }
+    }
+
+    const storedToken = getStoredAccessToken(accessTokenKey)
+    if (storedToken) {
+        return { authSource: { type: 'accessToken', token: storedToken }, isLoading: false, isTelegram: false }
+    }
+
+    return { authSource: null, isLoading: isTelegramEnvironment(), isTelegram: false }
+}
+
 export function useAuthSource(baseUrl: string): {
     authSource: AuthSource | null
     isLoading: boolean
@@ -62,50 +91,28 @@ export function useAuthSource(baseUrl: string): {
     setAccessToken: (token: string) => void
     clearAuth: () => void
 } {
-    const [authSource, setAuthSource] = useState<AuthSource | null>(null)
-    const [isLoading, setIsLoading] = useState(true)
-    const [isTelegram, setIsTelegram] = useState(false)
-    const retryCountRef = useRef(0)
     const accessTokenKey = useMemo(() => getAccessTokenKey(baseUrl), [baseUrl])
+    const initial = useMemo(() => readInitialAuthSource(accessTokenKey), [accessTokenKey])
+    const [authSource, setAuthSource] = useState<AuthSource | null>(initial.authSource)
+    const [isLoading, setIsLoading] = useState(initial.isLoading)
+    const [isTelegram, setIsTelegram] = useState(initial.isTelegram)
+    const retryCountRef = useRef(0)
+    const initializedKeyRef = useRef(accessTokenKey)
 
-    // Initialize auth source on mount, with retry for delayed Telegram initData
+    // Re-sync when baseUrl changes, and poll for delayed Telegram initData only when needed.
     useEffect(() => {
         retryCountRef.current = 0
-        setAuthSource(null)
-        setIsTelegram(false)
-        setIsLoading(true)
 
-        const telegramInitData = getTelegramInitData()
-
-        if (telegramInitData) {
-            // Telegram Mini App environment
-            setAuthSource({ type: 'telegram', initData: telegramInitData })
-            setIsTelegram(true)
-            setIsLoading(false)
-            return
-        }
-
-        // Check for URL token parameter (for direct access links)
-        const urlToken = getTokenFromUrlParams()
-        if (urlToken) {
-            storeAccessToken(accessTokenKey, urlToken) // Save to localStorage for refresh
-            setAuthSource({ type: 'accessToken', token: urlToken })
-            setIsLoading(false)
-            return
-        }
-
-        // Check for stored access token as fallback
-        const storedToken = getStoredAccessToken(accessTokenKey)
-        if (storedToken) {
-            setAuthSource({ type: 'accessToken', token: storedToken })
-            setIsLoading(false)
-            return
-        }
-
-        // Check if we're in a Telegram environment before polling
-        if (!isTelegramEnvironment()) {
-            // Plain browser - show login prompt immediately
-            setIsLoading(false)
+        if (initializedKeyRef.current !== accessTokenKey) {
+            initializedKeyRef.current = accessTokenKey
+            const next = readInitialAuthSource(accessTokenKey)
+            setAuthSource(next.authSource)
+            setIsTelegram(next.isTelegram)
+            setIsLoading(next.isLoading)
+            if (!next.isLoading) {
+                return
+            }
+        } else if (!isLoading) {
             return
         }
 
@@ -133,7 +140,7 @@ export function useAuthSource(baseUrl: string): {
         return () => {
             clearInterval(interval)
         }
-    }, [accessTokenKey])
+    }, [accessTokenKey, isLoading])
 
     const setAccessToken = useCallback((token: string) => {
         storeAccessToken(accessTokenKey, token)
@@ -142,8 +149,9 @@ export function useAuthSource(baseUrl: string): {
 
     const clearAuth = useCallback(() => {
         clearStoredAccessToken(accessTokenKey)
+        clearPersistedQueries(baseUrl)
         setAuthSource(null)
-    }, [accessTokenKey])
+    }, [accessTokenKey, baseUrl])
 
     return {
         authSource,

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import type { ApiClient } from '@/api/client'
 import type { DecryptedMessage } from '@/types/api'
 import {
-    clearMessageWindow,
     fetchLatestMessages,
     fetchOlderMessages,
     flushPendingMessages,
@@ -66,17 +65,11 @@ export function useMessages(
         if (!api || !sessionId || !enabled) {
             return
         }
-        void fetchLatestMessages(api, sessionId)
+        // Always reconcile with the hub when entering a session so messages arrived while
+        // viewing another session are never missed; keep cached rows visible without a skeleton.
+        const current = getMessageWindowState(sessionId)
+        void fetchLatestMessages(api, sessionId, { silent: current.messages.length > 0 })
     }, [api, enabled, sessionId])
-
-    useEffect(() => {
-        if (!sessionId) {
-            return
-        }
-        return () => {
-            clearMessageWindow(sessionId)
-        }
-    }, [sessionId])
 
     const loadMore = useCallback(async (options?: { limit?: number }) => {
         if (!api || !sessionId || !enabled) return

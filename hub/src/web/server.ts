@@ -27,10 +27,14 @@ import { createMemoryRoutes } from './routes/memory'
 import { createMemoriesRoutes } from './routes/memories'
 import { createReportsRoutes } from './routes/reports'
 import { createPublicReportsRoutes } from './routes/publicReports'
+import { createGalleryRoutes } from './routes/gallery'
+import { createReportNotesRoutes } from './routes/reportNotes'
 import type { ReportPublicBaseUrlSettings } from '../config/reportPublicBaseUrl'
 import { createSessionTaskRoutes } from './routes/sessionTasks'
 import { createTaskRoutes } from './routes/tasks'
 import { createScheduleRoutes } from './routes/schedules'
+import { createEmployeeRoutes } from './routes/employees'
+import { createInboundRoutes } from './routes/inbound'
 import { createInsightsRoutes } from './routes/insights'
 import { createSettingsRoutes } from './routes/settings'
 import type { SSEManager } from '../sse/sseManager'
@@ -39,6 +43,7 @@ import type { Server as BunServer } from 'bun'
 import type { Server as SocketEngine } from '@socket.io/bun-engine'
 import type { WebSocketData } from '@socket.io/bun-engine'
 import { loadEmbeddedAssetMap, type EmbeddedWebAsset } from './embeddedAssets'
+import { createCompressionMiddleware, serveCompressedStaticFile } from './compression'
 import { isBunCompiled } from '../utils/bunCompiled'
 import type { Store } from '../store'
 
@@ -73,9 +78,24 @@ function webCacheControl(pathname: string): string | null {
     return null
 }
 
-function serveEmbeddedAsset(asset: EmbeddedWebAsset, pathname: string): Response {
-    const headers: Record<string, string> = { 'Content-Type': asset.mimeType }
+async function serveEmbeddedAsset(
+    asset: EmbeddedWebAsset,
+    pathname: string,
+    reqHeaders: Headers,
+    method: string
+): Promise<Response> {
     const cacheControl = webCacheControl(pathname)
+    const compressed = await serveCompressedStaticFile({
+        filePath: asset.sourcePath,
+        cacheControl,
+        reqHeaders,
+        method,
+        mimeType: asset.mimeType
+    })
+    if (compressed) {
+        return compressed
+    }
+    const headers: Record<string, string> = { 'Content-Type': asset.mimeType }
     if (cacheControl) {
         headers['Cache-Control'] = cacheControl
     }
@@ -105,6 +125,7 @@ function createWebApp(options: {
     const app = new Hono<WebAppEnv>()
 
     app.use('*', logger())
+    app.use('*', createCompressionMiddleware())
 
     // Health check endpoint (no auth required)
     app.get('/health', (c) => c.json({ status: 'ok', protocolVersion: PROTOCOL_VERSION }))
@@ -114,7 +135,8 @@ function createWebApp(options: {
     const corsMiddleware = cors({
         origin: corsOriginOption,
         allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-        allowHeaders: ['authorization', 'content-type']
+        allowHeaders: ['authorization', 'content-type', 'if-none-match'],
+        exposeHeaders: ['etag']
     })
     app.use('/api/*', corsMiddleware)
     app.use('/cli/*', corsMiddleware)
@@ -144,6 +166,7 @@ function createWebApp(options: {
     app.route('/api', createSessionTaskRoutes(options.store))
     app.route('/api', createTaskRoutes(options.getSyncEngine))
     app.route('/api', createScheduleRoutes(options.getSyncEngine))
+    app.route('/api', createEmployeeRoutes(options.getSyncEngine))
     app.route('/api', createInsightsRoutes(options.getSyncEngine))
     const reportPublicBaseUrlState: { value: ReportPublicBaseUrlSettings } = {
         value: options.reportPublicBaseUrl
@@ -157,13 +180,24 @@ function createWebApp(options: {
             reportPublicBaseUrlState.value = settings
         },
         dataDir: options.dataDir,
-        fallbackPublicUrl: options.fallbackPublicUrl
+        fallbackPublicUrl: options.fallbackPublicUrl,
+        getHandoffService: () => options.getSyncEngine()?.getHandoffService() ?? null
     }))
+
+    app.route('/api', createGalleryRoutes({
+        store: options.store,
+        getReportPublicBaseUrl: () => reportPublicBaseUrlState.value
+    }))
+
+    app.route('/api', createReportNotesRoutes({ store: options.store, getSyncEngine: options.getSyncEngine }))
 
     app.route('/', createPublicReportsRoutes({
         store: options.store,
         reportsStorageDir: options.reportsStorageDir
     }))
+
+    // The inbound hooks live outside the JWT wall: the random slug in the path is the secret.
+    app.route('/', createInboundRoutes({ store: options.store, getSyncEngine: options.getSyncEngine }))
 
     // Skip static serving in relay mode, show helpful message on root
     if (options.relayMode) {
@@ -215,7 +249,7 @@ from GitHub Pages instead of through the relay tunnel.
 
             const asset = embeddedAssetMap.get(c.req.path)
             if (asset) {
-                return serveEmbeddedAsset(asset, c.req.path)
+                return await serveEmbeddedAsset(asset, c.req.path, c.req.raw.headers, c.req.method)
             }
 
             if (c.req.path.startsWith('/assets/') || isStaticAssetRequest(c.req.path)) {
@@ -231,7 +265,7 @@ from GitHub Pages instead of through the relay tunnel.
                 return
             }
 
-            return serveEmbeddedAsset(indexHtmlAsset, '/index.html')
+            return await serveEmbeddedAsset(indexHtmlAsset, '/index.html', c.req.raw.headers, c.req.method)
         })
 
         return app
@@ -252,13 +286,16 @@ from GitHub Pages instead of through the relay tunnel.
     // Hono's Bun serveStatic adapter does not finalize the context reliably on
     // the Bun versions used by the isolated runner. Serve the built files
     // explicitly so every branch returns a Response (and never leaks paths).
-    const serveBuiltFile = (pathname: string): Response | null => {
+    const serveBuiltFile = async (pathname: string, reqHeaders: Headers, method: string): Promise<Response | null> => {
         const filePath = resolve(distDir, `.${pathname}`)
         const root = resolve(distDir)
         if (filePath !== root && !filePath.startsWith(`${root}/`)) return null
-        if (!existsSync(filePath)) return null
-        const cacheControl = webCacheControl(pathname)
-        return new Response(Bun.file(filePath), cacheControl ? { headers: { 'Cache-Control': cacheControl } } : undefined)
+        return await serveCompressedStaticFile({
+            filePath,
+            cacheControl: webCacheControl(pathname),
+            reqHeaders,
+            method
+        })
     }
 
     app.get('*', async (c, next) => {
@@ -268,9 +305,9 @@ from GitHub Pages instead of through the relay tunnel.
 
         if (c.req.method !== 'GET' && c.req.method !== 'HEAD') return await next()
         if (isStaticAssetRequest(c.req.path) || c.req.path.startsWith('/assets/')) {
-            return serveBuiltFile(c.req.path) ?? c.text('Asset not found', 404)
+            return (await serveBuiltFile(c.req.path, c.req.raw.headers, c.req.method)) ?? c.text('Asset not found', 404)
         }
-        return serveBuiltFile('/index.html') ?? c.text('Mini App is not built', 503)
+        return (await serveBuiltFile('/index.html', c.req.raw.headers, c.req.method)) ?? c.text('Mini App is not built', 503)
     })
 
     return app

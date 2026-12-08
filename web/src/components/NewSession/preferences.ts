@@ -1,3 +1,4 @@
+import type { ClaudeAccountPool, ClaudeAccountSelection } from '@matemind/protocol/schemas'
 import type { NewSessionDefaults } from '@/types/api'
 import type { AgentType, ServiceTier, SessionType, ThinkEffort } from './types'
 import { CODEX_SERVICE_TIER_OPTIONS, MODEL_OPTIONS, getModelOptionsForAgent, getThinkEffortOptions } from './types'
@@ -293,6 +294,17 @@ export function toNewSessionDefaults(config: LastSessionConfig): Omit<NewSession
         yoloMode: config.yoloMode,
         claudeAccountId: config.claudeAccountId ?? ''
     }
+}
+
+/** The remembered Claude account, when it is still enabled on the machine; otherwise the machine login. */
+export function rememberedAccountSelection(
+    pool: ClaudeAccountPool | undefined,
+    accountId: string | undefined
+): ClaudeAccountSelection | undefined {
+    if (!pool || !accountId) return undefined
+    return pool.profiles.some((profile) => profile.enabled && profile.id === accountId)
+        ? { accountId, automatic: pool.autoSwitch }
+        : undefined
 }
 
 /**

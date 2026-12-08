@@ -422,6 +422,17 @@ export function ShieldCheckIcon(props: IconProps) {
     )
 }
 
+/** The compliance light: a shield with an exclamation mark, tinted by status. */
+export function ShieldAlertIcon(props: IconProps) {
+    return (
+        <Svg {...props} strokeWidth={1.8}>
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            <line x1="12" y1="8" x2="12" y2="12.5" />
+            <circle cx="12" cy="15.5" r=".6" fill="currentColor" />
+        </Svg>
+    )
+}
+
 /** Microphone; `muted` adds the slash used by mute toggles. */
 export function MicIcon(props: IconProps & { muted?: boolean }) {
     return (
@@ -484,6 +495,16 @@ export function ArrowDownIcon(props: IconProps) {
         <Svg {...props} strokeWidth={2}>
             <line x1="12" y1="5" x2="12" y2="19" />
             <polyline points="6 13 12 19 18 13" />
+        </Svg>
+    )
+}
+
+export function DownloadIcon(props: IconProps) {
+    return (
+        <Svg {...props} strokeWidth={2}>
+            <line x1="12" y1="4" x2="12" y2="15" />
+            <polyline points="7 10 12 15 17 10" />
+            <path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2" />
         </Svg>
     )
 }
@@ -787,6 +808,37 @@ export function ScheduledIcon(props: TabIconProps) {
             <circle cx="12" cy="12.5" r="8.5" />
             <path d="M12 8v4.5l3 2" />
             <path d="M4.5 4.5 7 2.5M19.5 4.5 17 2.5" />
+        </svg>
+    )
+}
+
+/** The report gallery: a framed picture on a wall. */
+export function GalleryIcon(props: TabIconProps) {
+    return (
+        <svg viewBox="0 0 24 24" className={props.className ?? 'h-[25px] w-[25px]'} fill="none" stroke="currentColor" strokeWidth={props.filled ? 2.2 : 1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3.5" y="5" width="17" height="14.5" rx="2.5" />
+            <circle cx="15.5" cy="9.5" r="1.8" fill={props.filled ? 'currentColor' : 'none'} />
+            <path d="m3.8 16.8 4.9-4.6 3.7 3.4 2.2-1.9 5.6 4.6" />
+        </svg>
+    )
+}
+
+/** Starred (收藏). filled = starred. */
+export function StarIcon(props: { className?: string; filled?: boolean }) {
+    return (
+        <svg viewBox="0 0 24 24" className={props.className ?? 'h-5 w-5'} fill={props.filled ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth={1.7} strokeLinejoin="round" aria-hidden="true">
+            <path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8Z" />
+        </svg>
+    )
+}
+
+export function EmployeesIcon(props: TabIconProps) {
+    return (
+        <svg viewBox="0 0 24 24" className={props.className ?? 'h-[25px] w-[25px]'} fill="none" stroke="currentColor" strokeWidth={props.filled ? 2.2 : 1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="4" y="4" width="16" height="16.5" rx="3" />
+            <circle cx="12" cy="10.2" r="2.4" fill={props.filled ? 'currentColor' : 'none'} />
+            <path d="M7.8 17.3c.5-2 2.2-3.2 4.2-3.2s3.7 1.2 4.2 3.2" />
+            <path d="M9.5 4V2.3M14.5 4V2.3" />
         </svg>
     )
 }

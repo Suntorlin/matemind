@@ -34,7 +34,14 @@ export class AcpSdkBackend implements AgentBackend {
 
     private readonly promptTimeoutMs: number;
 
-    constructor(private readonly options: { command: string; args?: string[]; env?: Record<string, string>; promptTimeoutMs?: number }) {
+    constructor(private readonly options: {
+        command: string;
+        args?: string[];
+        env?: Record<string, string>;
+        promptTimeoutMs?: number;
+        /** When set, sent as session/set_model after session/new and session/load. */
+        sessionModel?: string;
+    }) {
         this.promptTimeoutMs = typeof options.promptTimeoutMs === 'number'
             ? options.promptTimeoutMs
             : Number.POSITIVE_INFINITY;
@@ -114,7 +121,19 @@ export class AcpSdkBackend implements AgentBackend {
         }
 
         this.activeSessionId = sessionId;
+        await this.applySessionModel(sessionId);
         return sessionId;
+    }
+
+    private async applySessionModel(sessionId: string): Promise<void> {
+        const modelId = this.options.sessionModel;
+        if (!modelId || !this.transport) return;
+        try {
+            await this.transport.sendRequest('session/set_model', { sessionId, modelId });
+            logger.debug(`[ACP] session/set_model ${modelId}`);
+        } catch (error) {
+            logger.warn(`[ACP] session/set_model ${modelId} failed; keeping the agent default`, error);
+        }
     }
 
     async loadSession(config: AgentSessionConfig & { sessionId: string }): Promise<string> {
@@ -139,6 +158,7 @@ export class AcpSdkBackend implements AgentBackend {
         const loadedSessionId = isObject(response) ? asString(response.sessionId) : null;
         const sessionId = loadedSessionId ?? config.sessionId;
         this.activeSessionId = sessionId;
+        await this.applySessionModel(sessionId);
         return sessionId;
     }
 

@@ -17,16 +17,16 @@ function getVendorChunkName(id: string): string | undefined {
         return 'vendor-terminal'
     }
 
+    if (id.includes('/node_modules/@elevenlabs/react/')) {
+        return 'vendor-voice'
+    }
+
     if (
         id.includes('/node_modules/@assistant-ui/')
         || id.includes('/node_modules/remark-gfm/')
         || id.includes('/node_modules/hast-util-to-jsx-runtime/')
     ) {
         return 'vendor-assistant'
-    }
-
-    if (id.includes('/node_modules/@elevenlabs/react/')) {
-        return 'vendor-voice'
     }
 
     return undefined
@@ -46,6 +46,11 @@ export default defineConfig({
             '/socket.io': {
                 target: hubTarget,
                 ws: true
+            },
+            // Report share pages: the app shows them in frames (turn pages, the gallery reader).
+            '/share': {
+                target: hubTarget,
+                changeOrigin: true
             }
         }
     },
@@ -64,7 +69,7 @@ export default defineConfig({
                 description: 'The first mate for your AI coding agents.',
                 categories: ['developer tools', 'productivity'],
                 shortcuts: [
-                    { name: 'New chat', short_name: 'New', url: `${base}sessions/new`, icons: [{ src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' }] }
+                    { name: 'New chat', short_name: 'New', url: `${base}sessions/new`, icons: [{ src: 'pwa-192x192.png?v=3', sizes: '192x192', type: 'image/png' }] }
                 ],
                 theme_color: '#ffffff',
                 background_color: '#ffffff',
@@ -73,22 +78,22 @@ export default defineConfig({
                 start_url: base,
                 icons: [
                     {
-                        src: 'pwa-64x64.png',
+                        src: 'pwa-64x64.png?v=3',
                         sizes: '64x64',
                         type: 'image/png'
                     },
                     {
-                        src: 'pwa-192x192.png',
+                        src: 'pwa-192x192.png?v=3',
                         sizes: '192x192',
                         type: 'image/png'
                     },
                     {
-                        src: 'pwa-512x512.png',
+                        src: 'pwa-512x512.png?v=3',
                         sizes: '512x512',
                         type: 'image/png'
                     },
                     {
-                        src: 'maskable-icon-512x512.png',
+                        src: 'maskable-icon-512x512.png?v=3',
                         sizes: '512x512',
                         type: 'image/png',
                         purpose: 'maskable'
@@ -96,19 +101,16 @@ export default defineConfig({
                 ]
             },
             injectManifest: {
-                globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-                // Rarely used heavy chunks are cached on first use (runtime route in sw.ts) instead of being
-                // downloaded for every install and update.
-                globIgnores: [
-                    '**/GitDiffViewer-*.js',
-                    '**/mermaid*.js',
-                    '**/treemap-*.js',
-                    '**/cytoscape*.js',
-                    '**/katex-*.js',
-                    '**/architectureDiagram-*.js',
-                    '**/vendor-voice-*.js',
-                    '**/vendor-terminal-*.js',
-                    '**/{typescript,jsx,tsx,javascript}-*.js'
+                // Only precache the tiny App Shell so SW install/update never saturates bandwidth
+                // with 80+ syntax-highlighter / diagram chunks. Lazy chunks are cached on first use
+                // via the CacheFirst /assets/ route in sw.ts.
+                globPatterns: [
+                    'index.html',
+                    'manifest.webmanifest',
+                    'favicon.ico',
+                    'icon.svg',
+                    'assets/index-*.{js,css}',
+                    'assets/vendor-virtuoso-*.js'
                 ]
             },
             devOptions: {

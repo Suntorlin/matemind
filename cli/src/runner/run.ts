@@ -21,8 +21,9 @@ import { cleanupRunnerState, getInstalledCliMtimeMs, isRunnerRunningCurrentlyIns
 import { normalizeClaudeModelValue } from '@matemind/protocol';
 import { startRunnerControlServer } from './controlServer';
 import { createWorktree, removeWorktree, type WorktreeInfo } from './worktree';
-import { join } from 'path';
+import { join, resolve as resolvePath } from 'path';
 import { homedir } from 'os';
+import { resolveVaultRoot } from '@/modules/employees/employeeFsHandlers';
 import { buildMachineMetadata } from '@/agent/sessionFactory';
 import { configuration } from '@/configuration';
 import { getProjectPath } from '@/claude/utils/path';
@@ -198,6 +199,9 @@ export async function startRunner(): Promise<void> {
     };
 
     // Spawn a new session (sessionId reserved for future --resume functionality)
+    // Env set for this machine in the web (Settings → Machines). Filled once the machine is registered.
+    let machineEnv: () => Record<string, string> = () => ({});
+
     const spawnSession = async (options: SpawnSessionOptions): Promise<SpawnSessionResult> => {
       logger.debugLargeJson('[RUNNER RUN] Spawning session', options);
 
@@ -393,6 +397,25 @@ export async function startRunner(): Promise<void> {
           };
         }
 
+        if (options.employee) {
+          // The child acts as this digital employee: it reads SOUL/AGENTS/MEMORY from the home folder under the
+          // vault and tags its session metadata with the employee id.
+          const vaultRoot = await resolveVaultRoot();
+          if (!vaultRoot) {
+            return { type: 'error', errorMessage: 'vaultRoot is not configured on this machine; employee sessions need it' };
+          }
+          extraEnv = {
+            ...extraEnv,
+            MATEMIND_EMPLOYEE_ID: options.employee.id,
+            MATEMIND_EMPLOYEE_NAME: options.employee.name,
+            MATEMIND_EMPLOYEE_DIR: resolvePath(vaultRoot, options.employee.home),
+            ...(typeof options.employee.compactThreshold === 'number'
+              ? { MATEMIND_EMPLOYEE_COMPACT_THRESHOLD: String(options.employee.compactThreshold) }
+              : {}),
+            ...(options.employee.role ? { MATEMIND_EMPLOYEE_ROLE: options.employee.role } : {})
+          };
+        }
+
         // Construct arguments for the CLI
         const agentCommand = agent === 'codex'
           ? 'codex'
@@ -464,6 +487,7 @@ export async function startRunner(): Promise<void> {
           stdio: ['ignore', 'pipe', 'pipe'],  // Capture stdout/stderr for debugging
           env: {
             ...process.env,
+            ...machineEnv(),
             ...extraEnv,
             MATEMIND_WORKING_DIRECTORY: spawnDirectory
           }
@@ -741,6 +765,7 @@ export async function startRunner(): Promise<void> {
       }
     );
     logger.debug(`[RUNNER RUN] Machine registered: ${machine.id}`);
+    machineEnv = () => machine.metadata?.env ?? {};
 
     // Create realtime machine session
     const apiMachine = api.machineSyncClient(machine);

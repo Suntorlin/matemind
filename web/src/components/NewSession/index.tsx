@@ -22,7 +22,7 @@ import {
 } from './types'
 import { ActionButtons } from './ActionButtons'
 import { AgentSelector } from './AgentSelector'
-import { MachineSelector, getMachineTitle } from './MachineSelector'
+import { MachineSelector } from './MachineSelector'
 import { ProjectPicker } from './ProjectPicker'
 import {
     loadLastSessionConfig,
@@ -30,6 +30,7 @@ import {
     loadPreferredSessionType,
     loadPreferredYoloMode,
     pickRememberedConfig,
+    rememberedAccountSelection,
     resolveSessionModelParams,
     saveLastSessionConfig,
     savePreferredAgent,
@@ -179,8 +180,10 @@ export function NewSession(props: {
                 const paths = getRecentPaths(foundLast.id)
                 if (paths[0]) setDirectory(paths[0])
             }
-        } else if (props.machines[0]) {
-            setMachineId(props.machines[0].id)
+        } else {
+            // No last choice: an always-on machine first, so a session does not land on a laptop that may leave.
+            const first = props.machines.find((m) => m.metadata?.role !== 'portable') ?? props.machines[0]
+            if (first) setMachineId(first.id)
         }
     }, [props.machines, machineId, getLastUsedMachineId, getRecentPaths, hasPresetDirectory])
 
@@ -197,12 +200,17 @@ export function NewSession(props: {
         const restoreKey = `${machineId}:${rememberedAccountId ?? ''}`
         if (restoredAccountKeyRef.current === restoreKey) return
         restoredAccountKeyRef.current = restoreKey
-        const wanted = rememberedAccountId
-        setClaudeAccount(wanted && pool.profiles.some((profile) => profile.enabled && profile.id === wanted)
-            ? { accountId: wanted, automatic: pool.autoSwitch }
-            : undefined)
+        setClaudeAccount(rememberedAccountSelection(pool, rememberedAccountId))
     }, [accountsQuery.data, agent, machineId, rememberedAccountId])
 
+    const sessionCounts = useMemo(() => {
+        const counts: Record<string, number> = {}
+        for (const session of sessions) {
+            const id = session.metadata?.machineId
+            if (session.active && id) counts[id] = (counts[id] ?? 0) + 1
+        }
+        return counts
+    }, [sessions])
     const selectedMachine = useMemo(
         () => (machineId ? props.machines.find((machine) => machine.id === machineId) ?? null : null),
         [machineId, props.machines]
@@ -474,9 +482,8 @@ export function NewSession(props: {
         const parts: string[] = []
         if (sessionType === 'worktree') parts.push(t('newSession.type.worktree'))
         if (experimentalSettings.previewEnabled && previewUrlInput.trim()) parts.push(t('newSession.previewUrl'))
-        if (props.machines.length > 1 && selectedMachine) parts.push(getMachineTitle(selectedMachine))
         return parts.length > 0 ? parts.join(' · ') : t('newSession.moreHint')
-    }, [sessionType, experimentalSettings.previewEnabled, previewUrlInput, props.machines.length, selectedMachine, t])
+    }, [sessionType, experimentalSettings.previewEnabled, previewUrlInput, t])
 
     return (
         <form
@@ -494,6 +501,15 @@ export function NewSession(props: {
                 <div className="rounded-2xl bg-[var(--app-badge-warning-bg)] px-4 py-3 text-footnote text-[var(--app-badge-warning-text)]">
                     {t('misc.noMachines')}
                 </div>
+            ) : null}
+            {props.machines.length > 1 ? (
+                <MachineSelector
+                    machines={props.machines}
+                    machineId={machineId}
+                    sessionCounts={sessionCounts}
+                    isDisabled={isFormDisabled}
+                    onChange={handleMachineChange}
+                />
             ) : null}
             <ProjectPicker
                 directory={directory}
@@ -580,15 +596,6 @@ export function NewSession(props: {
                                     )}
                                 </InputHistory>
                             </FormField>
-                        ) : null}
-                        {props.machines.length > 1 ? (
-                            <MachineSelector
-                                machines={props.machines}
-                                machineId={machineId}
-                                isLoading={props.isLoading}
-                                isDisabled={isFormDisabled}
-                                onChange={handleMachineChange}
-                            />
                         ) : null}
                     </div>
                 ) : null}

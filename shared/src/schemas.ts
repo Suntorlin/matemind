@@ -1,11 +1,14 @@
 import { z } from 'zod'
 import { MODEL_MODES, PERMISSION_MODES } from './modes'
+import { SCHEDULE_AGENTS } from './schedules'
 
 export const PermissionModeSchema = z.enum(PERMISSION_MODES)
 export const ModelModeSchema = z.enum(MODEL_MODES)
 
 const MetadataSummarySchema = z.object({
     text: z.string(),
+    /** A few words for narrow places (avatar captions); falls back to rules on text when absent. */
+    short: z.string().optional(),
     updatedAt: z.number()
 })
 
@@ -98,11 +101,81 @@ export const ClaudeAccountRuntimeSchema = z.object({
 export type ClaudeAccountPool = z.infer<typeof ClaudeAccountPoolSchema>
 export type ClaudeAccountSelection = z.infer<typeof ClaudeAccountSelectionSchema>
 export type ClaudeAccountRuntime = z.infer<typeof ClaudeAccountRuntimeSchema>
+/** The login a session uses when no pool account is picked. failedAt: a session on it last failed to authenticate. */
+export type ClaudeMachineLogin = {
+    email?: string
+    failedAt?: number
+}
 export type ClaudeAccountPoolView = {
     pool: ClaudeAccountPool
     revision: string
     usage?: Record<string, ClaudeRateLimitSnapshot>
+    machineLogin?: ClaudeMachineLogin
 }
+
+/** How busy a machine is. The runner sends it with every heartbeat; the hub keeps only the latest in memory. */
+export const MachineLoadSchema = z.object({
+    cores: z.number().int().positive(),
+    memGb: z.number().nonnegative(),
+    /** Share of memory still available, 0-100. Absent where the platform does not tell. */
+    memFreePct: z.number().min(0).max(100).optional(),
+    /** Average number of processes that want a core, over the last minute. */
+    load1: z.number().nonnegative(),
+    /** Absent on a machine without a battery. */
+    battery: z.object({ pct: z.number().min(0).max(100), onBattery: z.boolean() }).optional()
+})
+export type MachineLoad = z.infer<typeof MachineLoadSchema>
+
+/** A count of commits on each side: `behind` only on the other side, `ahead` only on this checkout. */
+const CommitGapSchema = z.object({ behind: z.number().int().nonnegative(), ahead: z.number().int().nonnegative() })
+
+/** One checkout of a git repository on a machine, as the runner finds it. Facts only; the hub judges them. */
+export const ProbedRepoSchema = z.object({
+    /** Top folder of this checkout. */
+    root: z.string(),
+    /** The main clone this checkout belongs to: equal to root unless this is a worktree. */
+    mainRoot: z.string(),
+    /** Fetch URLs as host/owner/name, sorted. Two checkouts that share one are the same repository. */
+    remotes: z.array(z.string()),
+    /** Null when HEAD is detached. */
+    branch: z.string().nullable(),
+    head: z.string(),
+    /** Commit time of HEAD, in seconds. */
+    headTime: z.number(),
+    changed: z.number().int().nonnegative(),
+    untracked: z.number().int().nonnegative(),
+    /** Worktrees of the main clone, the main clone left out. */
+    worktrees: z.number().int().nonnegative(),
+    upstream: CommitGapSchema.extend({ name: z.string() }).optional(),
+    /** Against the base commit, when one was asked for; 'missing' when this checkout does not have it. */
+    base: z.union([CommitGapSchema, z.literal('missing')]).optional(),
+    /** One entry per lockfile found at the root. installed is absent where a package manager keeps no local folder. */
+    deps: z.array(z.object({
+        manager: z.string(),
+        lockfile: z.string(),
+        lockHash: z.string(),
+        installed: z.boolean().optional()
+    }))
+})
+export type ProbedRepo = z.infer<typeof ProbedRepoSchema>
+
+/** A folder the hub asked about: missing, a checkout, or a plain folder with the checkouts directly inside it. */
+export const ProbedDirSchema = z.discriminatedUnion('kind', [
+    z.object({ dir: z.string(), kind: z.literal('missing') }),
+    z.object({ dir: z.string(), kind: z.literal('repo'), repo: ProbedRepoSchema }),
+    z.object({ dir: z.string(), kind: z.literal('folder'), repos: z.array(ProbedRepoSchema) })
+])
+export type ProbedDir = z.infer<typeof ProbedDirSchema>
+
+export const MachineProbeRequestSchema = z.object({
+    dirs: z.array(z.string().min(1)).max(200),
+    /** A commit to measure each checkout against. */
+    base: z.string().regex(/^[0-9a-f]{7,64}$/).optional()
+})
+export type MachineProbeRequest = z.infer<typeof MachineProbeRequestSchema>
+
+export const MachineProbeResponseSchema = z.object({ dirs: z.array(ProbedDirSchema) })
+export type MachineProbeResponse = z.infer<typeof MachineProbeResponseSchema>
 
 export const MetadataSchema = z.object({
     path: z.string(),
@@ -139,7 +212,11 @@ export const MetadataSchema = z.object({
     flavor: z.string().nullish(),
     worktree: WorktreeMetadataSchema.optional(),
     claudeAccount: ClaudeAccountRuntimeSchema.optional(),
-    rateLimitSnapshot: ClaudeRateLimitSnapshotSchema.optional()
+    rateLimitSnapshot: ClaudeRateLimitSnapshotSchema.optional(),
+    /** The digital employee this session belongs to; set when the session is spawned for one. */
+    employeeId: z.string().optional(),
+    /** The session saw inbound (untrusted) content. Persisted in the hub so a restarted CLI re-taints. */
+    inboundTainted: z.boolean().optional()
 })
 
 export type Metadata = z.infer<typeof MetadataSchema>
@@ -376,6 +453,15 @@ export const DecryptedMessageSchema = z.object({
 
 export type DecryptedMessage = z.infer<typeof DecryptedMessageSchema>
 
+/** Rule-compliance light of a session: how its latest turns behaved against the user's memories. */
+export const SessionGuardSchema = z.object({
+    status: z.enum(['ok', 'warn', 'alert']),
+    reason: z.string().nullable(),
+    updatedAt: z.number()
+})
+
+export type SessionGuard = z.infer<typeof SessionGuardSchema>
+
 export const SessionSchema = z.object({
     id: z.string(),
     namespace: z.string(),
@@ -394,7 +480,8 @@ export const SessionSchema = z.object({
     todos: TodosSchema.optional(),
     teamState: TeamStateSchema.optional(),
     permissionMode: PermissionModeSchema.optional(),
-    modelMode: ModelModeSchema.optional()
+    modelMode: ModelModeSchema.optional(),
+    guard: SessionGuardSchema.optional()
 })
 
 export type Session = z.infer<typeof SessionSchema>
@@ -560,6 +647,125 @@ const ReviewLoopChangedSchema = SessionEventBaseSchema.extend({
     loopId: z.string()
 })
 
+// ─── Digital employees ───────────────────────────────────────────────────────────
+
+export const EMPLOYEE_STATUSES = ['active', 'paused', 'retired'] as const
+export const EmployeeStatusSchema = z.enum(EMPLOYEE_STATUSES)
+export type EmployeeStatus = z.infer<typeof EmployeeStatusSchema>
+
+/**
+ * Sections of an employee run log. issue_open / memory_add from the main session write the issue list / the employee's
+ * memory (both capped); from any other session they go to the main session's inbox. issue_close closes an issue,
+ * memory_drop archives a memory and inbox_done marks inbox items handled (the last two: main session only).
+ */
+export const EMPLOYEE_LOG_KINDS = ['goal', 'done', 'decision', 'todo', 'issue_open', 'issue_close', 'memory_add', 'memory_drop', 'inbox_done', 'note'] as const
+export const EmployeeLogKindSchema = z.enum(EMPLOYEE_LOG_KINDS)
+export type EmployeeLogKind = z.infer<typeof EmployeeLogKindSchema>
+
+/** A digital employee: a persistent identity over one-off sessions. */
+export const EmployeeSchema = z.object({
+    id: z.string(),
+    namespace: z.string(),
+    name: z.string(),
+    emoji: z.string().nullable(),
+    status: EmployeeStatusSchema,
+    /** Employee home, relative to the vault root. */
+    homePath: z.string(),
+    /** Default machine; also the only machine that reads and writes the employee's shared files. */
+    machineId: z.string(),
+    /** Default working directory (a project folder on the machine). */
+    directory: z.string(),
+    agent: z.enum(SCHEDULE_AGENTS),
+    model: z.string().nullable(),
+    permissionMode: z.string().nullable(),
+    accountGroup: z.string().nullable(),
+    timezone: z.string(),
+    mainSessionId: z.string().nullable(),
+    mainSessionStartedAt: z.number().nullable(),
+    mainSessionCompactions: z.number(),
+    /** Hour of day (employee timezone) when the main session is reset. */
+    dailyResetHour: z.number(),
+    /** Context share at which Matemind compacts the main session itself. */
+    compactThreshold: z.number(),
+    webhookSlug: z.string().nullable(),
+    createdAt: z.number(),
+    updatedAt: z.number()
+})
+export type Employee = z.infer<typeof EmployeeSchema>
+
+const employeeFields = {
+    name: z.string().trim().min(1).max(80),
+    emoji: z.string().trim().min(1).max(16).nullable().optional(),
+    status: EmployeeStatusSchema.optional(),
+    homePath: z.string().trim().min(1).max(500).optional(),
+    machineId: z.string().min(1),
+    directory: z.string().trim().min(1),
+    agent: z.enum(SCHEDULE_AGENTS),
+    model: z.string().trim().min(1).max(100).nullable().optional(),
+    permissionMode: z.string().trim().min(1).max(40).nullable().optional(),
+    accountGroup: z.string().trim().min(1).max(80).nullable().optional(),
+    timezone: z.string().trim().min(1).max(80).optional(),
+    dailyResetHour: z.number().int().min(0).max(23).optional(),
+    compactThreshold: z.number().min(0.1).max(0.95).optional()
+}
+
+/** What a spawned session needs to act as an employee: identity plus the home folder, relative to the vault root. */
+export const EmployeeSpawnRefSchema = z.object({
+    id: z.string(),
+    name: z.string(),
+    home: z.string(),
+    /** Context share at which the CLI compacts the session itself; default 0.75 when absent. */
+    compactThreshold: z.number().optional(),
+    /** main: the employee's main session; clone: a side session doing one job; worker: a task session for the employee. */
+    role: z.enum(['main', 'clone', 'worker']).optional()
+})
+export type EmployeeSpawnRef = z.infer<typeof EmployeeSpawnRefSchema>
+
+export const EmployeeSessionRoleSchema = z.enum(['main', 'clone', 'worker', 'scheduled', 'other'])
+export type EmployeeSessionRole = z.infer<typeof EmployeeSessionRoleSchema>
+
+/** One session of an employee as the sessions list shows it: what it is for, who sent it, and what it reported. */
+export type EmployeeSessionView = {
+    sessionId: string
+    role: EmployeeSessionRole
+    title: string
+    /** The job a clone or task session was given; null for the main session and unknown ones. */
+    task: string | null
+    /** The session that sent the job; `user` for the web; `task:<id>` for a task session. */
+    spawnedBy: string | null
+    active: boolean
+    busy: boolean
+    /** The last `done` line the session logged. */
+    result: string | null
+    resultAt: number | null
+    createdAt: number
+}
+
+export const EmployeeInputSchema = z.object({
+    ...employeeFields,
+    agent: employeeFields.agent.default('claude')
+})
+export type EmployeeInput = z.infer<typeof EmployeeInputSchema>
+
+export const EmployeePatchSchema = z.object(employeeFields).partial()
+export type EmployeePatch = z.infer<typeof EmployeePatchSchema>
+
+/** An open loose end; one row per distinct problem, repeats only bump seenCount. */
+export const EmployeeIssueSchema = z.object({
+    id: z.string(),
+    namespace: z.string(),
+    employeeId: z.string(),
+    text: z.string(),
+    status: z.enum(['open', 'closed', 'expired']),
+    firstSeen: z.number(),
+    lastSeen: z.number(),
+    seenCount: z.number(),
+    escalatedAt: z.number().nullable(),
+    closedAt: z.number().nullable(),
+    closeNote: z.string().nullable()
+})
+export type EmployeeIssue = z.infer<typeof EmployeeIssueSchema>
+
 export const SyncEventSchema = z.discriminatedUnion('type', [
     SessionChangedSchema.extend({
         type: z.literal('session-added'),
@@ -654,6 +860,11 @@ export const SyncEventSchema = z.discriminatedUnion('type', [
         /** A scheduled task or one of its runs changed. */
         type: z.literal('schedule-updated'),
         scheduleId: z.string()
+    }),
+    SessionEventBaseSchema.extend({
+        /** An employee, its main session or its issues changed. */
+        type: z.literal('employee-updated'),
+        employeeId: z.string()
     })
 ])
 

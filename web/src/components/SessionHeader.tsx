@@ -16,7 +16,7 @@ import type { SemanticZoomController } from '@/vendor/semantic-zoom'
 import { IconButton } from '@/components/ui/IconButton'
 import { SessionAvatar, getProjectName, getSessionProjectPath } from '@/components/mobile/SessionAvatar'
 import { DesktopPaneHeader } from '@/components/mobile/DesktopPaneHeader'
-import {
+import { QueueListIcon,
     ArchiveBoxIcon,
     DuplicateIcon,
     NewSessionIcon,
@@ -25,10 +25,10 @@ import {
     PinIcon,
     TagIcon,
     ChevronDownIcon,
-    ChevronLeftIcon,
     FileIcon,
     GlobeIcon,
     MoreHorizontalIcon,
+    ShieldAlertIcon,
     PencilIcon,
     PlugIcon as PlugOutlineIcon,
     TerminalIcon,
@@ -45,26 +45,16 @@ import { formatSnoozeStatus, formatSnoozeWake, getSnoozePresets } from '@/lib/se
 import { SessionSnoozeDialog } from '@/components/SessionSnoozeDialog'
 import { useSessions } from '@/hooks/queries/useSessions'
 import { SessionTagsDialog } from '@/components/SessionTagsDialog'
-import { useArchiveConfirmation } from '@/hooks/useArchiveConfirmation'
 import { RenameSessionDialog } from '@/components/RenameSessionDialog'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { useTranslation } from '@/lib/use-translation'
 import { accountsKey } from '@/components/ClaudeAccounts/Settings'
-import { quotaOptionLabel } from '@/components/ClaudeAccounts/Selector'
-
-function getSessionTitle(session: Session): string {
-    if (session.metadata?.name) {
-        return session.metadata.name
-    }
-    if (session.metadata?.summary?.text) {
-        return session.metadata.summary.text
-    }
-    if (session.metadata?.path) {
-        const parts = session.metadata.path.split('/').filter(Boolean)
-        return parts.length > 0 ? parts[parts.length - 1] : session.id.slice(0, 8)
-    }
-    return session.id.slice(0, 8)
-}
+import { machineDefaultLabel, quotaOptionLabel } from '@/components/ClaudeAccounts/Selector'
+import { getMachineTitle } from '@/components/NewSession/MachineSelector'
+import { FitLine, FitText } from '@/components/ui/FitText'
+import { SubPageHeader } from '@/components/mobile/SubPageHeader'
+import { useMachines } from '@/hooks/queries/useMachines'
+import { getSessionLabelCandidates, getSessionTitle } from '@/lib/session-title'
 
 const PERMISSION_TONE_TEXT: Record<PermissionModeTone, string> = {
     neutral: 'text-[var(--social-fg-muted)]',
@@ -103,6 +93,8 @@ export function SessionHeader(props: {
     onViewTerminal?: () => void
     viewMode?: ChatViewMode
     onViewModeChange?: (mode: ChatViewMode) => void
+    /** 一问一页: the button that opens the turn list. */
+    onOpenTurns?: () => void
     /** Chat zoom of the conversation view; its level switch sits under the view modes. */
     zoomController?: SemanticZoomController
     usage?: {
@@ -121,6 +113,7 @@ export function SessionHeader(props: {
     const [infoAnchor, setInfoAnchor] = useState<{ right: number; bottom: number } | null>(null)
     const infoButtonRef = useRef<HTMLButtonElement>(null)
     const title = useMemo(() => getSessionTitle(session), [session])
+    const titleCandidates = useMemo(() => getSessionLabelCandidates(session), [session])
     const worktreeBranch = session.metadata?.worktree?.branch
     const displayModel = session.metadata?.model?.trim() || session.modelMode || 'default'
     const displayThinkEffort = session.metadata?.thinkEffort?.trim()
@@ -131,10 +124,16 @@ export function SessionHeader(props: {
         enabled: Boolean(api && session.metadata?.flavor === 'claude' && session.metadata?.machineId),
         retry: false
     })
+    // Name the machine the session runs on; an offline machine is not listed, so fall back to its host.
+    const { machines } = useMachines(api, infoOpen)
+    const sessionMachine = machines.find((machine) => machine.id === session.metadata?.machineId)
+    const machineLabel = sessionMachine ? getMachineTitle(sessionMachine) : session.metadata?.host
+    const machineLoginEmail = accountQuery.data?.machineLogin?.email
+    const machineDefault = machineDefaultLabel(t, machineLoginEmail)
+    const accountLabel = session.metadata?.claudeAccount?.email ?? machineDefault
     const [accountSwitching, setAccountSwitching] = useState(false)
     const [accountSwitchError, setAccountSwitchError] = useState<string | null>(null)
     const [renameOpen, setRenameOpen] = useState(false)
-    const [archiveOpen, setArchiveOpen] = useState(false)
     const [deleteOpen, setDeleteOpen] = useState(false)
 
     const {
@@ -150,7 +149,6 @@ export function SessionHeader(props: {
         session.id,
         session.metadata?.flavor ?? null
     )
-    const { skipArchiveConfirmation } = useArchiveConfirmation()
     const pinSession = useSessionPin(api)
     const pinned = isSessionPinned(session)
     const snoozeSession = useSessionSnooze(api)
@@ -175,11 +173,6 @@ export function SessionHeader(props: {
     }
 
     const handleArchive = () => {
-        if (!skipArchiveConfirmation) {
-            setArchiveOpen(true)
-            return
-        }
-
         void archiveSession().catch((error) => {
             console.error('Failed to archive session', error)
         })
@@ -253,18 +246,6 @@ export function SessionHeader(props: {
             />
 
             <ConfirmDialog
-                isOpen={archiveOpen}
-                onClose={() => setArchiveOpen(false)}
-                title={t('dialog.archive.title')}
-                description={t(pinned ? 'dialog.archive.descriptionPinned' : 'dialog.archive.description', { name: title })}
-                confirmLabel={t('dialog.archive.confirm')}
-                confirmingLabel={t('dialog.archive.confirming')}
-                onConfirm={archiveSession}
-                isPending={isPending}
-                destructive
-            />
-
-            <ConfirmDialog
                 isOpen={deleteOpen}
                 onClose={() => setDeleteOpen(false)}
                 title={t('dialog.delete.title')}
@@ -306,6 +287,7 @@ export function SessionHeader(props: {
     const viewModes: Array<{ value: ChatViewMode; label: string }> = [
         { value: 'normal', label: t('mobile.chat.view.normal') },
         { value: 'brief', label: t('mobile.chat.view.brief') },
+        { value: 'pages', label: t('mobile.chat.view.pages') },
         { value: 'cli', label: t('mobile.chat.view.cli') }
     ]
     const zoomLevel = useChatZoomLevel(props.zoomController)
@@ -325,22 +307,33 @@ export function SessionHeader(props: {
     ].filter(Boolean).join(' · ')
     const showUsage = Boolean(props.usage && (typeof props.usage.contextSize === 'number' || props.usage.rateLimitSnapshot))
 
+    const guard = session.guard && session.guard.status !== 'ok' ? session.guard : null
+    const guardToneClass = guard?.status === 'alert' ? 'text-[var(--social-danger)]' : 'text-[var(--social-warning)]'
+    const guardLabel = guard ? t(guard.status === 'alert' ? 'session.guard.alert' : 'session.guard.warn') : null
+
     const statusLine = (
         <>
             <span className={cn('h-[7px] w-[7px] shrink-0 rounded-full', status.dotClass, status.pulse ? 'animate-pulse' : '')} />
             <span className={cn('shrink-0', status.textClass)}>{status.text}</span>
-            <span className="min-w-0 truncate">
+            {/* Only red shows here; yellow waits in the info sheet. */}
+            {guard?.status === 'alert' ? (
+                <span role="img" aria-label={guardLabel ?? undefined} className={cn('shrink-0', guardToneClass)}>
+                    <ShieldAlertIcon className="h-[13px] w-[13px]" />
+                </span>
+            ) : null}
+            <FitLine className="flex-1" text={<>
+                {/* A context about to run out comes first: the line is cut at its end. */}
+                {contextPercentLeft !== null && contextPercentLeft <= 20 ? (
+                    <span className={contextPercentLeft <= 5 ? 'text-[var(--social-danger)]' : 'text-[var(--social-warning)]'}>
+                        {`· ${t('mobile.chat.contextLeft', { percent: contextPercentLeft })} `}
+                    </span>
+                ) : null}
                 {zoomLevelLabel ? <span className="text-[var(--social-fg)]">{`· ${zoomLevelLabel} `}</span> : null}
                 {shortModel ? `· ${shortModel}` : ''}
                 {permissionLabel ? (
                     <span className={permissionToneClass}>{` · ${permissionLabel}`}</span>
                 ) : null}
-                {contextPercentLeft !== null && contextPercentLeft <= 20 ? (
-                    <span className={contextPercentLeft <= 5 ? 'text-[var(--social-danger)]' : 'text-[var(--social-warning)]'}>
-                        {` · ${t('mobile.chat.contextLeft', { percent: contextPercentLeft })}`}
-                    </span>
-                ) : null}
-            </span>
+            </>} />
         </>
     )
 
@@ -357,11 +350,11 @@ export function SessionHeader(props: {
             <div className="flex items-center gap-3.5 px-5 pb-5 pt-2">
                 <SessionAvatar session={session} size={48} ring={avatarRing} muted={!session.active} />
                 <div className="min-w-0 flex-1">
-                    <div className="line-clamp-2 text-headline font-semibold leading-snug tracking-[-0.01em] text-[var(--social-fg)]">{title}</div>
+                    <FitText kind="title" text={title} className="text-headline font-semibold leading-snug tracking-[-0.01em] text-[var(--social-fg)]" />
                     <div className="mt-1 flex min-w-0 items-center gap-1.5 text-footnote text-[var(--social-fg-muted)]">
                         <span className={cn('h-[7px] w-[7px] shrink-0 rounded-full', status.dotClass)} />
                         <span className={cn('shrink-0', status.textClass)}>{status.text}</span>
-                        <span className="truncate">· {flavor ?? 'unknown'} · {getProjectName(getSessionProjectPath(session))}</span>
+                        <FitText kind="preview" className="flex-1" text={`· ${flavor ?? 'unknown'} · ${getProjectName(getSessionProjectPath(session))}`} />
                     </div>
                 </div>
             </div>
@@ -404,29 +397,45 @@ export function SessionHeader(props: {
             ) : null}
 
             <SheetSection>
+                {machineLabel ? <SheetRow label={t('mobile.chat.machine')} value={machineLabel} /> : null}
                 <SheetRow label={t('mobile.chat.model')} value={modelValue || 'default'} />
                 {session.metadata?.flavor === 'claude' && accountQuery.data?.pool.profiles.length ? (
                     <SheetRow
                         label={t('mobile.chat.account')}
                         value={(
-                            <select
-                                aria-label={t('sessionAccount.switch')}
-                                value={session.metadata.claudeAccount?.id ?? ''}
-                                disabled={accountSwitching}
-                                onChange={(event) => void handleAccountSwitch(event.target.value)}
-                                className="min-h-11 max-w-[210px] truncate bg-transparent text-right text-headline text-[var(--social-fg-muted)] outline-none"
-                            >
-                                {!session.metadata.claudeAccount ? <option value="">{t('sessionAccount.machineDefault')}</option> : null}
-                                {accountQuery.data.pool.profiles.filter(profile => profile.enabled).map(profile => {
-                                    const quota = quotaOptionLabel(accountQuery.data?.usage?.[profile.id], t)
-                                    return <option key={profile.id} value={profile.id}>{profile.email}{quota ? ` · ${quota}` : ''}</option>
-                                })}
-                            </select>
+                            // The native select keeps its own picker; it sits invisible over a label that wraps.
+                            <span className="relative flex min-h-11 items-center justify-end gap-1">
+                                <FitText kind="value" text={accountLabel} className="text-right" />
+                                <ChevronDownIcon className="h-4 w-4 shrink-0 text-[var(--social-fg-subtle)]" />
+                                <select
+                                    aria-label={t('sessionAccount.switch')}
+                                    value={session.metadata.claudeAccount?.id ?? ''}
+                                    disabled={accountSwitching}
+                                    onChange={(event) => void handleAccountSwitch(event.target.value)}
+                                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                                >
+                                    {!session.metadata.claudeAccount ? <option value="">{machineDefault}</option> : null}
+                                    {accountQuery.data.pool.profiles.filter(profile => profile.enabled).map(profile => {
+                                        const quota = quotaOptionLabel(accountQuery.data?.usage?.[profile.id], t)
+                                        return <option key={profile.id} value={profile.id}>{profile.email}{quota ? ` · ${quota}` : ''}</option>
+                                    })}
+                                </select>
+                            </span>
                         )}
                     />
                 ) : null}
                 <SheetRow label={t('mobile.chat.directory')} value={session.metadata?.path ?? '—'} />
                 {worktreeBranch ? <SheetRow label={t('mobile.chat.branch')} value={worktreeBranch} /> : null}
+                {session.guard ? (
+                    <SheetRow
+                        label={t('session.guard.label')}
+                        value={(
+                            <span className={guard ? guardToneClass : undefined}>
+                                {guard ? `${guardLabel}${guard.reason ? ` · ${guard.reason}` : ''}` : t('session.guard.ok')}
+                            </span>
+                        )}
+                    />
+                ) : null}
             </SheetSection>
             {accountSwitchError ? (
                 <div role="alert" className="px-7 pb-3 text-caption text-[var(--social-danger)]">{accountSwitchError}</div>
@@ -514,6 +523,7 @@ export function SessionHeader(props: {
                 <DesktopPaneHeader
                     avatar={<SessionAvatar session={session} size={36} ring={avatarRing} muted={!session.active} />}
                     title={title}
+                    titleCandidates={titleCandidates}
                     subtitle={statusLine}
                     listVisible={props.sidebarVisible}
                     onToggleList={props.onToggleSidebar}
@@ -536,6 +546,11 @@ export function SessionHeader(props: {
                                     <GlobeIcon className="h-[19px] w-[19px]" />
                                 </IconButton>
                             ) : null}
+                            {props.onOpenTurns ? (
+                                <IconButton size="sm" label={t('mobile.chat.turns')} onClick={props.onOpenTurns}>
+                                    <QueueListIcon className="h-[19px] w-[19px]" />
+                                </IconButton>
+                            ) : null}
                             <IconButton size="sm" label={t('mobile.chat.info')} onClick={openDesktopInfo} ref={infoButtonRef}>
                                 <MoreHorizontalIcon className="h-[21px] w-[21px]" />
                             </IconButton>
@@ -550,31 +565,26 @@ export function SessionHeader(props: {
 
     return (
         <>
-            <div className="social-bar relative z-20 shrink-0 border-b border-[var(--social-border)] pt-[env(safe-area-inset-top)]">
-                <div className="flex h-[54px] items-center gap-0.5 pl-1 pr-1.5">
-                    <IconButton label={t('button.back')} onClick={props.onBack} className="text-[var(--social-fg)]">
-                        <ChevronLeftIcon className="h-[26px] w-[26px]" />
-                    </IconButton>
-                    <button
-                        type="button"
-                        onClick={() => setInfoOpen(true)}
-                        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl py-1 pr-1 text-left [-webkit-tap-highlight-color:transparent]"
-                    >
-                        <SessionAvatar session={session} size={38} ring={avatarRing} muted={!session.active} />
-                        <div className="min-w-0 flex-1">
-                            <div className="truncate text-body font-semibold leading-tight tracking-[-0.01em] text-[var(--social-fg)]">
-                                {title}
-                            </div>
-                            <div className="mt-[3px] flex min-w-0 items-center gap-1.5 text-caption leading-tight text-[var(--social-fg-muted)]">
-                                {statusLine}
-                            </div>
-                        </div>
-                    </button>
-                    <IconButton label={t('mobile.chat.info')} onClick={() => setInfoOpen(true)} className="text-[var(--social-fg)]">
-                        <MoreHorizontalIcon className="h-6 w-6" />
-                    </IconButton>
-                </div>
-            </div>
+            <SubPageHeader
+                onBack={props.onBack}
+                avatar={<SessionAvatar session={session} size={38} ring={avatarRing} muted={!session.active} />}
+                title={title}
+                titleCandidates={titleCandidates}
+                subtitle={statusLine}
+                onTitleClick={() => setInfoOpen(true)}
+                actions={(
+                    <>
+                        {props.onOpenTurns ? (
+                            <IconButton label={t('mobile.chat.turns')} onClick={props.onOpenTurns} className="text-[var(--social-fg)]">
+                                <QueueListIcon className="h-6 w-6" />
+                            </IconButton>
+                        ) : null}
+                        <IconButton label={t('mobile.chat.info')} onClick={() => setInfoOpen(true)} className="text-[var(--social-fg)]">
+                            <MoreHorizontalIcon className="h-6 w-6" />
+                        </IconButton>
+                    </>
+                )}
+            />
             {infoSheet}
             {dialogs}
         </>

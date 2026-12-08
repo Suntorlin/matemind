@@ -6,6 +6,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
+import { existsSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { homedir } from "node:os";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { AddressInfo } from "node:net";
 import { logger } from "@/ui/logger";
@@ -13,7 +16,10 @@ import { ApiSessionClient } from "@/api/apiSession";
 import { randomUUID } from "node:crypto";
 import { isLowSignalTitle, normalizeTitleCandidate } from "@/utils/titlePolicy";
 import { configuration } from "@/configuration";
-import { getAuthToken } from "@/api/auth";
+import { requestHubJson } from "@/api/hubHttp";
+import { localMediaLinks, replaceMarkdownSection } from "@/mcp/reportMarkdown";
+import { checkAiTone, formatAiToneNotice } from "@/agent/utils/aiTone";
+import { isWritingRulesEnabled } from "@/agent/utils/matemindAgentInstructions";
 import {
     changeTitleInputSchema,
     scheduledRunDoneInputSchema,
@@ -25,17 +31,36 @@ import {
     MEMORY_SEARCH_DESCRIPTION,
     memoryProposeInputSchema,
     memorySearchInputSchema,
+    EMPLOYEE_WHOAMI_DESCRIPTION,
+    EMPLOYEE_LOG_DESCRIPTION,
+    employeeWhoamiInputSchema,
+    employeeLogInputSchema,
+    EMPLOYEE_SPAWN_DESCRIPTION,
+    EMPLOYEE_SESSIONS_DESCRIPTION,
+    EMPLOYEE_SEND_DESCRIPTION,
+    employeeSpawnInputSchema,
+    employeeSessionsInputSchema,
+    employeeSendInputSchema,
     reportAddAssetInputSchema,
     reportCreateInputSchema,
+    handoffFoldersInputSchema,
+    HANDOFF_FOLDERS_DESCRIPTION,
+    REPORT_ADD_ASSET_DESCRIPTION,
+    REPORT_CREATE_DESCRIPTION,
+    reportKitWarning,
+    reportLayoutHints,
     reportCreateShareInputSchema,
     reportGetInputSchema,
     reportListInputSchema,
     reportUpdateInputSchema,
     reviewLoopWorkerSubmitInputSchema,
     taskDraftSubmitInputSchema,
+    taskEscalateInputSchema,
+    TASK_ESCALATE_DESCRIPTION,
     taskPlanSubmitInputSchema,
     subtaskDoneInputSchema,
     taskDecisionAskInputSchema,
+    taskDecisionAnswerInputSchema,
     taskIntegratedInputSchema,
     taskReviewSubmitInputSchema,
     TASK_RUN_TOOL_DESCRIPTIONS,
@@ -45,88 +70,71 @@ import {
 
 type JsonObject = Record<string, unknown>;
 
+const MEDIA_TYPES: Record<string, string> = {
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
+    mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4'
+}
+
+/** The media type of a local file by its extension, so a video plays in the report instead of being a download. */
+export function mediaTypeOf(path: string): string | undefined {
+    return MEDIA_TYPES[path.split('.').pop()?.toLowerCase() ?? '']
+}
+
 function summarizeJson(payload: unknown): string {
     return JSON.stringify(payload, null, 2);
 }
 
 export async function startHappyServer(client: ApiSessionClient) {
-    let cachedWebToken: { token: string; expiresAt: number } | null = null;
 
-    const resolveHubUrl = (path: string): string => {
-        const normalizedBase = configuration.apiUrl.endsWith("/")
-            ? configuration.apiUrl
-            : `${configuration.apiUrl}/`;
-        return new URL(path, normalizedBase).toString();
-    };
-
-    const getWebToken = async (): Promise<string> => {
-        if (cachedWebToken && cachedWebToken.expiresAt > Date.now()) {
-            return cachedWebToken.token;
-        }
-
-        const response = await fetch(resolveHubUrl("/api/auth"), {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json"
-            },
-            body: JSON.stringify({ accessToken: getAuthToken() })
-        });
-
-        const payload = await response.json().catch(() => null) as JsonObject | null;
-        if (!response.ok) {
-            const message = typeof payload?.error === "string"
-                ? payload.error
-                : `Auth failed (${response.status})`;
-            throw new Error(message);
-        }
-
-        const token = typeof payload?.token === "string" ? payload.token : "";
-        if (!token) {
-            throw new Error("Auth succeeded but token is missing");
-        }
-
-        cachedWebToken = {
-            token,
-            expiresAt: Date.now() + 13 * 60 * 1000
-        };
-        return token;
-    };
-
-    const requestHubJson = async (path: string, init?: RequestInit): Promise<JsonObject> => {
-        const doRequest = async (token: string): Promise<Response> => {
-            const headers = new Headers(init?.headers);
-            headers.set("Authorization", `Bearer ${token}`);
-            if (init?.body !== undefined && !headers.has("Content-Type")) {
-                headers.set("Content-Type", "application/json");
-            }
-            return await fetch(resolveHubUrl(path), {
-                ...init,
-                headers
-            });
-        };
-
-        let response = await doRequest(await getWebToken());
-        if (response.status === 401) {
-            cachedWebToken = null;
-            response = await doRequest(await getWebToken());
-        }
-
-        const payload = await response.json().catch(() => null) as JsonObject | null;
-        if (!response.ok) {
-            const message = typeof payload?.error === "string"
-                ? payload.error
-                : `Request failed (${response.status})`;
-            throw new Error(message);
-        }
-
-        return payload ?? {};
-    };
 
     /** The page is read here, on the session's machine, so the hub never reads local paths. */
     const readHtmlPage = async (path: string | undefined): Promise<string | undefined> => {
         if (!path) return undefined;
         return await readFile(path, 'utf8');
     };
+
+    // Report tools answer in a few lines: echoing the whole report (markdown, every asset, every share) back
+    // into the agent's context cost tokens on every call and carried nothing the agent needs.
+    const buildReportResult = (summary: string) => ({ content: [{ type: 'text' as const, text: summary }], isError: false })
+    const reportLine = (payload: JsonObject): string => {
+        const report = payload.report as JsonObject | undefined
+        const assets = Array.isArray(report?.assets) ? report.assets.length : 0
+        const url = typeof report?.publicShareUrl === 'string' ? report.publicShareUrl : null
+        return `${url ? `Public share: ${url}` : ''}${assets ? `\nAssets: ${assets}` : ''}`
+    }
+    // ![caption](/abs/path.png) or (file:///...) or (~/...): upload the file and put asset://<id> in its place.
+    const uploadLocalMedia = async (reportId: string, markdown: string | undefined): Promise<{ markdown: string | undefined; uploaded: number }> => {
+        if (!markdown) return { markdown, uploaded: 0 }
+        let next = markdown
+        let uploaded = 0
+        for (const { whole, caption, path: rawPath } of localMediaLinks(markdown)) {
+            const sourcePath = rawPath.startsWith('file://') ? decodeURIComponent(rawPath.slice(7)) : rawPath.startsWith('~/') ? join(homedir(), rawPath.slice(2)) : rawPath
+            if (!existsSync(sourcePath) || !statSync(sourcePath).isFile()) continue
+            try {
+                const payload = await requestHubJson(`/api/reports/${encodeURIComponent(reportId)}/assets`, {
+                    method: 'POST',
+                    body: JSON.stringify({ sourcePath, caption: caption || undefined, mimeType: mediaTypeOf(sourcePath) })
+                })
+                const ref = (payload.asset as JsonObject | undefined)?.markdownRef
+                if (typeof ref === 'string') { next = next.replace(whole, () => `![${caption}](${ref})`); uploaded += 1 }
+            } catch (error) {
+                // A file the hub refuses stays a plain path; the report itself is already saved.
+                logger.debug('[report] local file not uploaded', sourcePath, error)
+            }
+        }
+        return { markdown: next, uploaded }
+    }
+    /** Scans what the reader gets for AI tone; empty when clean or when the writing rules are off. */
+    const aiToneNotice = (texts: Array<string | undefined>, reportId?: string): string => {
+        if (!isWritingRulesEnabled()) return '';
+        const text = texts.filter((part): part is string => typeof part === 'string' && part.length > 0).join('\n');
+        return text ? formatAiToneNotice(checkAiTone(text), reportId) : '';
+    };
+    // section: replace one "## " part of the stored markdown instead of sending the whole report again.
+    const replaceSection = async (reportId: string, section: string, markdown: string): Promise<string> => {
+        const payload = await requestHubJson(`/api/reports/${encodeURIComponent(reportId)}`, { method: 'GET' })
+        return replaceMarkdownSection(String((payload.report as JsonObject | undefined)?.markdown ?? ''), section, markdown)
+    }
 
     const buildToolResult = (payload: JsonObject, summary: string) => ({
         content: [
@@ -137,6 +145,23 @@ export async function startHappyServer(client: ApiSessionClient) {
         ],
         isError: false
     });
+
+    /** What happens to a handoff report, in words the agent acts on. */
+    const handoffLine = (payload: JsonObject): string => {
+        const handoff = payload.handoff as JsonObject | null | undefined;
+        if (!handoff) return '';
+        if (handoff.enabled === false) return '\nHandoff: the notes export is off on this hub. Nothing is copied.';
+        if (typeof handoff.problem === 'string' && handoff.problem) {
+            const choices = Array.isArray(handoff.candidates) ? handoff.candidates.map(String).slice(0, 12).join('; ') : '';
+            return `\nHandoff: ${handoff.problem} Set handoff.folder with report_update.${choices ? ` Choices: ${choices}` : ''}`;
+        }
+        const summary = handoff.summaryMissing ? ' Add handoff.summary (the one-line index entry).' : '';
+        return `\nHandoff: after the session ends, Matemind copies this report to "${String(handoff.folder)}" and lists it in the notes index.${summary}`;
+    };
+
+    const toHandoffBody = (handoff: { folder?: string; summary?: string; short_title?: string } | undefined) => handoff
+        ? { folder: handoff.folder, summary: handoff.summary, shortTitle: handoff.short_title }
+        : undefined;
 
     const buildToolError = (label: string, error: unknown) => ({
         content: [
@@ -149,8 +174,11 @@ export async function startHappyServer(client: ApiSessionClient) {
     });
 
     // Handler that sends title updates via the client
-    const handler = async (title: string) => {
+    const handler = async (title: string, shortTitle?: string) => {
         const normalizedTitle = normalizeTitleCandidate(title);
+        // A short title is a few words; a long one is not short and is dropped, the title still changes.
+        const short = shortTitle ? normalizeTitleCandidate(shortTitle) : '';
+        const normalizedShort = short.length <= 40 ? short : '';
         const currentTitle = client.getCurrentSummaryText();
         const shouldSkipLowSignalUpdate = Boolean(
             currentTitle
@@ -176,6 +204,7 @@ export async function startHappyServer(client: ApiSessionClient) {
             client.sendClaudeSessionMessage({
                 type: 'summary',
                 summary: normalizedTitle,
+                ...(normalizedShort && normalizedShort !== normalizedTitle ? { short: normalizedShort } : {}),
                 leafUuid: randomUUID()
             });
             
@@ -198,8 +227,8 @@ export async function startHappyServer(client: ApiSessionClient) {
         description: 'Change the title of the current chat session',
         title: 'Change Chat Title',
         inputSchema: changeTitleInputSchema,
-    }, async (args: { title: string }) => {
-        const response = await handler(args.title);
+    }, async (args: { title: string; short_title?: string }) => {
+        const response = await handler(args.title, args.short_title);
         logger.debug('[matemindMCP] Response:', response);
         
         if (response.success) {
@@ -229,7 +258,7 @@ export async function startHappyServer(client: ApiSessionClient) {
     });
 
     mcp.registerTool<any, any>('report_create', {
-        description: 'Create a markdown report and a public share link. Public links use /share/r/<token> (for example <report-public-base-url>/share/r/FrG7h-uOFtuKw0Ay1S8NNWhuBB9uNgDq).',
+        description: REPORT_CREATE_DESCRIPTION,
         title: 'Create Report',
         inputSchema: reportCreateInputSchema
     }, async (args: {
@@ -240,9 +269,11 @@ export async function startHappyServer(client: ApiSessionClient) {
         markdown?: string
         html_path?: string
         metadata?: unknown
+        handoff?: { folder?: string; summary?: string; short_title?: string }
         share_expires_in_hours?: number
     }) => {
         try {
+            const pageHtml = await readHtmlPage(args.html_path);
             const payload = await requestHubJson('/api/reports', {
                 method: 'POST',
                 body: JSON.stringify({
@@ -251,18 +282,23 @@ export async function startHappyServer(client: ApiSessionClient) {
                     title: args.title,
                     status: args.status,
                     markdown: args.markdown,
-                    html: await readHtmlPage(args.html_path),
+                    html: pageHtml,
                     metadata: args.metadata,
+                    handoff: toHandoffBody(args.handoff),
                     createShare: true,
                     shareExpiresInHours: args.share_expires_in_hours
                 })
             });
             const report = payload.report as JsonObject | undefined;
-            const shareUrl = typeof report?.publicShareUrl === 'string' ? report.publicShareUrl : null;
-            const summary = shareUrl
-                ? `Report created. Public share: ${shareUrl}`
-                : 'Report created.';
-            return buildToolResult(payload, summary);
+            const reportId = typeof report?.id === 'string' ? report.id : null;
+            const media = reportId ? await uploadLocalMedia(reportId, args.markdown) : { markdown: args.markdown, uploaded: 0 };
+            if (reportId && media.uploaded > 0) {
+                await requestHubJson(`/api/reports/${encodeURIComponent(reportId)}`, { method: 'PATCH', body: JSON.stringify({ markdown: media.markdown }) });
+            }
+            const summary = `Report created: ${reportId ?? ''}\n${reportLine(payload)}${media.uploaded ? `\nUploaded ${media.uploaded} local file(s) into the text.` : ''}`
+                + handoffLine(payload) + reportKitWarning(pageHtml) + (pageHtml ? '' : reportLayoutHints(media.markdown))
+                + aiToneNotice([args.title, args.markdown, pageHtml], reportId ?? undefined);
+            return buildReportResult(summary);
         } catch (error) {
             return buildToolError('Failed to create report', error);
         }
@@ -292,7 +328,8 @@ export async function startHappyServer(client: ApiSessionClient) {
         inputSchema: memorySearchInputSchema
     }, async (args: { query: string; limit?: number; tag?: string }) => {
         try {
-            const query = new URLSearchParams({ q: args.query, limit: String(args.limit ?? 8) });
+            // The session id scopes the search: an employee session sees the shared pool plus its own memories only.
+            const query = new URLSearchParams({ q: args.query, limit: String(args.limit ?? 8), sessionId: client.sessionId });
             if (args.tag) query.set('tag', args.tag);
             const payload = await requestHubJson(`/api/memories/search?${query.toString()}`);
             const hits = Array.isArray(payload.hits) ? payload.hits as JsonObject[] : [];
@@ -303,8 +340,96 @@ export async function startHappyServer(client: ApiSessionClient) {
         }
     });
 
+    mcp.registerTool<any, any>('employee_whoami', {
+        description: EMPLOYEE_WHOAMI_DESCRIPTION,
+        title: 'Employee Identity',
+        inputSchema: employeeWhoamiInputSchema
+    }, async () => {
+        try {
+            const payload = await requestHubJson(`/api/employees/whoami?sessionId=${encodeURIComponent(client.sessionId)}`);
+            return { content: [{ type: 'text' as const, text: summarizeJson(payload) }], isError: false };
+        } catch (error) {
+            return buildToolError('Failed to resolve employee identity', error);
+        }
+    });
+
+    mcp.registerTool<any, any>('employee_log', {
+        description: EMPLOYEE_LOG_DESCRIPTION,
+        title: 'Employee Run Log',
+        inputSchema: employeeLogInputSchema
+    }, async (args: { kind: string; text: string; ref?: string }) => {
+        try {
+            const payload = await requestHubJson('/api/employees/log', {
+                method: 'POST',
+                body: JSON.stringify({ sessionId: client.sessionId, kind: args.kind, text: args.text, ref: args.ref })
+            });
+            const message = typeof payload.message === 'string' ? payload.message : 'Logged.';
+            return { content: [{ type: 'text' as const, text: message }], isError: false };
+        } catch (error) {
+            return buildToolError('Failed to write employee log', error);
+        }
+    });
+
+    mcp.registerTool<any, any>('employee_spawn', {
+        description: EMPLOYEE_SPAWN_DESCRIPTION,
+        title: 'Start a Clone',
+        inputSchema: employeeSpawnInputSchema
+    }, async (args: { task: string; title?: string; key?: string }) => {
+        try {
+            const payload = await requestHubJson('/api/employees/clones', {
+                method: 'POST',
+                body: JSON.stringify({ sessionId: client.sessionId, text: args.task, title: args.title, key: args.key })
+            });
+            const summary = payload.outcome === 'sent'
+                ? `The live clone ${String(payload.sessionId)} got the job.`
+                : `Clone started: ${String(payload.sessionId)}. It reports back to you with employee_send; go on with your other work.`;
+            return buildToolResult(payload, summary);
+        } catch (error) {
+            return buildToolError('Failed to start the clone', error);
+        }
+    });
+
+    mcp.registerTool<any, any>('employee_sessions', {
+        description: EMPLOYEE_SESSIONS_DESCRIPTION,
+        title: 'List My Sessions',
+        inputSchema: employeeSessionsInputSchema
+    }, async () => {
+        try {
+            const payload = await requestHubJson(`/api/employees/sessions?sessionId=${encodeURIComponent(client.sessionId)}`);
+            const sessions = Array.isArray(payload.sessions) ? payload.sessions as JsonObject[] : [];
+            const lines = sessions.slice(0, 30).map((view) => {
+                const self = view.sessionId === client.sessionId ? ' (you)' : '';
+                const state = view.active ? (view.busy ? 'busy' : 'online') : 'offline';
+                const job = typeof view.task === 'string' ? ` · job: ${view.task.replace(/\s+/g, ' ').slice(0, 160)}` : '';
+                const result = typeof view.result === 'string' ? ` · result: ${view.result.replace(/\s+/g, ' ').slice(0, 200)}` : '';
+                return `- ${String(view.sessionId)}${self} · ${String(view.role)} · ${state} · ${String(view.title)}${job}${result}`;
+            });
+            return { content: [{ type: 'text' as const, text: lines.length > 0 ? lines.join('\n') : 'No sessions.' }], isError: false };
+        } catch (error) {
+            return buildToolError('Failed to list the sessions', error);
+        }
+    });
+
+    mcp.registerTool<any, any>('employee_send', {
+        description: EMPLOYEE_SEND_DESCRIPTION,
+        title: 'Message My Sessions',
+        inputSchema: employeeSendInputSchema
+    }, async (args: { to: string; text: string }) => {
+        try {
+            const payload = await requestHubJson('/api/employees/send', {
+                method: 'POST',
+                body: JSON.stringify({ sessionId: client.sessionId, to: args.to, text: args.text })
+            });
+            const failed = Array.isArray(payload.failed) ? payload.failed : [];
+            const message = typeof payload.message === 'string' ? payload.message : 'Sent.';
+            return { content: [{ type: 'text' as const, text: message }], isError: failed.length > 0 && !(Array.isArray(payload.delivered) && payload.delivered.length > 0) };
+        } catch (error) {
+            return buildToolError('Failed to send the message', error);
+        }
+    });
+
     mcp.registerTool<any, any>('report_update', {
-        description: 'Update report title/status/markdown/metadata',
+        description: 'Update a report. To change one part, give section (its "## " heading) and markdown for that part only; do not send the whole report again. Local image paths in markdown are uploaded as in report_create. The result is a short line, not the report.',
         title: 'Update Report',
         inputSchema: reportUpdateInputSchema
     }, async (args: {
@@ -313,24 +438,54 @@ export async function startHappyServer(client: ApiSessionClient) {
         title?: string
         status?: string
         markdown?: string
+        section?: string
         html_path?: string
         metadata?: unknown
+        handoff?: { folder?: string; summary?: string; short_title?: string }
     }) => {
         try {
+            const pageHtml = args.html_path === '' ? '' : await readHtmlPage(args.html_path);
+            const media = await uploadLocalMedia(args.report_id, args.markdown);
+            const markdown = args.section && media.markdown !== undefined
+                ? await replaceSection(args.report_id, args.section, media.markdown)
+                : media.markdown;
             const payload = await requestHubJson(`/api/reports/${encodeURIComponent(args.report_id)}`, {
                 method: 'PATCH',
                 body: JSON.stringify({
                     taskId: args.task_id,
                     title: args.title,
                     status: args.status,
-                    markdown: args.markdown,
-                    html: args.html_path === '' ? '' : await readHtmlPage(args.html_path),
-                    metadata: args.metadata
+                    markdown,
+                    html: pageHtml,
+                    metadata: args.metadata,
+                    handoff: toHandoffBody(args.handoff)
                 })
             });
-            return buildToolResult(payload, `Report updated: ${args.report_id}`);
+            return buildReportResult(`Report updated: ${args.report_id}${args.section ? ` (part "${args.section}")` : ''}\n${reportLine(payload)}${media.uploaded ? `\nUploaded ${media.uploaded} local file(s) into the text.` : ''}${handoffLine(payload)}${reportKitWarning(pageHtml)}${pageHtml ? '' : reportLayoutHints(markdown)}`
+                // Only what this call wrote: with section, the one part, not the whole stored report.
+                + aiToneNotice([args.title, args.markdown, pageHtml || undefined], args.report_id));
         } catch (error) {
             return buildToolError(`Failed to update report ${args.report_id}`, error);
+        }
+    });
+
+    mcp.registerTool<any, any>('handoff_folders', {
+        description: HANDOFF_FOLDERS_DESCRIPTION,
+        title: 'Handoff Folders',
+        inputSchema: handoffFoldersInputSchema
+    }, async () => {
+        try {
+            const payload = await requestHubJson(`/api/handoff/folders?sessionId=${encodeURIComponent(client.sessionId)}`);
+            if (payload.enabled === false) {
+                return { content: [{ type: 'text' as const, text: 'The notes export is off on this hub. Nothing is copied.' }], isError: false };
+            }
+            const folders = Array.isArray(payload.candidates) ? payload.candidates.map(String) : [];
+            const text = folders.length > 0
+                ? `Folders (relative to the notes root), most used first:\n${folders.map((folder) => `- ${folder}`).join('\n')}`
+                : 'No folder found yet. Ask the user where handoffs of this project go.';
+            return { content: [{ type: 'text' as const, text }], isError: false };
+        } catch (error) {
+            return buildToolError('Failed to list handoff folders', error);
         }
     });
 
@@ -369,7 +524,7 @@ export async function startHappyServer(client: ApiSessionClient) {
     });
 
     mcp.registerTool<any, any>('report_add_asset', {
-        description: 'Attach image/file asset to a report using base64/data-url/source-path',
+        description: REPORT_ADD_ASSET_DESCRIPTION,
         title: 'Add Report Asset',
         inputSchema: reportAddAssetInputSchema
     }, async (args: {
@@ -393,7 +548,8 @@ export async function startHappyServer(client: ApiSessionClient) {
                     caption: args.caption
                 })
             });
-            return buildToolResult(payload, `Asset added to report: ${args.report_id}`);
+            const asset = payload.asset as JsonObject | undefined;
+            return buildReportResult(`Asset added: ${String(asset?.markdownRef ?? '')} (${String(asset?.mimeType ?? '')})`);
         } catch (error) {
             return buildToolError(`Failed to add asset for report ${args.report_id}`, error);
         }
@@ -423,6 +579,30 @@ export async function startHappyServer(client: ApiSessionClient) {
         }
     });
 
+    mcp.registerTool<any, any>('task_escalate', {
+        description: TASK_ESCALATE_DESCRIPTION,
+        title: 'Escalate Into a Task',
+        inputSchema: taskEscalateInputSchema
+    }, async (args: { text: string; files?: string[] }) => {
+        try {
+            // The files are read here, on the session's machine, like report_create's html_path.
+            const files = await Promise.all((args.files ?? []).map(async (path) => ({
+                filename: path.split('/').pop() || 'file',
+                mimeType: 'application/octet-stream',
+                content: Buffer.from(await readFile(path)).toString('base64')
+            })))
+            const payload = await requestHubJson('/api/tasks', {
+                method: 'POST',
+                body: JSON.stringify({ text: args.text, fromSessionId: client.sessionId, ...(files.length > 0 ? { files } : {}) })
+            })
+            const task = payload.task as JsonObject | undefined
+            const summary = `Task created: ${String(task?.id ?? '?')}. Matemind drafts the acceptance criteria now; the user confirms them before work starts. The delivery summary will arrive in this session — go on with your other work.`
+            return buildToolResult({ task: { id: task?.id, name: task?.name, status: task?.status } }, summary)
+        } catch (error) {
+            return buildToolError('Failed to escalate into a task', error)
+        }
+    });
+
     const taskRunTool = (name: keyof typeof TASK_RUN_TOOL_DESCRIPTIONS, title: string, inputSchema: unknown, path: (args: any) => string, body: (args: any) => unknown) => {
         mcp.registerTool<any, any>(name, { description: TASK_RUN_TOOL_DESCRIPTIONS[name], title, inputSchema: inputSchema as any }, async (args: any) => {
             try {
@@ -444,6 +624,9 @@ export async function startHappyServer(client: ApiSessionClient) {
     taskRunTool('task_decision_ask', 'Ask the User to Decide', taskDecisionAskInputSchema, (a) => taskPath(a, 'decisions'), (a) => ({
         question: a.question, context: a.context, options: a.options, recommended: a.recommended, sessionId: client.sessionId
     }));
+    taskRunTool('task_decision_answer', 'Decide for the Employee', taskDecisionAnswerInputSchema, (a) => taskPath(a, `decisions/${encodeURIComponent(a.decision_id)}/employee`), (a) => ({
+        label: a.label, reason: a.reason, sessionId: client.sessionId
+    }));
     taskRunTool('task_integrated', 'Branches Merged', taskIntegratedInputSchema, (a) => taskPath(a, 'integrated'), (a) => ({
         branch: a.branch, worktreePath: a.worktree_path, summary: a.summary
     }));
@@ -454,6 +637,7 @@ export async function startHappyServer(client: ApiSessionClient) {
     type ScheduleArgs = {
         id?: string; name?: string; prompt?: string; prompt_file?: string; cron?: string; run_at?: string; timezone?: string
         directory?: string; model?: string; permission_mode?: string; max_minutes?: number; enabled?: boolean; manual?: boolean
+        session_target?: string
     };
     const scheduleBody = (args: ScheduleArgs, creating: boolean): JsonObject => {
         const body: JsonObject = {};
@@ -465,6 +649,7 @@ export async function startHappyServer(client: ApiSessionClient) {
         if (args.permission_mode !== undefined) body.permissionMode = args.permission_mode;
         if (args.max_minutes !== undefined) body.maxMinutes = args.max_minutes;
         if (args.enabled !== undefined) body.enabled = args.enabled;
+        if (args.session_target !== undefined) body.sessionTarget = args.session_target;
         if (args.run_at) {
             const at = Date.parse(args.run_at);
             if (!Number.isFinite(at)) throw new Error(`run_at is not an ISO 8601 time: ${args.run_at}`);
@@ -555,6 +740,8 @@ export async function startHappyServer(client: ApiSessionClient) {
         task_id: string
         tag?: string
         repo_path?: string
+        machine_id?: string
+        machine_reason?: string
         goal: string
         non_goals?: string[]
         criteria: Array<{ text: string; source: 'principle' | 'repo' | 'inferred'; source_ref?: string; verify: string }>
@@ -566,6 +753,8 @@ export async function startHappyServer(client: ApiSessionClient) {
                 body: JSON.stringify({
                     tag: args.tag,
                     repoPath: args.repo_path,
+                    machineId: args.machine_id,
+                    machineReason: args.machine_reason,
                     goal: args.goal,
                     nonGoals: args.non_goals ?? [],
                     criteria: args.criteria.map((criterion) => ({
@@ -710,16 +899,24 @@ export async function startHappyServer(client: ApiSessionClient) {
             'change_title',
             'memory_propose',
             'memory_search',
+            'employee_whoami',
+            'employee_log',
+            'employee_spawn',
+            'employee_sessions',
+            'employee_send',
             'report_create',
             'report_update',
             'report_get',
             'report_list',
             'report_add_asset',
             'report_create_share',
+            'handoff_folders',
             'task_draft_submit',
+            'task_escalate',
             'task_plan_submit',
             'subtask_done',
             'task_decision_ask',
+            'task_decision_answer',
             'task_integrated',
             'task_review_submit',
             'review_loop_worker_submit',

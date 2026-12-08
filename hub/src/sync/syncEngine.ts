@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import type { AttachmentMetadata, ClaudeAccountSelection, ClaudeAccountPoolView } from '@matemind/protocol/schemas'
+import type { AttachmentMetadata, ClaudeAccountSelection, ClaudeAccountPoolView, EmployeeSpawnRef, MachineLoad } from '@matemind/protocol/schemas'
 import { ClaudeAccountPoolSchema } from '@matemind/protocol/schemas'
 /**
  * Sync Engine for Matemind Telegram Bot (Direct Connect)
@@ -20,7 +20,8 @@ import type { SSEManager } from '../sse/sseManager'
 import { EventPublisher, type SyncEventListener } from './eventPublisher'
 import { GroupService, type GroupWithDetails } from './groupService'
 import { ReviewLoopService, type ReviewLoopWithRounds, type ReviewVerdictInput } from './reviewLoopService'
-import { MachineCache, type Machine } from './machineCache'
+import { MachineCache, type Machine, type MachineSettingsPatch, type RegisterRunnerResult } from './machineCache'
+import { MachineOfflineMonitor } from './machineOfflineMonitor'
 import { MessageService } from './messageService'
 import {
     type RpcCodexCredentialExportRpcResponse,
@@ -37,12 +38,19 @@ import {
     type RpcReadFileResponse,
     type RpcUploadFileResponse
 } from './rpcGateway'
+import { MachineProbeService } from './machineProbeService'
 import { SessionCache } from './sessionCache'
 import { MemoryService, type MemoryNotice } from '../memory/service'
 import { TaskService, type TaskSession, type TaskSessionSettings } from '../tasks/taskService'
+import type { MachinesOffered } from '../tasks/plugins/context/machines'
 import { ACCOUNT_NOTE, SCHEDULE_TICK_MS, ScheduleService, type ScheduleAlert, type ScheduleSpawnInput, type ScheduleSpawnResult } from '../schedules/scheduleService'
+import { EMPLOYEE_SWEEP_INTERVAL_MS, EmployeeService } from './employeeService'
 import { TaskFiles, type TaskFileContent } from '../tasks/taskFiles'
 import { LoadService } from '../tasks/loadService'
+import { GuardService } from '../guard/guardService'
+import { HandoffService } from '../handoff/handoffService'
+import { loadNotesConfig } from '../handoff/notesConfig'
+import { projectNameFor } from '../memory/harvest'
 import { sessionActivity } from '../tasks/sessionActivity'
 import { resolveJevApiKey } from '../memory/jev'
 import { configuration } from '../configuration'
@@ -125,6 +133,16 @@ const CODEX_TOOL_PROCESS_EVENT_TYPES = new Set([
     'token_count',
     'plan-update'
 ])
+
+/**
+ * The mode an employee session starts in. A clone's YOLO switch wins over the employee's own mode: on is
+ * bypassPermissions, off turns a bypassPermissions employee back to asking.
+ */
+function employeePermissionMode(own: string | null, yolo: boolean | undefined): PermissionMode | undefined {
+    if (yolo === true) return 'bypassPermissions'
+    if (yolo === false && own === 'bypassPermissions') return 'default'
+    return (own ?? undefined) as PermissionMode | undefined
+}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
     if (!value || typeof value !== 'object') {
@@ -466,10 +484,17 @@ export class SyncEngine {
     private readonly eventPublisher: EventPublisher
     private readonly sessionCache: SessionCache
     private readonly machineCache: MachineCache
+    private readonly io: Server
+    /** Always-on machines that stay offline: alert on every channel. MATEMIND_MACHINE_OFFLINE_ALERT_MINUTES=0 turns it off. */
+    private readonly machineOfflineMonitor = new MachineOfflineMonitor(
+        Number(process.env.MATEMIND_MACHINE_OFFLINE_ALERT_MINUTES ?? 5) * 60_000
+    )
     private readonly messageService: MessageService
     private readonly groupService: GroupService
     private readonly reviewLoopService: ReviewLoopService
     private readonly rpcGateway: RpcGateway
+    /** Repositories on the online machines, read from the folders sessions ran in. */
+    readonly machineProbe: MachineProbeService
     private readonly autoApprovalInFlight: Set<string> = new Set()
     private readonly activeGroupRoutesBySession: Map<string, GroupRouteContext> = new Map()
     // Routes registered at queue-dispatch time for flavors (claude/gemini) that don't
@@ -487,6 +512,8 @@ export class SyncEngine {
     private readonly memoryService: MemoryService
     private readonly taskService: TaskService
     private readonly loadService: LoadService
+    private readonly guardService: GuardService
+    private readonly handoffService: HandoffService
     private memoryNotifier: ((namespace: string, notice: MemoryNotice) => Promise<void>) | null = null
     private pushNotifier: ((namespace: string, notice: { title: string; body: string; url: string; tag: string }) => Promise<void>) | null = null
     private reportShareBase: string | null = null
@@ -494,6 +521,10 @@ export class SyncEngine {
     private taskObserverTimer: NodeJS.Timeout | null = null
     private readonly scheduleService: ScheduleService
     private scheduleTimer: NodeJS.Timeout | null = null
+    private readonly employeeService: EmployeeService
+    private employeeSweepTimer: NodeJS.Timeout | null = null
+    /** Employee sessions this hub just started or resumed, by when: a queued message may beat their queue handler. */
+    private readonly freshEmployeeSessions = new Map<string, number>()
 
     constructor(
         store: Store,
@@ -502,6 +533,7 @@ export class SyncEngine {
         sseManager: SSEManager
     ) {
         this.store = store
+        this.io = io
         this.eventPublisher = new EventPublisher(sseManager, (event) => this.resolveNamespace(event))
         this.sessionCache = new SessionCache(store, this.eventPublisher)
         this.machineCache = new MachineCache(store, this.eventPublisher)
@@ -527,6 +559,13 @@ export class SyncEngine {
             async (payload) => this.notifyReviewLoopUser(payload)
         )
         this.rpcGateway = new RpcGateway(io, rpcRegistry)
+        this.machineProbe = new MachineProbeService({
+            machines: (namespace) => this.machineCache.getOnlineMachinesByNamespace(namespace)
+                .map((machine) => ({ id: machine.id, repos: machine.metadata?.repos })),
+            sessions: (namespace) => this.getSessionsByNamespace(namespace)
+                .map((session) => ({ machineId: session.metadata?.machineId ?? null, path: session.metadata?.path ?? null, updatedAt: session.updatedAt })),
+            probe: (machineId, request) => this.rpcGateway.probeMachine(machineId, request)
+        })
         this.reloadAll()
         this.syncGroupNoteMarkdownFiles()
         this.inactivityTimer = setInterval(() => this.expireInactive(), 5_000)
@@ -550,16 +589,53 @@ export class SyncEngine {
                 return goals
             }
         })
+        this.guardService = new GuardService(store, {
+            jevKey: async () => resolveJevApiKey((await this.memoryService.getSettings()).jevApiKey),
+            onChange: (sessionId) => { this.sessionCache.refreshSession(sessionId) }
+        })
+        this.handoffService = new HandoffService(store, {
+            config: () => loadNotesConfig(configuration.settingsFile),
+            session: (sessionId) => {
+                const session = this.getSession(sessionId)
+                if (!session) return null
+                const path = (session.metadata as { path?: unknown } | null)?.path
+                return { namespace: session.namespace, active: session.active, thinking: session.thinking, path: typeof path === 'string' ? path : null }
+            },
+            lastActivity: (sessionId) => {
+                const last = sessionActivity(this.store.messages.getMessages(sessionId, 20), 0).lastMessageAt
+                return last > 0 ? last : null
+            },
+            send: async (sessionId, text) => {
+                if (!this.getSession(sessionId)?.active) return false
+                await this.sendMessage(sessionId, { text, sentFrom: 'webapp' })
+                return true
+            },
+            shareUrl: (reportId) => {
+                const report = this.store.reports.getReport(reportId)
+                if (!report || !this.reportShareBase) return null
+                const now = Date.now()
+                const share = this.store.reports.listSharesByNamespace(reportId, report.namespace)
+                    .filter((entry) => entry.revokedAt === null && (entry.expiresAt === null || entry.expiresAt > now))
+                    .sort((a, b) => b.createdAt - a.createdAt)[0]
+                return share ? `${this.reportShareBase}/share/r/${encodeURIComponent(share.token)}` : null
+            },
+            project: (path) => projectNameFor(path),
+            alert: async (namespace, alert) => {
+                const url = alert.sessionId ? `/sessions/${alert.sessionId}` : '/'
+                if (this.alertNotifier) {
+                    await this.alertNotifier(namespace, { runId: alert.reportId, title: alert.title, body: alert.body, url, everywhere: true })
+                } else {
+                    await this.pushNotifier?.(namespace, { title: alert.title, body: alert.body, url, tag: `handoff:${alert.reportId}` })
+                }
+            }
+        })
+        this.sessionCache.setThinkingEndListener((sessionId) => {
+            this.guardService.noteTurnEnd(sessionId)
+            this.handoffService.noteTurnEnd(sessionId)
+        })
         this.taskService = new TaskService(store, this.memoryService, {
             planner: {
-                spawnAndPrompt: async (input) => {
-                    const task = this.taskSpawn(input.meta, input.machineId)
-                    const result = await this.spawnAndPrompt(input.machineId, input.directory, task.options({}), task.prompt(input))
-                    if (result.type === 'error') return { error: result.message }
-                    await this.renameSession(result.sessionId, input.name).catch(() => {})
-                    await this.setSessionTags(result.sessionId, input.tags).catch(() => {})
-                    return { sessionId: result.sessionId }
-                },
+                spawnAndPrompt: (input) => this.spawnTaskSession(input, {}),
                 send: async (sessionId, text, meta) => {
                     if (!this.getSession(sessionId)?.active) return false
                     await this.sendMessage(sessionId, { text, sentFrom: 'webapp', meta })
@@ -572,28 +648,20 @@ export class SyncEngine {
             },
             sessions: (namespace) => this.getSessionsByNamespace(namespace).map(toTaskSession),
             machineOnline: (namespace, machineId) => this.machineCache.getOnlineMachinesByNamespace(namespace).some((machine) => machine.id === machineId),
+            machinePortable: (namespace, machineId) => this.machineCache.getMachineByNamespace(machineId, namespace)?.metadata?.role === 'portable',
+            machineName: (namespace, machineId) => {
+                const machine = this.machineCache.getMachineByNamespace(machineId, namespace)
+                return machine ? machineTitle(machine) : null
+            },
+            machines: (namespace) => this.taskMachines(namespace),
             changed: (namespace, taskId) => this.eventPublisher.emit({ type: 'task-updated', namespace, groupId: taskId }),
             files: new TaskFiles(() => join(configuration.dataDir, 'task-files')),
             stopSession: async (_namespace, sessionId) => { await this.archiveSession(sessionId) },
             run: {
-                spawnWorker: async (input) => {
-                    const task = this.taskSpawn(input.meta, input.machineId)
-                    const result = await this.spawnAndPrompt(input.machineId, input.directory, task.options({
-                        yolo: true, sessionType: input.worktreeName ? 'worktree' : 'simple', worktreeName: input.worktreeName
-                    }), task.prompt(input))
-                    if (result.type === 'error') return { error: result.message }
-                    await this.renameSession(result.sessionId, input.name).catch(() => {})
-                    await this.setSessionTags(result.sessionId, input.tags).catch(() => {})
-                    return { sessionId: result.sessionId }
-                },
-                spawnLead: async (input) => {
-                    const task = this.taskSpawn(input.meta, input.machineId)
-                    const result = await this.spawnAndPrompt(input.machineId, input.directory, task.options({}), task.prompt(input))
-                    if (result.type === 'error') return { error: result.message }
-                    await this.renameSession(result.sessionId, input.name).catch(() => {})
-                    await this.setSessionTags(result.sessionId, input.tags).catch(() => {})
-                    return { sessionId: result.sessionId }
-                },
+                spawnWorker: (input) => this.spawnTaskSession(input, {
+                    yolo: true, sessionType: input.worktreeName ? 'worktree' : 'simple', worktreeName: input.worktreeName
+                }),
+                spawnLead: (input) => this.spawnTaskSession(input, {}),
                 send: async (sessionId, text, meta) => {
                     if (!this.getSession(sessionId)?.active) return false
                     await this.sendMessage(sessionId, { text, sentFrom: 'webapp', meta })
@@ -627,6 +695,16 @@ export class SyncEngine {
                     const report = this.store.reports.createReport({ namespace, title: input.title, markdown: input.markdown, status: 'final' })
                     const share = this.store.reports.createShare({ reportId: report.id, namespace, createdBy: 'system:task' })
                     return { shareUrl: this.reportShareBase ? `${this.reportShareBase}/share/r/${encodeURIComponent(share.token)}` : null }
+                },
+                wakeEmployee: async (namespace, employeeId, text, source) => await this.employeeService.wake(namespace, employeeId, { source: source ?? 'task-deliver', text }),
+                noticeEmployee: async (namespace, employeeId, text) => await this.employeeService.notice(namespace, employeeId, text),
+                employeeMain: (namespace, employeeId) => {
+                    try {
+                        const employee = this.employeeService.get(namespace, employeeId)
+                        return { sessionId: employee.mainSessionId, name: employee.name }
+                    } catch {
+                        return null
+                    }
                 }
             },
             timeline: (namespace, taskId, text, extra) => {
@@ -637,6 +715,31 @@ export class SyncEngine {
         })
         this.scheduleService = new ScheduleService(store, {
             spawn: (input) => this.spawnScheduledRun(input),
+            wakeEmployee: async (namespace, employeeId, text) => {
+                try {
+                    const woken = await this.employeeService.wake(namespace, employeeId, { source: 'schedule', text })
+                    return { sessionId: woken.sessionId }
+                } catch (error) {
+                    return { error: error instanceof Error ? error.message : String(error) }
+                }
+            },
+            sendText: async (namespace, sessionId, text) => {
+                if (!this.getSessionByNamespace(sessionId, namespace)?.active) return false
+                await this.sendMessage(sessionId, { text, sentFrom: 'webapp', meta: { source: 'scheduled-task' } })
+                return true
+            },
+            findSessionByTag: (namespace, tag) => {
+                const live = this.getSessionsByNamespace(namespace)
+                    .filter((session) => session.active && (session.metadata?.tags ?? []).includes(tag))
+                    .sort((a, b) => b.createdAt - a.createdAt)
+                return live[0]?.id ?? null
+            },
+            employeeRunStarted: async (namespace, employeeId, sessionId, text) => {
+                await this.employeeService.noteRunStart(namespace, employeeId, sessionId, text)
+            },
+            employeeRunFinished: async (namespace, sessionId, status, summary) => {
+                await this.employeeService.noteRunResult(namespace, sessionId, status, summary)
+            },
             session: (namespace, sessionId) => {
                 const session = this.getSessionByNamespace(sessionId, namespace)
                 if (!session) return null
@@ -661,13 +764,123 @@ export class SyncEngine {
                 }
             }
         })
+        this.employeeService = new EmployeeService(store, {
+            machineOnline: (namespace, machineId) => this.machineCache.getOnlineMachinesByNamespace(namespace).some((machine) => machine.id === machineId),
+            spawn: async ({ employee, text, meta, role, settings }) => {
+                // On the machine's account pool, like task and scheduled sessions: a spent account
+                // moves the wake to the next one instead of greeting the employee with a quota wall.
+                const result = await this.spawnOnAccountPool(employee.machineId, employee.directory, {
+                    agent: employee.agent as 'claude' | 'codex' | 'cursor' | 'gemini' | 'opencode',
+                    model: settings?.model ?? employee.model ?? undefined,
+                    thinkEffort: settings?.thinkEffort,
+                    serviceTier: settings?.serviceTier,
+                    yolo: settings?.yolo,
+                    employee: { id: employee.id, name: employee.name, home: employee.homePath, compactThreshold: employee.compactThreshold, role }
+                }, {
+                    text,
+                    meta: { source: 'employee-wake', employeeId: employee.id, ...(meta ?? {}) },
+                    permissionMode: employeePermissionMode(employee.permissionMode, settings?.yolo)
+                }, settings?.claudeAccountId ?? null)
+                if (result.type !== 'success') return { error: result.message }
+                this.markFreshEmployeeSession(result.sessionId)
+                return { sessionId: result.sessionId }
+            },
+            resume: async (namespace, sessionId) => {
+                const result = await this.resumeSession(sessionId, namespace)
+                if (result.type !== 'success') return null
+                this.markFreshEmployeeSession(result.sessionId)
+                return result.sessionId
+            },
+            send: async (sessionId, text, meta) => {
+                if (!this.getSession(sessionId)?.active) return false
+                await this.sendMessage(sessionId, { text, sentFrom: 'webapp', meta: { source: 'employee-wake', ...(meta ?? {}) } })
+                return true
+            },
+            session: (namespace, sessionId) => {
+                const session = this.getSessionByNamespace(sessionId, namespace)
+                if (!session) return null
+                return {
+                    active: session.active,
+                    busy: session.thinking || Object.keys(session.agentState?.requests ?? {}).length > 0,
+                    summaryText: session.metadata?.summary?.text ?? null,
+                    title: session.metadata?.name ?? session.metadata?.summary?.text ?? null,
+                    tags: session.metadata?.tags ?? [],
+                    createdAt: session.createdAt
+                }
+            },
+            sessionEmployeeId: (namespace, sessionId) => this.getSessionByNamespace(sessionId, namespace)?.metadata?.employeeId ?? null,
+            archive: async (sessionId) => { await this.archiveSession(sessionId) },
+            rename: async (sessionId, name) => { await this.renameSession(sessionId, name) },
+            tag: async (sessionId, tags) => { await this.setSessionTags(sessionId, tags) },
+            fs: {
+                init: async (machineId, params) => { await this.rpcGateway.employeeDirInit(machineId, params) },
+                read: (machineId, params) => this.rpcGateway.employeeFsRead(machineId, params),
+                write: (machineId, params) => this.rpcGateway.employeeFsWrite(machineId, params),
+                stat: (machineId, params) => this.rpcGateway.employeeFsStat(machineId, params),
+                list: async (machineId, params) => (await this.rpcGateway.employeeFsList(machineId, params)).entries
+            },
+            group: {
+                ensure: (namespace, employee) => {
+                    const existing = this.store.groups.getGroupsByNamespace(namespace)
+                        .find((group) => group.kind === 'chat' && group.employeeId === employee.id)
+                    if (existing) return existing.id
+                    return this.groupService.createGroup({
+                        namespace,
+                        name: `${employee.emoji ? `${employee.emoji} ` : ''}${employee.name} 工作群`,
+                        description: `数字员工「${employee.name}」的总管和分身在这里互相派活、回报结果。`,
+                        employeeId: employee.id
+                    }).group.id
+                },
+                join: (namespace, groupId, sessionIds) => {
+                    const members = new Set(this.store.groups.getGroupMembersByNamespace(groupId, namespace).map((member) => member.sessionId))
+                    for (const sessionId of sessionIds) {
+                        if (!members.has(sessionId)) this.groupService.addMember({ groupId, namespace, sessionId })
+                    }
+                },
+                post: async (namespace, groupId, line) => {
+                    if (line.kind === 'system') {
+                        await this.groupService.addTimelineMessage({ groupId, namespace, type: 'system', source: 'system:employee', payload: { text: line.text } })
+                        return { delivered: [], failed: [] }
+                    }
+                    const from = this.getSessionByNamespace(line.fromSessionId, namespace)
+                    const { createdTasks } = await this.groupService.addTimelineMessage({
+                        groupId,
+                        namespace,
+                        type: 'command',
+                        source: `session:${line.fromSessionId}`,
+                        actorSessionId: line.fromSessionId,
+                        actorName: from?.metadata?.name ?? null,
+                        targetSessionIds: line.targetSessionIds,
+                        payload: { text: line.text }
+                    })
+                    const delivered: string[] = []
+                    const failed: Array<{ sessionId: string; error: string }> = []
+                    for (const sessionId of line.targetSessionIds) {
+                        const created = createdTasks.find((task) => task.targetSessionId === sessionId)
+                        const task = created ? this.store.groups.getGroupTaskByNamespace(groupId, created.id, namespace) : null
+                        if (!task) failed.push({ sessionId, error: '会话不在线，也唤不醒' })
+                        else if (task.status === 'failed') failed.push({ sessionId, error: task.error ?? '投递失败' })
+                        else delivered.push(sessionId)
+                    }
+                    return { delivered, failed }
+                }
+            },
+            maintain: (namespace) => this.memoryService.maintain(namespace),
+            changed: (namespace, employeeId) => this.eventPublisher.emit({ type: 'employee-updated', namespace, employeeId }),
+            alert: async (namespace, alert) => { await this.pushNotifier?.(namespace, { ...alert, tag: `employee:${alert.url}` }) },
+            timezone: () => Intl.DateTimeFormat().resolvedOptions().timeZone
+        })
         if (store.getDatabasePath() !== ':memory:') {
             this.scheduleTimer = setInterval(() => {
                 void this.scheduleService.tick().catch((error: unknown) => console.warn('[Schedules] tick failed', error))
             }, SCHEDULE_TICK_MS)
+            this.employeeSweepTimer = setInterval(() => {
+                void this.employeeService.sweep().catch((error: unknown) => console.warn('[Employees] sweep failed', error))
+            }, EMPLOYEE_SWEEP_INTERVAL_MS)
             this.memoryHarvestKickoff = setTimeout(() => this.harvestMemories(), MEMORY_HARVEST_FIRST_DELAY_MS)
             this.memoryHarvestTimer = setInterval(() => this.harvestMemories(), MEMORY_HARVEST_INTERVAL_MS)
             this.taskObserverTimer = setInterval(() => this.observeTasks(), TASK_OBSERVER_INTERVAL_MS)
+            this.handoffService.start()
         }
     }
 
@@ -681,6 +894,14 @@ export class SyncEngine {
 
     getScheduleService(): ScheduleService {
         return this.scheduleService
+    }
+
+    getEmployeeService(): EmployeeService {
+        return this.employeeService
+    }
+
+    getHandoffService(): HandoffService {
+        return this.handoffService
     }
 
     getLoadService(): LoadService {
@@ -751,6 +972,12 @@ export class SyncEngine {
             clearInterval(this.scheduleTimer)
             this.scheduleTimer = null
         }
+        if (this.employeeSweepTimer) {
+            clearInterval(this.employeeSweepTimer)
+            this.employeeSweepTimer = null
+        }
+        this.guardService.stop()
+        this.handoffService.stop()
     }
 
     subscribe(listener: SyncEventListener): () => void {
@@ -1012,6 +1239,7 @@ export class SyncEngine {
             assistantPreview: string | null
             createdAt: number
             updatedAt: number
+            reportTokens: string[]
         }>
         page: {
             limit: number
@@ -1097,6 +1325,7 @@ export class SyncEngine {
 
     handleSessionEnd(payload: { sid: string; time: number }): void {
         this.sessionCache.handleSessionEnd(payload)
+        this.handoffService.noteSessionEnd(payload.sid)
         const activeRoute = this.activeGroupRoutesBySession.get(payload.sid)
         if (activeRoute) {
             this.clearPendingNoteRefreshDraft(activeRoute)
@@ -1109,13 +1338,64 @@ export class SyncEngine {
         this.queuePendingRoutes.delete(payload.sid)
     }
 
-    handleMachineAlive(payload: { machineId: string; time: number }): void {
+    handleMachineAlive(payload: { machineId: string; time: number; load?: MachineLoad }): void {
         this.machineCache.handleMachineAlive(payload)
+    }
+
+    /**
+     * The online machines for a task's planner: load, active sessions, and where the recent repositories live on each
+     * one, newest first.
+     */
+    private async taskMachines(namespace: string): Promise<MachinesOffered | null> {
+        if (this.machineCache.getOnlineMachinesByNamespace(namespace).length < 2) return null
+        const map = await this.machineProbe.repos(namespace)
+        // A machine that did not answer the probe has no known paths, so it is not offered.
+        const failed = new Set(map.failed.map((f) => f.machineId))
+        const online = this.machineCache.getOnlineMachinesByNamespace(namespace).filter((machine) => !failed.has(machine.id))
+        if (online.length < 2) return null
+        const sessions = this.getSessionsByNamespace(namespace).filter((session) => session.active)
+        const machines = online.map((machine) => ({
+            id: machine.id,
+            name: machineTitle(machine),
+            portable: machine.metadata?.role === 'portable',
+            loadPct: machine.load ? Math.round((machine.load.load1 / machine.load.cores) * 100) : null,
+            memFreePct: machine.load?.memFreePct ?? null,
+            onBattery: machine.load?.battery?.onBattery ?? false,
+            sessions: sessions.filter((session) => session.metadata?.machineId === machine.id).length
+        }))
+        const usedAt = (repo: typeof map.repos[number]) => Math.max(0, ...repo.machines.map((m) => m.pick?.lastUsedAt ?? 0))
+        const repos = [...map.repos]
+            .sort((a, b) => usedAt(b) - usedAt(a))
+            .slice(0, TASK_MACHINE_REPOS)
+            .map((repo) => ({
+                name: repo.name,
+                places: repo.machines.map((m) => ({
+                    machineId: m.machineId,
+                    path: m.pick?.path ?? null,
+                    blocked: m.issues.some((issue) => issue.level === 'block'),
+                    notes: m.issues.filter((issue) => issue.level === 'warn').map((issue) => issue.text)
+                }))
+            }))
+        return { machines, repos }
     }
 
     private expireInactive(): void {
         this.sessionCache.expireInactive()
         this.machineCache.expireInactive()
+        this.alertOfflineMachines()
+    }
+
+    private alertOfflineMachines(): void {
+        const now = Date.now()
+        for (const alert of this.machineOfflineMonitor.check(this.machineCache.getMachines(), now)) {
+            void this.alertNotifier?.(alert.namespace, {
+                runId: `machine:${alert.machineId}:${now}`,
+                title: alert.title,
+                body: alert.body,
+                url: '/settings',
+                everywhere: true
+            }).catch((error: unknown) => console.warn('[machines] offline alert failed', error))
+        }
     }
 
     private syncGroupNoteMarkdownFiles(): void {
@@ -1145,6 +1425,31 @@ export class SyncEngine {
         return this.machineCache.getOrCreateMachine(id, metadata, runnerState, namespace)
     }
 
+    registerRunnerMachine(id: string, metadata: unknown, runnerState: unknown, namespace: string): RegisterRunnerResult {
+        return this.machineCache.registerRunner(id, metadata, runnerState, namespace)
+    }
+
+    /** Name, role and env from the web. The runner gets the new metadata at once, so the next spawn uses the env. */
+    updateMachineSettings(id: string, namespace: string, patch: MachineSettingsPatch): Machine | null {
+        const machine = this.machineCache.updateSettings(id, namespace, patch)
+        if (!machine) return null
+        const stored = this.store.machines.getMachine(id)
+        if (stored) {
+            this.io.of('/cli').to(`machine:${id}`).emit('update', {
+                id: randomUUID(),
+                seq: Date.now(),
+                createdAt: Date.now(),
+                body: {
+                    t: 'update-machine' as const,
+                    machineId: id,
+                    metadata: { version: stored.metadataVersion, value: stored.metadata },
+                    runnerState: null
+                }
+            })
+        }
+        return machine
+    }
+
     async sendMessage(
         sessionId: string,
         payload: {
@@ -1162,6 +1467,20 @@ export class SyncEngine {
             meta?: Record<string, unknown>
         }
     ): Promise<void> {
+        // The inbound taint lives in the hub, not only in the CLI process: the first inbound message writes it
+        // into the session metadata, and every later message to that session carries it again, so a restarted
+        // CLI re-taints before its first turn (design: 入站不可信、外发必须确认).
+        const session = this.getSession(sessionId) ?? this.sessionCache.refreshSession(sessionId)
+        if (payload.meta?.inbound === true) {
+            if (session && session.metadata?.inboundTainted !== true) {
+                await this.sessionCache.updateSessionMetadata(sessionId, (metadata) => ({
+                    ...(metadata ?? { path: '', host: '' }),
+                    inboundTainted: true
+                })).catch((error) => console.warn('[Sessions] failed to persist the inbound taint', error))
+            }
+        } else if (session?.metadata?.inboundTainted === true) {
+            payload = { ...payload, meta: { ...payload.meta, inbound: true } }
+        }
         await this.messageService.sendMessage(sessionId, payload)
     }
 
@@ -1835,6 +2154,22 @@ export class SyncEngine {
         this.emitMirroredGroupMessage(route, sessionId, namespace, payload)
     }
 
+    private markFreshEmployeeSession(sessionId: string): void {
+        const now = Date.now()
+        for (const [id, at] of this.freshEmployeeSessions) if (now - at > 60_000) this.freshEmployeeSessions.delete(id)
+        this.freshEmployeeSessions.set(sessionId, now)
+    }
+
+    /** A session that just came back registers its queue handlers a moment after it goes active: retry for up to 10 s. */
+    private async enqueueAfterWake<T extends { success: boolean; error?: string }>(woke: boolean, enqueue: () => Promise<T>): Promise<T> {
+        let result = await enqueue()
+        for (let waited = 0; woke && !result.success && /unavailable/i.test(result.error ?? '') && waited < 10_000; waited += 500) {
+            await new Promise((resolve) => setTimeout(resolve, 500))
+            result = await enqueue()
+        }
+        return result
+    }
+
     private async dispatchGroupTask(payload: {
         groupId: string
         namespace: string
@@ -1844,15 +2179,38 @@ export class SyncEngine {
         targetSessionId: string
         command: string
     }): Promise<void> {
-        const session = this.getSession(payload.targetSessionId)
-        if (!session) {
-            throw new Error('Target session not found')
-        }
-        if (session.namespace !== payload.namespace) {
+        let targetSessionId = payload.targetSessionId
+        let session = this.getSession(targetSessionId)
+        let woke = Date.now() - (this.freshEmployeeSessions.get(targetSessionId) ?? 0) < 60_000
+        if (session && session.namespace !== payload.namespace) {
             throw new Error('Target session access denied')
         }
-        if (!session.active) {
-            throw new Error('Target session is inactive')
+        if (!session?.active) {
+            // An @ at an offline employee session wakes the employee instead of failing: the main session
+            // resumes, or a fresh one starts with the state package, and the command goes there.
+            const row = this.store.employees.session(targetSessionId, payload.namespace)
+            const employeeId = session?.metadata?.employeeId ?? row?.employeeId ?? null
+            const employee = employeeId ? this.store.employees.get(employeeId, payload.namespace) : null
+            if (!employee || employee.status !== 'active') {
+                throw new Error(session ? 'Target session is inactive' : 'Target session not found')
+            }
+            // A clone or task session comes back itself, so the message reaches the session it was meant for; only
+            // when that fails (or the target was the main session) does the employee's main session take it.
+            const resumed = session && row && targetSessionId !== employee.mainSessionId
+                ? await this.resumeSession(targetSessionId, payload.namespace)
+                : null
+            if (resumed?.type === 'success') {
+                if (resumed.sessionId !== targetSessionId) this.store.employees.moveSession(targetSessionId, resumed.sessionId, payload.namespace)
+                targetSessionId = resumed.sessionId
+            } else {
+                const woken = await this.employeeService.wake(payload.namespace, employee.id, { source: 'group-mention' })
+                targetSessionId = woken.sessionId
+            }
+            session = this.getSession(targetSessionId)
+            woke = true
+            if (!session?.active) {
+                throw new Error('员工唤醒了，但会话没有上线')
+            }
         }
 
         const flavor = session.metadata?.flavor
@@ -1861,21 +2219,21 @@ export class SyncEngine {
             taskId: payload.taskId,
             traceId: payload.traceId,
             source: payload.source,
-            targetSessionIds: [payload.targetSessionId]
+            targetSessionIds: [targetSessionId]
         }
 
         if (flavor === 'claude') {
             // Pre-register route in both maps. queuePendingRoutes prevents the
             // user-message echo (which lacks routeContext) from clearing the route.
-            this.activeGroupRoutesBySession.set(payload.targetSessionId, routeContext)
-            this.queuePendingRoutes.set(payload.targetSessionId, routeContext)
-            const result = await this.enqueueClaudeMessage(payload.targetSessionId, {
+            this.activeGroupRoutesBySession.set(targetSessionId, routeContext)
+            this.queuePendingRoutes.set(targetSessionId, routeContext)
+            const result = await this.enqueueAfterWake(woke, () => this.enqueueClaudeMessage(targetSessionId, {
                 text: payload.command,
                 meta: { routeContext }
-            })
+            }))
             if (!result.success) {
-                this.activeGroupRoutesBySession.delete(payload.targetSessionId)
-                this.queuePendingRoutes.delete(payload.targetSessionId)
+                this.activeGroupRoutesBySession.delete(targetSessionId)
+                this.queuePendingRoutes.delete(targetSessionId)
                 throw new Error(result.error ?? 'Failed to enqueue Claude task')
             }
             return
@@ -1883,15 +2241,15 @@ export class SyncEngine {
 
         if (flavor === 'gemini') {
             // Same treatment as claude
-            this.activeGroupRoutesBySession.set(payload.targetSessionId, routeContext)
-            this.queuePendingRoutes.set(payload.targetSessionId, routeContext)
-            const result = await this.enqueueCodexMessage(payload.targetSessionId, {
+            this.activeGroupRoutesBySession.set(targetSessionId, routeContext)
+            this.queuePendingRoutes.set(targetSessionId, routeContext)
+            const result = await this.enqueueAfterWake(woke, () => this.enqueueCodexMessage(targetSessionId, {
                 text: payload.command,
                 meta: { routeContext }
-            })
+            }))
             if (!result.success) {
-                this.activeGroupRoutesBySession.delete(payload.targetSessionId)
-                this.queuePendingRoutes.delete(payload.targetSessionId)
+                this.activeGroupRoutesBySession.delete(targetSessionId)
+                this.queuePendingRoutes.delete(targetSessionId)
                 throw new Error(result.error ?? 'Failed to enqueue Gemini task')
             }
             return
@@ -1899,10 +2257,10 @@ export class SyncEngine {
 
         if (flavor === 'codex') {
             // Codex echoes routeContext in its messages, so no pre-registration needed
-            const result = await this.enqueueCodexMessage(payload.targetSessionId, {
+            const result = await this.enqueueAfterWake(woke, () => this.enqueueCodexMessage(targetSessionId, {
                 text: payload.command,
                 meta: { routeContext }
-            })
+            }))
             if (!result.success) {
                 throw new Error(result.error ?? 'Failed to enqueue Codex task')
             }
@@ -1910,7 +2268,7 @@ export class SyncEngine {
         }
 
         // opencode and unknown flavors: fall back to direct send
-        await this.sendMessage(payload.targetSessionId, {
+        await this.sendMessage(targetSessionId, {
             text: payload.command,
             sentFrom: 'webapp',
             meta: { routeContext }
@@ -2063,7 +2421,8 @@ ${note.content}
         resumeSessionId?: string,
         previewUrl?: string | null,
         claudeAccount?: ClaudeAccountSelection,
-        sourceClaudeAccountId?: string
+        sourceClaudeAccountId?: string,
+        employee?: EmployeeSpawnRef
     ): Promise<{ type: 'success'; sessionId: string } | { type: 'error'; message: string }> {
         const resolvedAgent = agent ?? this.inferSpawnFlavor(machineId, directory)
         // The system switch overrides each caller: the task lead, a resume, the new-session form.
@@ -2080,7 +2439,8 @@ ${note.content}
             worktreeName,
             resumeSessionId,
             claudeAccount,
-            sourceClaudeAccountId
+            sourceClaudeAccountId,
+            employee
         )
 
         // The agent reports its permission mode only once it is running; remember the requested one now so a
@@ -2514,6 +2874,19 @@ ${note.content}
         const yolo = await this.alwaysYolo() || (session.permissionMode !== undefined
             && YOLO_PERMISSION_MODES.has(session.permissionMode)
             && isPermissionModeAllowedForFlavor(session.permissionMode, flavor))
+        // The native transcript lives in the account's config dir, so a pinned session wakes under its account.
+        // Both attempts keep it: if the runner lacks the account, the wake fails with the reason instead of
+        // silently starting on the default login without the transcript.
+        const pinnedAccount = flavor === 'claude' ? metadata.claudeAccount : undefined
+        // An employee session wakes as that employee: the new process needs the identity env again.
+        const ownerEmployee = metadata.employeeId ? this.store.employees.get(metadata.employeeId, namespace) : null
+        const employeeRow = ownerEmployee ? this.store.employees.session(sessionId, namespace) : null
+        const employeeRef = ownerEmployee
+            ? {
+                id: ownerEmployee.id, name: ownerEmployee.name, home: ownerEmployee.homePath, compactThreshold: ownerEmployee.compactThreshold,
+                role: employeeRow?.role ?? (ownerEmployee.mainSessionId === sessionId ? 'main' as const : undefined)
+            }
+            : undefined
 
         const spawn = async (resumeSessionId?: string) => await this.rpcGateway.spawnSession(
             targetMachine.id,
@@ -2525,7 +2898,10 @@ ${note.content}
             yolo || undefined,
             undefined,
             undefined,
-            resumeSessionId
+            resumeSessionId,
+            pinnedAccount ? { accountId: pinnedAccount.id, automatic: pinnedAccount.automatic } : undefined,
+            resumeSessionId ? pinnedAccount?.id : undefined,
+            employeeRef
         )
 
         // Sessions that never produced a native transcript have no resume token, and
@@ -2597,10 +2973,12 @@ ${note.content}
             agent?: 'claude' | 'codex' | 'cursor' | 'gemini' | 'opencode'
             model?: string
             thinkEffort?: 'auto' | 'low' | 'medium' | 'high' | 'max' | 'xhigh'
+            serviceTier?: 'fast' | 'flex'
             yolo?: boolean
             claudeAccount?: ClaudeAccountSelection
             sessionType?: 'simple' | 'worktree'
             worktreeName?: string
+            employee?: EmployeeSpawnRef
         },
         prompt: { text: string; meta?: Record<string, unknown>; files?: TaskFileContent[]; permissionMode?: PermissionMode }
     ): Promise<{ type: 'success'; sessionId: string } | { type: 'error'; message: string }> {
@@ -2610,13 +2988,15 @@ ${note.content}
             options.agent ?? 'claude',
             options.model,
             options.thinkEffort,
-            undefined,
+            options.serviceTier,
             options.yolo,
             options.sessionType ?? 'simple',
             options.worktreeName,
             undefined,
             undefined,
-            options.claudeAccount
+            options.claudeAccount,
+            undefined,
+            options.employee
         )
         if (spawned.type === 'error') return spawned
         if (!await this.waitForSessionActive(spawned.sessionId)) {
@@ -2661,13 +3041,52 @@ ${note.content}
      * What a session started for a task gets from the task: its files, and its default settings (model, thinking,
      * permission). Without settings the sessions start as before: medium thinking, the caller's own permission.
      */
+    /**
+     * Starts a task session (guide, lead, executor, merge, review, fix) on the machine's account pool, so a quota
+     * refusal moves it to the next account instead of leaving the subtask stuck on a spent one.
+     */
+    private async spawnTaskSession(
+        input: { machineId: string; directory: string; name: string; tags: string[]; text: string; meta: Record<string, unknown> },
+        base: { yolo?: boolean; sessionType?: 'simple' | 'worktree'; worktreeName?: string }
+    ): Promise<{ sessionId: string } | { error: string }> {
+        const task = this.taskSpawn(input.meta, input.machineId)
+        // A task escalated by an employee is the employee's work: its sessions carry the tag, and on the employee's
+        // own machine (where its home folder lives) the identity too, so they log into its run log.
+        const employee = task.employee
+        const options = employee && employee.machineId === input.machineId
+            ? { ...task.options(base), employee: { id: employee.id, name: employee.name, home: employee.homePath, compactThreshold: employee.compactThreshold, role: 'worker' as const } }
+            : task.options(base)
+        const result = await this.spawnOnAccountPool(input.machineId, input.directory, options, task.prompt(input), null)
+        if (result.type === 'error') return { error: result.message }
+        await this.renameSession(result.sessionId, input.name).catch(() => {})
+        await this.setSessionTags(result.sessionId, employee ? [...input.tags, `employee:${employee.id}`] : input.tags).catch(() => {})
+        if (employee && task.taskId) {
+            this.store.employees.insertSession({
+                sessionId: result.sessionId,
+                namespace: employee.namespace,
+                employeeId: employee.id,
+                role: 'worker',
+                title: input.name,
+                task: `任务 ${task.taskId}`,
+                spawnedBy: `task:${task.taskId}`,
+                key: null
+            })
+            this.eventPublisher.emit({ type: 'employee-updated', namespace: employee.namespace, employeeId: employee.id })
+        }
+        return { sessionId: result.sessionId }
+    }
+
     private taskSpawn(meta: Record<string, unknown>, machineId: string) {
         const owner = (meta.taskGuide ?? meta.taskWork) as { taskId?: unknown } | undefined
         const taskId = typeof owner?.taskId === 'string' ? owner.taskId : null
         const namespace = this.machineCache.getMachine(machineId)?.namespace ?? null
         const settings: TaskSessionSettings = taskId && namespace ? this.taskService.sessionSettings(namespace, taskId) : {}
         const files = taskId ? this.taskService.fileContents(taskId) : []
+        const employeeId = taskId && namespace ? this.store.groups.getGroupByNamespace(taskId, namespace)?.employeeId ?? null : null
+        const employee = employeeId && namespace ? this.store.employees.get(employeeId, namespace) : null
         return {
+            taskId,
+            employee,
             options: <T extends { yolo?: boolean }>(base: T) => ({
                 ...base,
                 thinkEffort: settings.thinkEffort ?? 'medium' as const,
@@ -2680,27 +3099,49 @@ ${note.content}
         }
     }
 
-    /**
-     * Starts a scheduled run's session. For Claude on a machine with an account pool it tries the default account,
-     * then the other enabled accounts of the same trust group, and moves on when an account is logged out (checked
-     * before the start, or refused by the runner) or its session does not come up.
-     */
+    /** Starts a scheduled run's session on the machine's account pool (see `spawnOnAccountPool`). */
     private async spawnScheduledRun(input: ScheduleSpawnInput): Promise<ScheduleSpawnResult> {
         const yolo = input.permissionMode === 'bypassPermissions' || input.permissionMode === 'yolo'
-        const options = {
+        const result = await this.spawnOnAccountPool(input.machineId, input.directory, {
             agent: input.agent,
             ...(input.model ? { model: input.model } : {}),
             ...(input.thinkEffort ? { thinkEffort: input.thinkEffort as 'auto' | 'low' | 'medium' | 'high' | 'max' | 'xhigh' } : {}),
             yolo,
             sessionType: input.worktree ? 'worktree' as const : 'simple' as const,
-            ...(input.worktree ? { worktreeName: `scheduled-${Date.now().toString(36)}` } : {})
-        }
-        const prompt = {
+            ...(input.worktree ? { worktreeName: `scheduled-${Date.now().toString(36)}` } : {}),
+            ...(input.employee ? { employee: input.employee } : {})
+        }, {
             text: input.text,
             meta: input.meta,
             ...(input.permissionMode ? { permissionMode: input.permissionMode as PermissionMode } : {})
+        }, input.accountId)
+        if (result.type === 'error') return { error: result.message, attempts: result.attempts }
+        await this.renameSession(result.sessionId, input.name).catch(() => {})
+        const tags = this.getSession(result.sessionId)?.metadata?.tags ?? []
+        const wanted = ['scheduled', ...(input.tags ?? [])].filter((tag) => !tags.includes(tag))
+        if (wanted.length > 0) await this.setSessionTags(result.sessionId, [...tags, ...wanted]).catch(() => {})
+        return {
+            sessionId: result.sessionId,
+            accountId: result.accountId,
+            attempts: result.attempts,
+            note: result.notes.length > 0 ? `${ACCOUNT_NOTE}：${result.notes.join('；')}` : null
         }
-        const pool = input.agent === 'claude' ? await this.scheduledAccountOrder(input.machineId, input.accountId) : null
+    }
+
+    /**
+     * Starts a session and sends its first prompt. For Claude on a machine with an account pool it tries the preferred
+     * account (or the pool's default), then the other enabled accounts of the same trust group, and moves on when an
+     * account is logged out (checked before the start, or refused by the runner) or its session does not come up.
+     * The session runs under the pool's auto-switch, so a quota refusal mid-run moves it to the next account.
+     */
+    private async spawnOnAccountPool(
+        machineId: string,
+        directory: string,
+        options: Omit<Parameters<SyncEngine['spawnAndPrompt']>[2], 'claudeAccount'>,
+        prompt: Parameters<SyncEngine['spawnAndPrompt']>[3],
+        preferred: string | null
+    ): Promise<{ type: 'success'; sessionId: string; accountId: string | null; attempts: number; notes: string[] } | { type: 'error'; message: string; attempts: number }> {
+        const pool = (options.agent ?? 'claude') === 'claude' ? await this.accountPoolOrder(machineId, preferred) : null
         const candidates: Array<{ id: string; automatic: boolean } | null> = pool && pool.ids.length > 0
             ? pool.ids.map((id) => ({ id, automatic: pool.autoSwitch }))
             : [null]
@@ -2708,7 +3149,7 @@ ${note.content}
         let attempts = 0
         for (const candidate of candidates) {
             if (candidate) {
-                const check = await this.claudeAccounts(input.machineId, 'check', { id: candidate.id }).catch((error: unknown) => ({ error: String(error) }))
+                const check = await this.claudeAccounts(machineId, 'check', { id: candidate.id }).catch((error: unknown) => ({ error: String(error) }))
                 const checkError = (check as { error?: unknown } | null)?.error
                 if (typeof checkError === 'string') {
                     notes.push(`${candidate.id}: ${checkError}`)
@@ -2716,33 +3157,25 @@ ${note.content}
                 }
             }
             attempts += 1
-            const result = await this.spawnAndPrompt(input.machineId, input.directory, {
+            const result = await this.spawnAndPrompt(machineId, directory, {
                 ...options,
                 ...(candidate ? { claudeAccount: { accountId: candidate.id, automatic: candidate.automatic } } : {})
             }, prompt)
             if (result.type === 'success') {
-                await this.renameSession(result.sessionId, input.name).catch(() => {})
-                const tags = this.getSession(result.sessionId)?.metadata?.tags ?? []
-                if (!tags.includes('scheduled')) await this.setSessionTags(result.sessionId, [...tags, 'scheduled']).catch(() => {})
                 const accountId = this.getSession(result.sessionId)?.metadata?.claudeAccount?.id ?? candidate?.id ?? null
-                return {
-                    sessionId: result.sessionId,
-                    accountId,
-                    attempts,
-                    note: notes.length > 0 ? `${ACCOUNT_NOTE}：${notes.join('；')}` : null
-                }
+                return { type: 'success', sessionId: result.sessionId, accountId, attempts, notes }
             }
             notes.push(`${candidate?.id ?? '默认账号'}: ${result.message}`)
             if (!candidate || !isAccountStartFailure(result.message)) break
         }
-        return { error: notes.join('；') || '没有可用的账号', attempts }
+        return { type: 'error', message: notes.join('；') || '没有可用的账号', attempts }
     }
 
     /**
      * The account pool's start order: the task's own account (or the pool's default), then the other enabled accounts
      * of its trust group. Null without a pool.
      */
-    private async scheduledAccountOrder(machineId: string, preferred: string | null): Promise<{ ids: string[]; autoSwitch: boolean } | null> {
+    private async accountPoolOrder(machineId: string, preferred: string | null): Promise<{ ids: string[]; autoSwitch: boolean } | null> {
         const reply = await this.claudeAccounts(machineId, 'get').catch(() => null) as { pool?: unknown } | null
         const parsed = ClaudeAccountPoolSchema.safeParse(reply?.pool)
         if (!parsed.success || parsed.data.profiles.length === 0) return null
@@ -3066,7 +3499,7 @@ ${note.content}
     async readSessionFile(
         sessionId: string,
         path: string,
-        options?: { maxBytes?: number; allowOutsideWorkingDirectory?: boolean }
+        options?: { maxBytes?: number; allowOutsideWorkingDirectory?: boolean; timeoutMs?: number }
     ): Promise<RpcReadFileResponse> {
         return await this.rpcGateway.readSessionFile(sessionId, path, options)
     }
@@ -3223,7 +3656,7 @@ ${note.content}
             })
         } catch {
             // Fallback: send as regular message
-            await this.messageService.sendMessage(payload.workerSessionId, { text })
+            await this.sendMessage(payload.workerSessionId, { text })
         }
     }
 
@@ -3311,7 +3744,7 @@ Remember: Call review_loop_reviewer_submit when you have formed your assessment.
                 }
             })
         } catch {
-            await this.messageService.sendMessage(payload.reviewerSessionId, { text })
+            await this.sendMessage(payload.reviewerSessionId, { text })
         }
     }
 
@@ -3337,6 +3770,13 @@ Remember: Call review_loop_reviewer_submit when you have formed your assessment.
     }
 }
 
+/** Repositories listed per machine for a task's planner, newest first. */
+const TASK_MACHINE_REPOS = 15
+
+function machineTitle(machine: Machine): string {
+    return machine.metadata?.displayName || machine.metadata?.host || machine.id.slice(0, 8)
+}
+
 function toTaskSession(session: Session): TaskSession {
     const metadata = session.metadata
     return {
@@ -3346,6 +3786,7 @@ function toTaskSession(session: Session): TaskSession {
         path: metadata?.path ?? null,
         name: metadata?.name ?? metadata?.summary?.text ?? null,
         tags: metadata?.tags ?? [],
+        employeeId: metadata?.employeeId ?? null,
         updatedAt: session.updatedAt
     }
 }

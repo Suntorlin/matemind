@@ -22,6 +22,7 @@ const ENABLED_VALUES = new Set(['1', 'true', 'yes', 'on']);
 export const TITLE_INSTRUCTION = trimIdent(`
     Based on this message, call functions.matemind__change_title to set a useful chat session title for the main task.
     Keep titles specific and stable across follow-up steps.
+    Also pass short_title: the same title in a few words (at most 6 Chinese characters or 3 English words), shown where space is narrow.
     Title must summarize the most important outcome of the session, not a secondary step.
     If you implemented a feature and also ran tests, title the feature work, not test execution.
     Do NOT downgrade to generic action-only titles like "Commit changes".
@@ -39,7 +40,7 @@ export const REPORT_INSTRUCTION = trimIdent(`
     - Preferred flow:
       1) functions.matemind__report_create (it creates a public share by default),
       2) functions.matemind__report_add_asset (attach screenshots/log images when available),
-      3) functions.matemind__report_update (final markdown polish).
+      3) functions.matemind__report_update: put each asset in the text where the reader needs it, with ![caption](asset://<id>) from markdownRef. Video and audio play in the text. Do not tell the reader to look at the Assets list at the end.
     - Screenshot/file hygiene for report assets:
       - Never save screenshots under the project/workspace directory.
       - Always use an organized external directory such as:

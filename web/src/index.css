@@ -57,6 +57,27 @@
     --orb-glaze-2: rgba(255, 255, 255, 0.08);
     --orb-gloss: rgba(255, 255, 255, 0.2);
 
+    /* Report gallery: the wall and stage are the app's own surfaces; prints are white paper on them. The risograph
+       inks below are the artwork, like the orb colours. Prints stay light paper in dark mode, so the inks overprint
+       (multiply) the same way there. */
+    --gallery-wall: var(--social-surface);
+    --gallery-stage: var(--social-muted);
+    --gallery-paper: #ffffff;
+    --gallery-hang: 0 1px 1px rgba(9, 9, 11, 0.04), 0 12px 28px -14px rgba(9, 9, 11, 0.24);
+    --gallery-hang-hover: 0 2px 2px rgba(9, 9, 11, 0.05), 0 22px 40px -16px rgba(9, 9, 11, 0.3);
+    --riso-pink: #ff48b0;
+    --riso-blue: #0078bf;
+    --riso-yellow: #ffe800;
+    --riso-teal: #00838a;
+    --riso-orange: #ff6c2f;
+    --riso-federal: #3d5588;
+    --riso-green: #00a95c;
+    --riso-purple: #765ba7;
+    --riso-red: #ff665e;
+    --riso-mint: #82d8d5;
+    --riso-sunflower: #ffb511;
+    --riso-black: #18181b;
+
     /* Theme-aware colors (light mode defaults) */
     --app-code-bg: #fafafa;
     --app-inline-code-bg: #f4f4f5;
@@ -113,6 +134,9 @@
 }
 
 [data-theme="dark"] {
+    --gallery-paper: #e4e4e7;
+    --gallery-hang: 0 1px 1px rgba(0, 0, 0, 0.5), 0 18px 40px -16px rgba(0, 0, 0, 0.9);
+    --gallery-hang-hover: 0 2px 2px rgba(0, 0, 0, 0.5), 0 28px 54px -18px rgba(0, 0, 0, 0.95);
     --scrim-soft: rgba(0, 0, 0, 0.35);
     --scrim: rgba(0, 0, 0, 0.6);
     --scrim-strong: rgba(0, 0, 0, 0.75);
@@ -724,4 +748,77 @@ html.social-app {
         border-radius: 999px;
         background: var(--social-border);
     }
+}
+
+/* Report gallery (routes/gallery). Works hang on the app's own surface as risograph prints.
+   A serif for the wall's one-line title, print numbers and titles. The paper grain is one cached SVG noise. */
+.gallery-wall {
+    background: var(--gallery-wall);
+}
+
+.gallery-stage {
+    background: var(--gallery-stage);
+}
+
+/* Catalogue numbers, dates and labels: a monospace, like a token id. */
+.gallery-mono {
+    font-family: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, monospace;
+    letter-spacing: 0.04em;
+    font-variant-numeric: tabular-nums;
+}
+
+.gallery-serif {
+    font-family: 'Songti SC', 'STSong', 'Noto Serif SC', 'Source Han Serif SC', 'New York', Georgia, serif;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    font-variant-numeric: lining-nums;
+}
+
+/* Inks overprint: where two cross they make a third colour. The paper stays light in dark mode, so this holds. */
+.gallery-ink {
+    mix-blend-mode: multiply;
+}
+
+.gallery-grain::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    opacity: 0.18;
+    mix-blend-mode: multiply;
+}
+
+/* A print on the wall: it hangs with a soft shadow and lifts a little under the pointer. Fading prints change
+   colour slowly. */
+.gallery-print {
+    box-shadow: var(--gallery-hang);
+    transition: transform 400ms var(--motion-ease), box-shadow 400ms var(--motion-ease);
+}
+
+.gallery-work {
+    transition: filter 600ms var(--motion-ease), opacity 600ms var(--motion-ease);
+}
+
+@media (hover: hover) {
+    .gallery-work:hover .gallery-print {
+        transform: translateY(-4px);
+        box-shadow: var(--gallery-hang-hover);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .gallery-print,
+    .gallery-work {
+        transition: none;
+    }
+
+    .gallery-work:hover .gallery-print {
+        transform: none;
+    }
+}
+
+/* A screenshot printed in one ink: over the grey image, the ink takes the darks and leaves the lights. */
+.gallery-ink-screen {
+    mix-blend-mode: screen;
 }

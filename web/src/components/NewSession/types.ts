@@ -41,7 +41,7 @@ export function getThinkEffortOptions(agent: AgentType): { value: ThinkEffort; l
 export const MODEL_OPTIONS: Record<AgentType, ModelOption[]> = {
     claude: [
         { value: 'auto', label: 'Default (recommended)' },
-        { value: 'claude-fable-5', label: 'Fable 5' },
+        { value: 'claude-fable-5-2', label: 'Fable 5.2' },
         { value: 'sonnet', label: 'Sonnet (latest)' },
         { value: 'opus', label: 'Opus (latest)' },
         { value: 'haiku', label: 'Haiku (latest)' },
@@ -74,8 +74,17 @@ export const MODEL_OPTIONS: Record<AgentType, ModelOption[]> = {
     ],
     cursor: [],
     gemini: [
-        { value: 'auto-gemini-3', label: 'Auto (Gemini 3)' },
-        { value: 'auto-gemini-2.5', label: 'Auto (Gemini 2.5)' },
+        { value: 'auto-gemini-3', label: 'Default (Gemini 4 Neon High)' },
+        { value: 'gemini-4-neon-xhigh', label: 'Gemini 4 Neon XHigh' },
+        { value: 'gemini-4-neon-high', label: 'Gemini 4 Neon High' },
+        { value: 'gemini-4-neon-medium', label: 'Gemini 4 Neon Medium' },
+        { value: 'gemini-4-neon-low', label: 'Gemini 4 Neon Low' },
+        { value: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon High' },
+        { value: 'gemini-4-carbon-medium', label: 'Gemini 4 Carbon Medium' },
+        { value: 'gemini-4-argon-high', label: 'Gemini 4 Argon High' },
+        { value: 'gemini-4-hydrogen-xhigh', label: 'Gemini 4 Hydrogen XHigh' },
+        { value: 'gemini-4-hydrogen-high', label: 'Gemini 4 Hydrogen High' },
+        { value: 'gemini-3.8-flash-high', label: 'Gemini 3.8 Flash High' },
         { value: 'manual', label: 'Manual' },
     ],
     opencode: [],
@@ -90,7 +99,7 @@ function isModelOptionAllowedForAgent(agent: AgentType, value: string): boolean 
         return value === 'auto' || value.startsWith('gpt-')
     }
     if (agent === 'gemini') {
-        return value === 'manual' || value.startsWith('auto-gemini-')
+        return value === 'manual' || value.startsWith('auto-gemini-') || value.startsWith('gemini-')
     }
     return true
 }

@@ -15,7 +15,8 @@ import { mostSimilar, similarity } from './similarity'
 
 export type MemoryMode = 'off' | 'record'
 /** decision: the user's answer to a question in a task's guide step. */
-export type MemorySource = 'propose' | 'claude_auto' | 'import' | 'user_message' | 'decision'
+/** employee_curator: an employee's main session, the one writer of that employee's capped memory. */
+export type MemorySource = 'propose' | 'claude_auto' | 'import' | 'user_message' | 'decision' | 'employee_curator'
 
 export type MemoryCaptureSettings = { mode: MemoryMode; projects: string[] }
 
@@ -32,6 +33,8 @@ export type ProposeInput = {
     sourceRef?: string | null
     /** Tags for the memory; by default the user tags of `sessionId`. */
     tags?: string[]
+    /** The employee whose memory this is; null or absent = shared. */
+    employeeId?: string | null
 }
 
 /** One choice the user made in a task's guide step: the situation, the options, and what they chose. */
@@ -54,6 +57,8 @@ export type SearchFilter = {
     /** Global memories plus the ones scoped to this repository. */
     project?: string
     tag?: string
+    /** Absent: every memory (admin view). null: shared only. A string: shared plus that employee's own. */
+    employeeId?: string | null
 }
 
 export type ProposeResult = {
@@ -137,7 +142,8 @@ function trialMessage(): string {
 /** Only what the user wrote or typed counts as theirs; whatever an agent passes on is the agent's. */
 function originOf(source: MemorySource): Origin {
     // A choice the user clicked counts as written by them: it goes in active and the housekeeping rule keeps it so.
-    if (source === 'import' || source === 'decision') return 'written'
+    // The employee's main session curates that employee's memory under a hard cap; the rule keeps what it wrote.
+    if (source === 'import' || source === 'decision' || source === 'employee_curator') return 'written'
     if (source === 'user_message') return 'said'
     return 'agent'
 }
@@ -183,6 +189,7 @@ export class MemoryService {
             ...(patch.projects ? { projects: Array.from(new Set(patch.projects.map((p) => p.trim()).filter(Boolean))) } : {})
         }
         await writeSettings(this.options.paths().settingsFile, settings)
+        this.invalidateSnapshot()
         const next = await this.getSettings()
         return { mode: next.mode, projects: next.projects }
     }
@@ -223,7 +230,10 @@ export class MemoryService {
             return { action: 'rejected', memoryId: null, message: '没记：内容里像是有密钥，原文没有保存，也没有发出去。' }
         }
 
-        const pool = this.store.memories.list(input.namespace).filter((m) => m.scope === '' || m.scope === input.project)
+        const employeeId = input.employeeId ?? null
+        // The candidate pool is the shared memories plus the proposing employee's own; another employee's stay invisible.
+        const pool = this.store.memories.list(input.namespace)
+            .filter((m) => (m.scope === '' || m.scope === input.project) && (m.employeeId === null || m.employeeId === employeeId))
         const apiKey = resolveJevApiKey(settings.jevApiKey)
         const vector = apiKey ? await this.embedOne(apiKey, text) : null
         const similar = this.neighbours(input.namespace, text, vector, pool)
@@ -251,7 +261,7 @@ export class MemoryService {
             const memory = this.store.memories.insert({
                 namespace: input.namespace, text, level: said ? 'principle' : 'experience', scope: said ? '' : input.project ?? '',
                 status, reason: `Jev 没判断：${jevProblem}`, source: input.source, sourceLabel: input.sourceLabel, sessionId: input.sessionId,
-                said, support: 1, jev: null, overridden: null, replaces: null, tags
+                said, support: 1, jev: null, overridden: null, replaces: null, tags, employeeId
             })
             this.saveVector(input.namespace, memory, vector)
             this.log({ ...base, memoryId: memory.id, action: status, text, reason: memory.reason, jev: null, costUsd: 0, latencyMs: 0 })
@@ -283,7 +293,7 @@ export class MemoryService {
             this.store.memories.addTags(input.namespace, matched.id, tags)
             this.log({ ...base, memoryId: matched.id, action: 'reinforced', text, reason: null, jev, ...jevMeta })
             const promoted = !lifted && matched.status === 'candidate' && this.promoteIfDue(input.namespace, matched.id)
-            if (promoted || lifted) this.options.onChange(input.namespace)
+            if (promoted || lifted) this.changed(input.namespace)
             const tail = lifted ? '，你说过，交给你审批' : promoted ? '，被提到够多次，交给你审批' : ''
             return { action: 'reinforced', memoryId: matched.id, message: `和已有的一条是同一件事，已加强（被提到 ${matched.support + 1} 次${tail}）。` }
         }
@@ -293,7 +303,7 @@ export class MemoryService {
         const memory = this.store.memories.insert({
             namespace: input.namespace, text, level: decision.level, scope, status: decision.status, reason: decision.reason,
             source: input.source, sourceLabel: input.sourceLabel, sessionId: input.sessionId, said, support: 1,
-            jev, overridden: null, replaces: null, tags
+            jev, overridden: null, replaces: null, tags, employeeId
         })
         this.saveVector(input.namespace, memory, vector)
         if (decision.link) {
@@ -344,7 +354,7 @@ export class MemoryService {
         return tags.filter((tag): tag is string => typeof tag === 'string' && !tag.includes(':'))
     }
 
-    edit(namespace: string, id: string, patch: { text?: string; level?: MemoryLevel; scope?: string }): StoredMemory | null {
+    edit(namespace: string, id: string, patch: { text?: string; level?: MemoryLevel; scope?: string; pinned?: boolean }): StoredMemory | null {
         const current = this.store.memories.get(id, namespace)
         if (!current) return null
         const jev = current.jev as StoredJev | null
@@ -357,9 +367,12 @@ export class MemoryService {
         if (jev && scope !== jevScope) overridden.scope = scope
         const updated = this.store.memories.update(id, namespace, {
             text, level, scope,
+            ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
             overridden: Object.keys(overridden).length > 0 ? overridden : null,
             bumpVersion: text !== current.text
         })
+        // A pin-only edit writes no event, so drop the snapshot here too.
+        this.invalidateSnapshot(namespace)
         if (updated && (text !== current.text || level !== current.level || scope !== current.scope)) {
             this.log({
                 namespace, memoryId: id, action: 'edited', text, reason: `从 ${LEVEL_LABEL[current.level]} · ${current.scope || '全局'} 改成 ${LEVEL_LABEL[level]} · ${scope || '全局'}`,
@@ -404,8 +417,35 @@ export class MemoryService {
         return this.store.memories.delete(id, namespace)
     }
 
-    /** Everything the memory page shows, in one payload. */
-    async snapshot(namespace: string): Promise<{
+    private readonly snapshotCache = new Map<string, { at: number; value: Awaited<ReturnType<MemoryService['computeSnapshot']>> }>()
+    private static readonly SNAPSHOT_CACHE_TTL_MS = 15_000
+
+    /** Every change the page should see drops the cached snapshot first, so the refetch it triggers is fresh. */
+    private changed(namespace: string): void {
+        this.invalidateSnapshot(namespace)
+        this.options.onChange(namespace)
+    }
+
+    private invalidateSnapshot(namespace?: string): void {
+        if (namespace) {
+            this.snapshotCache.delete(namespace)
+        } else {
+            this.snapshotCache.clear()
+        }
+    }
+
+    /** Everything the memory page shows, in one payload (short-lived in-memory cache invalidated on mutations). */
+    async snapshot(namespace: string): Promise<Awaited<ReturnType<MemoryService['computeSnapshot']>>> {
+        const cached = this.snapshotCache.get(namespace)
+        if (cached && Date.now() - cached.at < MemoryService.SNAPSHOT_CACHE_TTL_MS) {
+            return cached.value
+        }
+        const value = await this.computeSnapshot(namespace)
+        this.snapshotCache.set(namespace, { at: Date.now(), value })
+        return value
+    }
+
+    private async computeSnapshot(namespace: string): Promise<{
         memories: StoredMemory[]
         links: StoredMemoryLink[]
         recent: StoredMemoryEvent[]
@@ -420,12 +460,7 @@ export class MemoryService {
         for (const memory of memories) {
             if (memory.status === 'candidate') trial[memory.id] = mentions.get(memory.id) ?? { recent: 0, lastAt: memory.createdAt }
         }
-        const today = this.store.memories.eventsSince(namespace, startOfToday())
-        const month = this.store.memories.eventsSince(namespace, Date.now() - 30 * 24 * 3600 * 1000)
-        const skippedReasons: Record<string, number> = {}
-        for (const event of today) {
-            if (event.action === 'skipped' || event.action === 'rejected') skippedReasons[event.reason ?? '其他'] = (skippedReasons[event.reason ?? '其他'] ?? 0) + 1
-        }
+        const stats = this.store.memories.snapshotStats(namespace, startOfToday(), Date.now() - 30 * 24 * 3600 * 1000)
         const settings = await this.getSettings()
         const knownProjects = this.knownProjects(namespace, [...settings.projects, ...memories.map((m) => m.scope).filter(Boolean)])
         return {
@@ -434,14 +469,7 @@ export class MemoryService {
             recent: this.store.memories.events(namespace, 80),
             trial,
             merges: this.undoableMerges(namespace),
-            stats: {
-                addedToday: today.filter((e) => e.action === 'added' || e.action === 'pending' || e.action === 'candidate').length,
-                skippedToday: today.filter((e) => e.action === 'skipped' || e.action === 'rejected').length,
-                skippedReasons,
-                judged: month.filter((e) => e.jev !== null).length,
-                corrected: month.filter((e) => e.action === 'edited' || e.action === 'dismissed').length,
-                costTodayUsd: today.reduce((sum, e) => sum + e.costUsd, 0)
-            },
+            stats,
             settings: { mode: settings.mode, projects: settings.projects, jevReady: Boolean(resolveJevApiKey(settings.jevApiKey)), knownProjects }
         }
     }
@@ -449,9 +477,8 @@ export class MemoryService {
     /** Every project the user has sessions in (busiest first), plus enabled or already-used ones. */
     private knownProjects(namespace: string, extra: string[]): KnownProject[] {
         const stats = new Map<string, { path: string | null; sessions: number }>()
-        for (const session of this.store.sessions.getSessionsByNamespace(namespace)) {
-            const path = (session.metadata as { path?: unknown } | null)?.path
-            if (typeof path !== 'string' || path.startsWith('/tmp/') || path.startsWith('/private/')) continue
+        for (const path of this.store.sessions.listSessionPathsByNamespace(namespace)) {
+            if (path.startsWith('/tmp/') || path.startsWith('/private/')) continue
             const name = projectNameFor(path)
             if (!name) continue
             const entry = stats.get(name) ?? { path, sessions: 0 }
@@ -619,12 +646,18 @@ export class MemoryService {
         try {
             const approved = this.store.memories.approved(namespace)
             const backed = this.store.memories.backedByUser(namespace)
+            // A trial memory that came up often enough already waits for the user: the rule must not send it back to
+            // trial, or the next step promotes it again and the two loop every pass.
+            const earned = new Set([...this.store.memories.mentions(namespace, Date.now() - TRIAL.windowDays * DAY_MS)]
+                .filter(([, state]) => state.recent >= TRIAL.promote)
+                .map(([id]) => id))
             for (const memory of this.store.memories.list(namespace)) {
                 // Memories from before tags: the tags of the session they came from, while it still exists.
                 if (memory.tags.length === 0 && memory.sessionId) {
                     this.store.memories.addTags(namespace, memory.id, this.sessionTags(namespace, memory.sessionId))
                 }
-                const next = this.underRule(memory, approved, backed)
+                if (memory.pinned) continue
+                const next = this.underRule(memory, approved, backed, earned)
                 if (!next) continue
                 this.store.memories.update(memory.id, namespace, next)
                 result.moved += 1
@@ -639,6 +672,7 @@ export class MemoryService {
             const now = Date.now()
             const mentions = this.store.memories.mentions(namespace, now - TRIAL.windowDays * DAY_MS)
             for (const memory of this.store.memories.list(namespace)) {
+                if (memory.pinned) continue
                 if (memory.status === 'candidate') {
                     const state = mentions.get(memory.id) ?? { recent: 0, lastAt: memory.createdAt }
                     if (this.promoteIfDue(namespace, memory.id, state)) result.promoted += 1
@@ -651,16 +685,19 @@ export class MemoryService {
                     const offer = this.store.memories.insert({
                         namespace, text: memory.text, level: 'principle', scope: memory.scope, status: 'pending',
                         reason: `这条经验被提到 ${memory.support} 次，要不要升为原则？`, source: memory.source, sourceLabel: memory.sourceLabel,
-                        sessionId: memory.sessionId, said: memory.said, support: memory.support, jev: memory.jev, overridden: null, replaces: memory.id
+                        sessionId: memory.sessionId, said: memory.said, support: memory.support, jev: memory.jev, overridden: null, replaces: memory.id,
+                        employeeId: memory.employeeId
                     })
                     this.quietLog(namespace, offer.id, 'pending', offer.text, offer.reason)
                     result.offered += 1
                 }
             }
-            if (Object.entries(result).some(([key, value]) => key !== 'costUsd' && value > 0)) this.options.onChange(namespace)
+            if (Object.entries(result).some(([key, value]) => key !== 'costUsd' && value > 0)) this.changed(namespace)
             await this.notifyIfDue(namespace)
             return result
         } finally {
+            // The pass also backfills tags and moves memories between levels without an event.
+            this.invalidateSnapshot(namespace)
             this.maintaining = false
         }
     }
@@ -669,7 +706,7 @@ export class MemoryService {
      * The current rule applied to what is already stored: an agent's label is not the user's word (only a message of
      * theirs backing it is), and nothing becomes active without the user except what they wrote.
      */
-    private underRule(memory: StoredMemory, approved: Set<string>, backed: Set<string>): { status?: StoredMemory['status']; reason?: string | null; said?: boolean } | null {
+    private underRule(memory: StoredMemory, approved: Set<string>, backed: Set<string>, earned: Set<string> = new Set()): { status?: StoredMemory['status']; reason?: string | null; said?: boolean } | null {
         const origin = originOf(memory.source as MemorySource)
         const said = origin === 'agent' ? backed.has(memory.id) : memory.said
         const patch: { status?: StoredMemory['status']; reason?: string | null; said?: boolean } = {}
@@ -677,7 +714,7 @@ export class MemoryService {
         const byUser = approved.has(memory.id) || origin === 'written' || memory.source === 'user_edit'
         if (memory.status === 'active' && !byUser) {
             Object.assign(patch, said ? { status: 'pending', reason: '你说过' } : { status: 'candidate', reason: 'agent 记的，等它再被提到' })
-        } else if (memory.status === 'pending' && !said && !memory.replaces) {
+        } else if (memory.status === 'pending' && !said && !memory.replaces && !earned.has(memory.id)) {
             Object.assign(patch, { status: 'candidate', reason: 'agent 记的，等它再被提到' })
         }
         return Object.keys(patch).length > 0 ? patch : null
@@ -927,7 +964,7 @@ export class MemoryService {
         if (!group) return null
         const apiKey = resolveJevApiKey((await this.getSettings()).jevApiKey)
         const merged = await this.combine(namespace, group, { apiKey, by: 'user', reason: `你把 ${group.length} 条合成了一条`, text: text?.trim() || undefined })
-        this.options.onChange(namespace)
+        this.changed(namespace)
         return { memory: merged.memory, eventId: merged.eventId }
     }
 
@@ -966,7 +1003,7 @@ export class MemoryService {
             this.quietLog(namespace, id, 'archived', current.text, '你归档了')
             archived += 1
         }
-        if (archived > 0) this.options.onChange(namespace)
+        if (archived > 0) this.changed(namespace)
         return archived
     }
 
@@ -1024,11 +1061,12 @@ export class MemoryService {
 
     private quietLog(namespace: string, memoryId: string, action: string, text: string, reason: string | null): void {
         this.store.memories.addEvent({ namespace, memoryId, action, text, reason, source: 'system', sourceLabel: '整理', sourceRef: null, hash: null, sessionId: null, jev: null, costUsd: 0, latencyMs: 0 })
+        this.invalidateSnapshot(namespace)
     }
 
     private log(event: Parameters<Store['memories']['addEvent']>[0]): void {
         this.store.memories.addEvent(event)
-        this.options.onChange(event.namespace)
+        this.changed(event.namespace)
     }
 }
 
@@ -1051,6 +1089,8 @@ function matchesFilter(memory: StoredMemory, filter: SearchFilter): boolean {
     if (filter.statuses && !filter.statuses.includes(memory.status)) return false
     if (filter.project !== undefined && memory.scope !== '' && memory.scope !== filter.project) return false
     if (filter.tag && !memory.tags.includes(filter.tag.toLowerCase())) return false
+    // Absent: no employee filtering (the admin view). null: shared only. A string: shared plus that employee's own.
+    if (filter.employeeId !== undefined && memory.employeeId !== null && memory.employeeId !== filter.employeeId) return false
     return true
 }
 
@@ -1062,6 +1102,8 @@ function matchesFilter(memory: StoredMemory, filter: SearchFilter): boolean {
  */
 function mayMerge(a: StoredMemory, b: StoredMemory): boolean {
     const openOffer = (m: StoredMemory) => m.status === 'pending' && m.replaces !== null
+    // Each employee's memories stay their own: no merge across employees or into the shared pool. Pinned ones stay as written.
+    if (a.employeeId !== b.employeeId || a.pinned || b.pinned) return false
     return a.id !== b.id && a.replaces !== b.id && b.replaces !== a.id && !openOffer(a) && !openOffer(b)
 }
 

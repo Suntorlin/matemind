@@ -24,12 +24,16 @@ export const VISIBLE_WINDOW_SIZE = 400
 export const PREPEND_WINDOW_SIZE = 4000
 export const PENDING_WINDOW_SIZE = 200
 const PAGE_SIZE = 50
+const MAX_CACHED_SESSIONS = 16
+const PREFETCH_FRESH_MS = 15_000
 const PENDING_OVERFLOW_WARNING = 'New messages arrived while you were away. Scroll to bottom to refresh.'
 
 type InternalState = MessageWindowState & {
     pendingOverflowCount: number
     pendingVisibleCount: number
     pendingOverflowVisibleCount: number
+    lastFetchedAt: number
+    inFlight: boolean
 }
 
 type PendingVisibilityCacheEntry = {
@@ -42,6 +46,19 @@ const states = new Map<string, InternalState>()
 const followingRunningTurn = new Set<string>()
 const listeners = new Map<string, Set<() => void>>()
 const pendingVisibilityCacheBySession = new Map<string, Map<string, PendingVisibilityCacheEntry>>()
+
+function touchState(sessionId: string, state: InternalState): void {
+    states.delete(sessionId)
+    states.set(sessionId, state)
+    if (states.size <= MAX_CACHED_SESSIONS) return
+    for (const key of states.keys()) {
+        if (states.size <= MAX_CACHED_SESSIONS) break
+        if (key === sessionId) continue
+        if ((listeners.get(key)?.size ?? 0) > 0) continue
+        states.delete(key)
+        clearPendingVisibilityCache(key)
+    }
+}
 
 function getPendingVisibilityCache(sessionId: string): Map<string, PendingVisibilityCacheEntry> {
     const existing = pendingVisibilityCacheBySession.get(sessionId)
@@ -108,6 +125,8 @@ function createState(sessionId: string): InternalState {
         atBottom: true,
         messagesVersion: 0,
         pendingOverflowCount: 0,
+        lastFetchedAt: 0,
+        inFlight: false,
     }
 }
 
@@ -117,7 +136,7 @@ function getState(sessionId: string): InternalState {
         return existing
     }
     const created = createState(sessionId)
-    states.set(sessionId, created)
+    touchState(sessionId, created)
     return created
 }
 
@@ -130,7 +149,7 @@ function notify(sessionId: string): void {
 }
 
 function setState(sessionId: string, next: InternalState): void {
-    states.set(sessionId, next)
+    touchState(sessionId, next)
     notify(sessionId)
 }
 
@@ -172,6 +191,8 @@ function buildState(
         isLoadingMore?: boolean
         warning?: string | null
         atBottom?: boolean
+        lastFetchedAt?: number
+        inFlight?: boolean
     }
 ): InternalState {
     const messages = updates.messages ?? prev.messages
@@ -206,6 +227,8 @@ function buildState(
         warning: updates.warning !== undefined ? updates.warning : prev.warning,
         atBottom: updates.atBottom !== undefined ? updates.atBottom : prev.atBottom,
         messagesVersion,
+        lastFetchedAt: updates.lastFetchedAt !== undefined ? updates.lastFetchedAt : prev.lastFetchedAt,
+        inFlight: updates.inFlight !== undefined ? updates.inFlight : prev.inFlight,
     }
 }
 
@@ -283,14 +306,18 @@ export function subscribeMessageWindow(sessionId: string, listener: () => void):
     const subs = listeners.get(sessionId) ?? new Set()
     subs.add(listener)
     listeners.set(sessionId, subs)
+    // Mark as most-recently-used so active/recent sessions stay hot in the LRU cache.
+    const existing = states.get(sessionId)
+    if (existing) {
+        touchState(sessionId, existing)
+    }
     return () => {
         const current = listeners.get(sessionId)
         if (!current) return
         current.delete(listener)
         if (current.size === 0) {
             listeners.delete(sessionId)
-            states.delete(sessionId)
-            clearPendingVisibilityCache(sessionId)
+            // Keep state in LRU cache so switching back to this session renders in 0ms.
         }
     }
 }
@@ -301,6 +328,17 @@ export function clearMessageWindow(sessionId: string): void {
         return
     }
     setState(sessionId, createState(sessionId))
+}
+
+export async function prefetchLatestMessages(api: ApiClient, sessionId: string): Promise<void> {
+    const current = getState(sessionId)
+    if (current.inFlight || current.isLoading) {
+        return
+    }
+    if (current.lastFetchedAt > 0 && Date.now() - current.lastFetchedAt < PREFETCH_FRESH_MS) {
+        return
+    }
+    await fetchLatestMessages(api, sessionId, { silent: true })
 }
 
 export function seedMessageWindowFromSession(fromSessionId: string, toSessionId: string): void {
@@ -323,15 +361,32 @@ export function seedMessageWindowFromSession(fromSessionId: string, toSessionId:
     setState(toSessionId, next)
 }
 
-export async function fetchLatestMessages(api: ApiClient, sessionId: string): Promise<void> {
+// Sessions that asked for another fetch while one was in flight. That fetch may have read the hub
+// before a live-event gap closed, so it runs again once, silently, when the current one ends.
+const refetchAfterInFlight = new Set<string>()
+
+export async function fetchLatestMessages(
+    api: ApiClient,
+    sessionId: string,
+    options?: { silent?: boolean; afterInFlight?: boolean }
+): Promise<void> {
     const initial = getState(sessionId)
-    if (initial.isLoading) {
+    if (initial.isLoading || initial.inFlight) {
+        if (options?.afterInFlight) refetchAfterInFlight.add(sessionId)
         return
     }
-    updateState(sessionId, (prev) => buildState(prev, { isLoading: true, warning: null }))
+    // If we already have cached messages for this session, revalidate in the background
+    // without flashing a loading skeleton.
+    const showLoading = !options?.silent && initial.messages.length === 0
+    updateState(sessionId, (prev) => buildState(prev, {
+        isLoading: showLoading ? true : prev.isLoading,
+        inFlight: true,
+        warning: null
+    }))
 
     try {
         const response = await api.getMessages(sessionId, { limit: PAGE_SIZE, beforeSeq: null })
+        const fetchedAt = Date.now()
         updateState(sessionId, (prev) => {
             if (prev.atBottom) {
                 // After a long disconnect the latest page may start past our newest message. Merging
@@ -352,6 +407,8 @@ export async function fetchLatestMessages(api: ApiClient, sessionId: string): Pr
                     pendingOverflowVisibleCount: 0,
                     hasMore: response.page.hasMore,
                     isLoading: false,
+                    inFlight: false,
+                    lastFetchedAt: fetchedAt,
                     warning: null,
                 })
             }
@@ -362,12 +419,17 @@ export async function fetchLatestMessages(api: ApiClient, sessionId: string): Pr
                 pendingOverflowCount: pendingResult.pendingOverflowCount,
                 pendingOverflowVisibleCount: pendingResult.pendingOverflowVisibleCount,
                 isLoading: false,
+                inFlight: false,
+                lastFetchedAt: fetchedAt,
                 warning: pendingResult.warning,
             })
         })
     } catch (error) {
         const message = error instanceof Error ? error.message : 'Failed to load messages'
-        updateState(sessionId, (prev) => buildState(prev, { isLoading: false, warning: message }))
+        updateState(sessionId, (prev) => buildState(prev, { isLoading: false, inFlight: false, warning: message }))
+    }
+    if (refetchAfterInFlight.delete(sessionId)) {
+        await fetchLatestMessages(api, sessionId, { silent: true })
     }
 }
 

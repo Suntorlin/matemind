@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { logger } from '@/ui/logger';
 
 export const GEMINI_API_KEY_ENV = 'GEMINI_API_KEY';
@@ -8,6 +8,32 @@ export const GOOGLE_API_KEY_ENV = 'GOOGLE_API_KEY';
 export const GEMINI_MODEL_ENV = 'GEMINI_MODEL';
 export const MATEMIND_GEMINI_PROMPT_TIMEOUT_MS_ENV = 'MATEMIND_GEMINI_PROMPT_TIMEOUT_MS';
 export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-pro';
+export const DEFAULT_ANTIGRAVITY_MODEL = 'gemini-4-neon-high';
+/** `gemini` forces the old Gemini CLI. `agy` forces Antigravity CLI. Unset: use agy when it is on PATH. */
+export const MATEMIND_GEMINI_CLI_ENV = 'MATEMIND_GEMINI_CLI';
+
+export type GeminiCliKind = 'gemini' | 'agy';
+
+function isOnPath(command: string): boolean {
+    const dirs = (process.env.PATH ?? '').split(delimiter).filter(Boolean);
+    return dirs.some((dir) => existsSync(join(dir, command)));
+}
+
+/**
+ * Google moved Google AI Pro / Ultra subscriptions and the Gemini 4 models from Gemini CLI
+ * to Antigravity CLI (`agy`) on 2026-06-18. Prefer agy when it is installed.
+ */
+export function resolveGeminiCliKind(): GeminiCliKind {
+    const forced = process.env[MATEMIND_GEMINI_CLI_ENV]?.trim().toLowerCase();
+    if (forced === 'gemini') return 'gemini';
+    if (forced === 'agy' || forced === 'antigravity') return 'agy';
+    return isOnPath('agy') ? 'agy' : 'gemini';
+}
+
+/** Models that only the old Gemini CLI knows. Antigravity CLI rejects them. */
+export function isLegacyGeminiCliModel(model: string): boolean {
+    return /^(auto-)?gemini-(1|2|3)(\.|-|$)/.test(model) && !/^gemini-3\.8-/.test(model);
+}
 export const DEFAULT_GEMINI_PROMPT_TIMEOUT_MS = 30 * 60 * 1000;
 
 export type GeminiLocalConfig = {
@@ -87,13 +113,15 @@ export function readGeminiLocalConfig(): GeminiLocalConfig {
 export function resolveGeminiRuntimeConfig(opts: {
     model?: string;
     token?: string;
+    cli?: GeminiCliKind;
 } = {}): { model: string; token?: string } {
     const local = readGeminiLocalConfig();
+    const cli = opts.cli ?? resolveGeminiCliKind();
 
-    const model = opts.model
-        ?? process.env[GEMINI_MODEL_ENV]
-        ?? local.model
-        ?? DEFAULT_GEMINI_MODEL;
+    const candidates = [opts.model, process.env[GEMINI_MODEL_ENV], local.model];
+    const model = cli === 'agy'
+        ? candidates.find((value) => value && !isLegacyGeminiCliModel(value)) ?? DEFAULT_ANTIGRAVITY_MODEL
+        : candidates.find((value) => value) ?? DEFAULT_GEMINI_MODEL;
 
     const token = opts.token
         ?? process.env[GEMINI_API_KEY_ENV]

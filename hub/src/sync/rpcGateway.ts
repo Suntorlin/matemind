@@ -1,4 +1,5 @@
-import type { ClaudeAccountSelection, ClaudeAccountPoolView } from '@matemind/protocol/schemas'
+import type { ClaudeAccountSelection, ClaudeAccountPoolView, EmployeeSpawnRef, MachineProbeRequest, MachineProbeResponse } from '@matemind/protocol/schemas'
+import { MachineProbeResponseSchema } from '@matemind/protocol/schemas'
 import type {
     CodexCredentialExportResponse,
     CodexCredentialStateResponse,
@@ -7,6 +8,14 @@ import type {
 } from '@matemind/protocol/types'
 import type { Server } from 'socket.io'
 import type { RpcRegistry } from '../socket/rpcRegistry'
+
+/** Employee file RPCs answer `{ error }` on failure; turn that into a thrown error so callers see one shape. */
+function expectEmployeeFsResult(result: unknown): Record<string, unknown> {
+    if (!result || typeof result !== 'object') throw new Error('Employee file RPC returned no result')
+    const record = result as Record<string, unknown>
+    if (typeof record.error === 'string' && record.error) throw new Error(record.error)
+    return record
+}
 
 export type RpcCommandResponse = {
     success: boolean
@@ -186,6 +195,27 @@ export class RpcGateway {
         return this.machineRpc(machineId, `claude-accounts-${operation}`, payload)
     }
 
+    /** Creates an employee's home folder from the template on that machine's vault. */
+    async employeeDirInit(machineId: string, params: { home: string; name: string; emoji?: string | null }): Promise<{ root: string }> {
+        return expectEmployeeFsResult(await this.machineRpc(machineId, 'employee-dir-init', params)) as { root: string }
+    }
+
+    async employeeFsRead(machineId: string, params: { home: string; path: string }): Promise<{ exists: boolean; content: string; mtimeMs: number }> {
+        return expectEmployeeFsResult(await this.machineRpc(machineId, 'employee-fs-read', params)) as { exists: boolean; content: string; mtimeMs: number }
+    }
+
+    async employeeFsWrite(machineId: string, params: { home: string; path: string; content: string; append?: boolean }): Promise<{ mtimeMs: number }> {
+        return expectEmployeeFsResult(await this.machineRpc(machineId, 'employee-fs-write', params)) as { mtimeMs: number }
+    }
+
+    async employeeFsStat(machineId: string, params: { home: string; path: string }): Promise<{ exists: boolean; mtimeMs: number }> {
+        return expectEmployeeFsResult(await this.machineRpc(machineId, 'employee-fs-stat', params)) as { exists: boolean; mtimeMs: number }
+    }
+
+    async employeeFsList(machineId: string, params: { home: string; path: string }): Promise<{ entries: Array<{ name: string; dir: boolean }> }> {
+        return expectEmployeeFsResult(await this.machineRpc(machineId, 'employee-fs-list', params)) as { entries: Array<{ name: string; dir: boolean }> }
+    }
+
     async spawnSession(
         machineId: string,
         directory: string,
@@ -198,13 +228,14 @@ export class RpcGateway {
         worktreeName?: string,
         resumeSessionId?: string,
         claudeAccount?: ClaudeAccountSelection,
-        sourceClaudeAccountId?: string
+        sourceClaudeAccountId?: string,
+        employee?: EmployeeSpawnRef
     ): Promise<{ type: 'success'; sessionId: string } | { type: 'error'; message: string }> {
         try {
             const result = await this.machineRpc(
                 machineId,
                 'spawn-happy-session',
-                { type: 'spawn-in-directory', directory, agent, model, thinkEffort, serviceTier, yolo, sessionType, worktreeName, resumeSessionId, claudeAccount, sourceClaudeAccountId }
+                { type: 'spawn-in-directory', directory, agent, model, thinkEffort, serviceTier, yolo, sessionType, worktreeName, resumeSessionId, claudeAccount, sourceClaudeAccountId, employee }
             )
             if (result && typeof result === 'object') {
                 const obj = result as Record<string, unknown>
@@ -237,6 +268,15 @@ export class RpcGateway {
         } catch (error) {
             return { type: 'error', message: error instanceof Error ? error.message : String(error) }
         }
+    }
+
+    /** The folders and checkouts a machine has; see probe.ts in the CLI. */
+    async probeMachine(machineId: string, request: MachineProbeRequest): Promise<MachineProbeResponse> {
+        const result = await this.machineRpc(machineId, 'machine-probe', request)
+        const parsed = MachineProbeResponseSchema.safeParse(result)
+        if (parsed.success) return parsed.data
+        const error = result && typeof result === 'object' && 'error' in result ? String(result.error) : 'Unexpected machine-probe result'
+        throw new Error(error)
     }
 
     async checkPathsExist(machineId: string, paths: string[]): Promise<Record<string, boolean>> {
@@ -583,13 +623,13 @@ export class RpcGateway {
     async readSessionFile(
         sessionId: string,
         path: string,
-        options?: { maxBytes?: number; allowOutsideWorkingDirectory?: boolean }
+        options?: { maxBytes?: number; allowOutsideWorkingDirectory?: boolean; timeoutMs?: number }
     ): Promise<RpcReadFileResponse> {
         return await this.sessionRpc(sessionId, 'readFile', {
             path,
             maxBytes: options?.maxBytes,
             allowOutsideWorkingDirectory: options?.allowOutsideWorkingDirectory
-        }) as RpcReadFileResponse
+        }, options?.timeoutMs) as RpcReadFileResponse
     }
 
     async listDirectory(sessionId: string, path: string): Promise<RpcListDirectoryResponse> {
@@ -646,15 +686,15 @@ export class RpcGateway {
         }
     }
 
-    private async sessionRpc(sessionId: string, method: string, params: unknown): Promise<unknown> {
-        return await this.rpcCall(`${sessionId}:${method}`, params)
+    private async sessionRpc(sessionId: string, method: string, params: unknown, timeoutMs?: number): Promise<unknown> {
+        return await this.rpcCall(`${sessionId}:${method}`, params, timeoutMs)
     }
 
     private async machineRpc(machineId: string, method: string, params: unknown): Promise<unknown> {
         return await this.rpcCall(`${machineId}:${method}`, params)
     }
 
-    private async rpcCall(method: string, params: unknown): Promise<unknown> {
+    private async rpcCall(method: string, params: unknown, timeoutMs: number = 30_000): Promise<unknown> {
         const socketId = this.rpcRegistry.getSocketIdForMethod(method)
         if (!socketId) {
             throw new Error(`RPC handler not registered: ${method}`)
@@ -665,7 +705,7 @@ export class RpcGateway {
             throw new Error(`RPC socket disconnected: ${method}`)
         }
 
-        const response = await socket.timeout(30_000).emitWithAck('rpc-request', {
+        const response = await socket.timeout(timeoutMs).emitWithAck('rpc-request', {
             method,
             params: JSON.stringify(params)
         }) as unknown

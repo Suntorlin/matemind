@@ -2,6 +2,7 @@ import type { Database } from 'bun:sqlite'
 import { randomBytes } from 'node:crypto'
 
 import type {
+    StoredGalleryEntry,
     StoredReport,
     StoredReportAsset,
     StoredReportShare
@@ -22,8 +23,23 @@ import {
     revokeReportShareByNamespace,
     updateReport
 } from './reports'
+import {
+    countGalleryCandidatesByBucket,
+    getGalleryEntry,
+    isEntryOnShow,
+    listGallery,
+    listGalleryCandidates,
+    listGalleryExtras,
+    putGalleryEntry,
+    removeGalleryEntry,
+    type CandidateCursor,
+    type CandidateFilter,
+    type GalleryExtras
+} from './reportGallery'
 
 const DEFAULT_SHARE_TOKEN_BYTES = 24
+/** Every public report link expires: three days is the default and the longest life. */
+export const SHARE_MAX_LIFETIME_MS = 3 * 24 * 60 * 60 * 1000
 
 export class ReportStore {
     private readonly db: Database
@@ -130,6 +146,8 @@ export class ReportStore {
         expiresAt?: number | null
         token?: string
     }): StoredReportShare {
+        const latestExpiresAt = Date.now() + SHARE_MAX_LIFETIME_MS
+        const expiresAt = Math.min(options.expiresAt ?? latestExpiresAt, latestExpiresAt)
         const maxAttempts = 6
         let attempt = 0
 
@@ -142,7 +160,7 @@ export class ReportStore {
                     namespace: options.namespace,
                     token,
                     createdBy: options.createdBy,
-                    expiresAt: options.expiresAt
+                    expiresAt
                 })
             } catch (error) {
                 const message = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase()
@@ -170,5 +188,39 @@ export class ReportStore {
 
     getShareByToken(token: string): StoredReportShare | null {
         return getReportShareByToken(this.db, token)
+    }
+
+    listGallery(namespace: string): Array<{ entry: StoredGalleryEntry; report: StoredReport }> {
+        return listGallery(this.db, namespace)
+    }
+
+    getGalleryEntry(reportId: string): StoredGalleryEntry | null {
+        return getGalleryEntry(this.db, reportId)
+    }
+
+    putGalleryEntry(options: { reportId: string; namespace: string; expiresAt?: number | null; starred?: boolean }): StoredGalleryEntry {
+        return putGalleryEntry(this.db, options)
+    }
+
+    removeGalleryEntry(reportId: string, namespace: string): boolean {
+        return removeGalleryEntry(this.db, reportId, namespace)
+    }
+
+    listGalleryCandidates(namespace: string, options: CandidateFilter & { limit: number; before?: CandidateCursor | null }): StoredReport[] {
+        return listGalleryCandidates(this.db, namespace, options)
+    }
+
+    countGalleryCandidatesByBucket(namespace: string, options: CandidateFilter): Array<{ at: number; count: number }> {
+        return countGalleryCandidatesByBucket(this.db, namespace, options)
+    }
+
+    listGalleryExtras(namespace: string, reportIds: readonly string[]): Map<string, GalleryExtras> {
+        return listGalleryExtras(this.db, namespace, reportIds)
+    }
+
+    /** True while the report is on show in the gallery: its share links keep opening past their own expiry. */
+    isOnShow(reportId: string, now: number = Date.now()): boolean {
+        const entry = getGalleryEntry(this.db, reportId)
+        return entry !== null && isEntryOnShow(entry, now)
     }
 }

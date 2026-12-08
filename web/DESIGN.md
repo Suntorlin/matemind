@@ -109,6 +109,27 @@ Weights: **400** and **600** only (`font-semibold`). System font stack (SF / Pin
 - Heights: touch min `--touch-min` 44; button 44 (sm 36, lg 48); chip 32 (hit area 44); badge 24; count badge 18; list row >= 52.
 - Motion: `--motion-fast` 150ms, `--motion-base` 200ms, `--motion-ease` `cubic-bezier(.2,0,0,1)`. Press feedback `active:scale-[.98]` on buttons. No decorative animation; `animate-pulse` only for live state. Exception: surfaces that travel across the screen take longer — bottom sheet `animate-sheet-up` 280ms, side panel `animate-panel-in` 260ms. Menus and popovers use `animate-menu-pop` (180ms).
 
+- **Paged views (一问一页) use Swiper** (`swiper/react`): the strip follows the finger 1:1 (threshold 0, a 35° angle tells a sideways swipe from scrolling), flips past 30% of the width or on a quick flick, and glides 280ms with `cubic-bezier(.2,.8,.2,1)`. Trackpad swipes and swipes forwarded by a report frame (`matemind-report-wheel` / `matemind-report-touch`) drive the same strip through `pagerDrag.ts`. Never cancel `touchstart` on a pager: it also stops the page from scrolling.
+
+### 2.6 Desktop page layout
+
+Every top-level page is the same three columns. Do not give one page its own header or gutter.
+
+| Column | Width | Header | Content |
+|---|---|---|---|
+| Nav rail | fixed | – | icons |
+| List column | `useSessionSidebarWidth` (380 / 400 at xl), resizable; memory 44% (400-600) | `MobilePageHeader`: 72px, title `text-title` + summary `text-caption` (`PAGE_TITLE_CLASS`, `PAGE_SUBTITLE_CLASS`), icon actions right | 20px gutter (`px-5`): search, filter chips, captions. Rows are `FeedRow` with a 44px avatar (an `Orb` when the thing has no picture; `muted` when off / paused). |
+| Content pane | rest | `DesktopPaneHeader` (or `SubPageHeader`): 72px, 36px avatar, title `text-body` + status `text-caption`, hairline under it | `max-w-content` centred; nothing picked = `EmptyState variant="page"` centred with an `Orb` |
+
+Rules:
+
+1. Both headers are 72px, so the list title and the pane title sit on one line.
+2. One left edge per column: header title, search field and chips all start at 20px; a row's text starts after its avatar.
+3. Filter chips and tags are one row that scrolls sideways (`flex-nowrap overflow-x-auto`), never a wrapped block above the list.
+4. Type ladder in a list column: page title 20 semibold → row title 15 → row meta 13 muted → section caption 12 uppercase. No other sizes.
+
+Exception: the report gallery (`/gallery`, `routes/gallery/`), laid out like a digital-art marketplace (Art Blocks, OpenSea). The wall: no list column, no page header, one serif sentence as the title, filter chips that carry the counts, a search that also hangs reports, then a strict grid of works. Each work is a risograph print (two `--riso-*` inks overprinted with `mix-blend-mode: multiply`, grain and halftone from the shared `GalleryInkDefs`) centred on a stage, with a label below: catalogue number and date in monospace (`.gallery-mono`), the title in serif (`.gallery-serif`). A work opens its own page: the print large on its stage, beside it the catalogue line, title, source session, key numbers (stat cells), actions, and Attributes / Provenance tabs; the full report follows below; ← → walk the wall. The wall and stages are the theme's own surfaces (`--gallery-wall` = `--social-surface`, `--gallery-stage` = `--social-muted`); only the inks are colour, as the artwork. Prints stay light paper in dark mode, so the inks behave the same.
+
 ## 3. Components
 
 All in `web/src/components/ui/` unless noted. Business pages compose these; do not hand-write `<button className="rounded-... border ...">`.
@@ -123,7 +144,9 @@ All in `web/src/components/ui/` unless noted. Business pages compose these; do n
 | `Chip` | `Chip.tsx` | 32px pill, `selected` = filled. Filters, choices, shortcuts. `size="sm"` (24px, `text-caption`, 44px hit area) for a chip inside a line of text. `tagChipClass()` (`tagChip.ts`) = same look for session tags. |
 | `Badge` | `badge.tsx` | **State** pill (no border): default / solid / info / success / warning / destructive; `dot`, `live`. Never for actions. |
 | `CountBadge`, `DotBadge` | `badge.tsx` | **Unread** (brand red). Position with `absolute -right-1 -top-1` on a `relative` parent. |
-| `ListGroup`, `ListRow` | `ListRow.tsx` | iOS grouped list: rounded-2xl container, hairlines, >= 52px rows; `icon`, `title`, `subtitle`, `trailing`, `onClick` (adds chevron), `wrap`, `disabled`, `destructive`. Settings rows.; `className` for a row outside a group. `FEED_ROW_CLASS` (same file) = avatar + two-line rows in the session, group and loop lists. |
+| `FitText` | `FitText.tsx` | Text that may not fit. `kind`: `value` (wraps, never cut: email, path, model in a key-value row), `title` (up to `lines`, default 2), `label` (narrow caption: `candidates` long -> short, shows the longest that fits), `id` (one line, cut in the middle: `~/dev/…/app`), `preview` (clamped; the full text is one tap away). Full text is the hover title when cut (`title` to say more, e.g. a full path). `ListRow` titles and `SheetRow` values already use it. `FitLine` (same file): a heading or caption that may be any node, in 1-2 lines; a string fits as a label with `candidates`. |
+| `ListGroup`, `ListRow` | `ListRow.tsx` | iOS grouped list: rounded-2xl container, hairlines, >= 52px rows; `icon`, `title`, `subtitle`, `trailing`, `onClick` (adds chevron), `wrap`, `disabled`, `destructive`, `current` (the row a side pane shows). Settings rows.; `className` for a row outside a group. |
+| `FeedRow` | `FeedRow.tsx` | Avatar + title (two lines) + one preview line: the session, group, loop and scheduled-task lists. `aside` (time, badges right of the title), `status` (start of the second line), `subtitle` (string), `end` (progress). Takes button props (`onClick`, long-press handlers, `aria-current`). |
 | `CheckRow` | `CheckRow.tsx` | A row the user ticks on or off: 44px checkbox, text, optional `subtitle` and `tag` (a source `Badge`), and with `onEdit` a pencil `IconButton` on the right. Unticked stays visible, struck through. Acceptance criteria on a task card. |
 | `Switch`, `SwitchTrack` | `Switch.tsx` | Monochrome toggle. |
 | `SettingChip`, `ToggleChip` | `SettingChip.tsx` | Composer-toolbar setting that opens a sheet (phone) or menu (desktop). |
@@ -140,12 +163,37 @@ All in `web/src/components/ui/` unless noted. Business pages compose these; do n
 | `InputHistory` | `ui/InputHistory.tsx` | Chevron on a text input that opens its history (recent paths, preview URLs) as a dropdown. Built on `CONTEXT_MENU_SURFACE` + `ContextMenuItem` (`components/mobile/ContextMenu.tsx`), the same surface and rows as menus. Never a row of chips. |
 | `.social-float-card`, `BottomSheet popoverAnchor` | `index.css`, `components/mobile/BottomSheet.tsx` | Opaque floating card anchored under a button (desktop session info). Phones keep the sheet. No frosted glass: content behind it hurts reading. |
 | `SessionDockLayout`, `useSessionDock` | `components/`, `hooks/` | Desktop: terminal / preview docked left or right of the chat, resizable, open on the right by default. |
-| `SubPageHeader`, `SubPageHeaderButton`, `MobileTabBar`, `SessionAvatar`, `MobileSearchField` | `components/mobile/` | Page chrome. Full-screen detail pages on phones (tool card, turn details) use `SubPageHeader` too; never draw a custom back row. |
+| `SubPageHeader`, `SubPageHeaderButton`, `MobileTabBar`, `SessionAvatar`, `MobileSearchField` | `components/mobile/` | Page chrome. Full-screen detail pages on phones (tool card, turn details) use `SubPageHeader` too; never draw a custom back row. Chat, group and loop pages on phones use it with `avatar`, `onTitleClick` (opens the info) and `titleCandidates` (one-line title). Paths as subtitle: `subtitleKind="id"`. `PaneTitle` (same folder) is the avatar + title + subtitle part shared with `DesktopPaneHeader`. |
 | Settings helpers | `components/settings/SettingsParts.tsx` | `SettingsGroup`, `SettingsBlock`, `SettingsSelectRow`, ... built on `ListGroup` / `ListRow`. |
-| Report kit | `components/report/` | The lead's live report: `ReportSummary` + `StatTiles` (conclusion first), `DecisionCard` / `DecisionPeek` / `DecisionConfirmation` (options with upside / cost, one primary answer), `ProgressList` (ring orb + one-line status per goal), `Checklist` (acceptance checks, live rows open detail), `RiskNotice`, `SectionCaption`, `LeadComposer` (latest message + pill input), `VerdictBar` (approve / needs changes), `ProgressOrb`, `CheckRing`. Presentational: business passes data; fixed labels via `report.*` i18n keys. |
+| Report kit | `components/report/` | The lead's live report: `ReportSummary` + `StatTiles` (conclusion first), `DecisionCard` / `DecisionPeek` / `DecisionConfirmation` (options with upside / cost, one primary answer), `ProgressList` (ring orb + one-line status per goal), `Checklist` (acceptance checks, live rows open detail), `RiskNotice`, `SectionCaption`, `LeadComposer` (latest message + pill input), `VerdictBar` (approve / needs changes), `ProgressOrb`, `CheckRing`, `AgentTimeline` (one row per agent on a shared time axis ending at now; summary / steps views; the waiting stretch opens the decision), `CompareTable` (recommended column, one option at a time on a phone), `BarChart` (title states the conclusion, one highlighted bar), `EvidenceList` (folded rows: screenshot, command output, quoted link). Less text: `ReportDetailProvider` + `DetailSwitch` + `DetailText` / `AtDetail` (one line / key points / everything, one switch for the whole report), `SinceVisit` + `ReportBlock` (what changed since the last look; unchanged blocks fold to a line), `PinnedShot` (numbered pins on a screenshot instead of describing it), `StoryCards` (the report as a few cards on a phone). Presentational: business passes data; fixed labels via `report.*` i18n keys. |
 | `HIT_AREA_CLASS`, `TEXT_HIT_AREA_CLASS` | `components/AssistantChat/hitArea.ts` | Pad a small visual to a 44px hit area. For a 28px button use `size="xs"` instead. |
 
 Showcase: `web/design.html` + `web/src/design/DesignShowcase.tsx`. Add every new primitive there (light + dark) in the same change.
+
+## 3b. Text that does not fit
+
+Cutting the end off is the last resort. Decide by what the text is:
+
+| Kind | Example | Do |
+|---|---|---|
+| `value` | account email, machine, model, directory | wrap; never cut |
+| `title` | session title in a list | two lines (measured: 7 of 9 cut titles at 390px fit in two) |
+| `label` | caption under a pinned avatar (56px) | pass shorter forms: `getSessionLabelCandidates(session)` (title, title without its leading tag, the agent's `short_title`; never the project folder, it names every session of a project the same) |
+| `id` | path, email, id on one line | cut the middle so both ends stay |
+| `preview` | last message under a title | cut; opening it shows all |
+
+A native `<select>` cuts its label: `SelectInput` already shows the chosen option as wrapping text with the select invisible over it; a select outside a form does the same (`SessionHeader` account row).
+`truncate` / `line-clamp-*` (or a `truncate()` helper) anywhere but `FitText.tsx` fail `src/lib/textFit.guard.test.ts`. There are none left; keep it that way.
+
+## 3c. Shared report pages
+
+A public report (`/share/r/<token>`) is plain HTML from the hub, not the React app. One look for all of them lives in `hub/src/web/routes/reportTheme.ts`: a white document card on a grey ground, a table of contents once there are three `## ` parts, light and dark.
+
+- Layout blocks live in `hub/src/web/routes/reportBlocks.ts` (stats, bars, timeline, split, cards, details, decide), plus `> [!NOTE]`-style callouts, auto galleries (images on adjacent lines) and table enhancements. The guide page `/share/r/_kit/guide` shows each one and is the visual test; `/share/r/_kit/guide.md` is what agents read. `report_create` returns layout hints when a report breaks the rules.
+- Markdown reports get the look on their own. A fenced block with the language `decide` (question, `- ` options, `(推荐)` on the suggested one) becomes a decision the reader picks.
+- Every block takes a note. "发回会话" sends all notes and picks to the session that made the report (`POST /api/report-shares/:token/notes`, behind the login; a stopped session is resumed first). It shows only when this browser holds the Matemind web login; everyone else gets "复制给 Claude".
+- `?embed=1` shows the same page inside the app: no grey ground, card, contents or note bar; it posts its height (`matemind-report-height`) and a quoted block (`matemind-report-quote`) to the parent; `?theme=dark|light` follows the app. The "一问一页" chat view (`AssistantChat/TurnPages.tsx`) uses it, so a report looks the same inside and outside the app.
+- A full HTML page (`html_path`) links `/share/r/_kit/report.css` and `/share/r/_kit/report.js` and puts its content in `<div class="layout"><main class="doc">`. It does not bring its own fonts, colors or layout. The report tools warn the agent when a page skips the kit.
 
 ## 4. Do / don't
 

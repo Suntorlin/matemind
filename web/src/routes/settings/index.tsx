@@ -1,14 +1,15 @@
 import { ClaudeAccountsSettings } from '@/components/ClaudeAccounts/Settings'
+import { MachinesSettings } from '@/components/Machines/MachinesSettings'
 import { useState, useEffect, useMemo, useCallback, type ChangeEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useTranslation, type Locale } from '@/lib/use-translation'
 import { getElevenLabsSupportedLanguages, getLanguageDisplayName, type Language } from '@/lib/languages'
 import { getFontScaleOptions, useFontScale, type FontScale } from '@/hooks/useFontScale'
-import { useArchiveConfirmation } from '@/hooks/useArchiveConfirmation'
 import { useEnterBehavior } from '@/hooks/useEnterBehavior'
 import { useQueueInlinePanel, type QueueInlinePanelMode } from '@/hooks/useQueueInlinePanel'
 import { useCodexSendModePreference } from '@/hooks/useCodexSendModePreference'
 import { useMobileQueueEmptyStatePreference } from '@/hooks/useMobileQueueEmptyStatePreference'
+import { useGlassFlipPreference } from '@/hooks/useGlassFlipPreference'
 import {
     useSessionReopenPositionPreference,
     type SessionReopenPositionPreference
@@ -48,6 +49,7 @@ import {
 } from '@/components/settings/SettingsParts'
 import { cn } from '@/lib/utils'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { FitText } from '@/components/ui/FitText'
 
 const locales: { value: Locale; nativeLabel: string }[] = [
     { value: 'en', nativeLabel: 'English' },
@@ -65,6 +67,7 @@ const SETTINGS_GROUP_EXPANDED_STORAGE_KEY = 'matemind-settings-group-expanded-v1
 
 type SettingsGroupExpandedState = {
     claudeAccounts: boolean
+    machines: boolean
     general: boolean
     interaction: boolean
     dataDiagnostics: boolean
@@ -74,6 +77,7 @@ type SettingsGroupExpandedState = {
 function getDefaultSettingsGroupExpandedState(): SettingsGroupExpandedState {
     return {
         claudeAccounts: false,
+        machines: false,
         general: true,
         interaction: true,
         dataDiagnostics: false,
@@ -97,6 +101,7 @@ function readSettingsGroupExpandedState(): SettingsGroupExpandedState {
         }
         return {
             claudeAccounts: typeof parsed.claudeAccounts === 'boolean' ? parsed.claudeAccounts : defaults.claudeAccounts,
+            machines: typeof parsed.machines === 'boolean' ? parsed.machines : defaults.machines,
             general: typeof parsed.general === 'boolean' ? parsed.general : defaults.general,
             interaction: typeof parsed.interaction === 'boolean' ? parsed.interaction : defaults.interaction,
             dataDiagnostics: typeof parsed.dataDiagnostics === 'boolean' ? parsed.dataDiagnostics : defaults.dataDiagnostics,
@@ -174,6 +179,7 @@ export default function SettingsPage() {
     const { themePreference, setThemePreference } = useThemePreference()
     const { queueInlinePanelMode, setQueueInlinePanelMode } = useQueueInlinePanel()
     const { mobileQueueEmptyStatePreference, setMobileQueueEmptyStatePreference } = useMobileQueueEmptyStatePreference()
+    const { glassFlip, setGlassFlip } = useGlassFlipPreference()
     const { codexSendModeDefault, setCodexSendModeDefault } = useCodexSendModePreference()
     const { sessionReopenPosition, setSessionReopenPosition } = useSessionReopenPositionPreference()
     const {
@@ -252,7 +258,6 @@ export default function SettingsPage() {
     const currentImageCompressionTargetSizeLabel = t(
         `settings.behavior.imageCompression.targetSize.${imageUploadCompressionTargetSize}`
     )
-    const { skipArchiveConfirmation, setSkipArchiveConfirmation } = useArchiveConfirmation()
     const { enterBehavior, setEnterBehavior } = useEnterBehavior()
     const { projectQuickCreateEnabled, setProjectQuickCreateEnabled } = useProjectQuickCreate()
     const { sessionQuickArchiveEnabled, setSessionQuickArchiveEnabled } = useSessionQuickArchive()
@@ -552,10 +557,6 @@ export default function SettingsPage() {
         }
     })
 
-    const handleSkipArchiveConfirmToggle = (value: boolean) => {
-        setSkipArchiveConfirmation(value)
-    }
-
     const handleSessionQuickArchiveToggle = (value: boolean) => {
         setSessionQuickArchiveEnabled(value)
     }
@@ -574,6 +575,13 @@ export default function SettingsPage() {
         } else {
             window.localStorage.setItem('matemind-voice-lang', language.code)
         }
+    }
+
+    const handleMachinesGroupToggle = () => {
+        setGroupExpandedState((previousState) => ({
+            ...previousState,
+            machines: !previousState.machines
+        }))
     }
 
     const handleClaudeAccountsGroupToggle = () => {
@@ -866,6 +874,15 @@ export default function SettingsPage() {
                     </SettingsGroup>
 
                     <SettingsGroup
+                        title={t('settings.group.machines.title')}
+                        description={t('settings.group.machines.description')}
+                        isExpanded={groupExpandedState.machines}
+                        onToggle={handleMachinesGroupToggle}
+                    >
+                        <MachinesSettings api={api} />
+                    </SettingsGroup>
+
+                    <SettingsGroup
                         title={t('settings.group.general.title')}
                         description={t('settings.group.general.description')}
                         isExpanded={isGeneralGroupExpanded}
@@ -969,6 +986,13 @@ export default function SettingsPage() {
                                 onCheckedChange={(checked) => setMobileQueueEmptyStatePreference(checked ? 'show' : 'hide')}
                             />
                             <SettingsSwitchRow
+                                title={t('settings.behavior.glassFlip')}
+                                subtitle={t('settings.behavior.glassFlip.description')}
+                                label={t('settings.behavior.glassFlip')}
+                                checked={glassFlip}
+                                onCheckedChange={setGlassFlip}
+                            />
+                            <SettingsSwitchRow
                                 title={t('settings.behavior.projectQuickCreate')}
                                 subtitle={t('settings.behavior.projectQuickCreate.description')}
                                 label={t('settings.behavior.projectQuickCreate')}
@@ -1021,13 +1045,6 @@ export default function SettingsPage() {
                                 label={t('settings.behavior.sessionQuickArchive')}
                                 checked={sessionQuickArchiveEnabled}
                                 onCheckedChange={handleSessionQuickArchiveToggle}
-                            />
-                            <SettingsSwitchRow
-                                title={t('settings.behavior.archiveConfirm')}
-                                subtitle={t('settings.behavior.archiveConfirm.description')}
-                                label={t('settings.behavior.archiveConfirm')}
-                                checked={skipArchiveConfirmation}
-                                onCheckedChange={handleSkipArchiveConfirmToggle}
                             />
                         </SettingsBlock>
 
@@ -1274,9 +1291,7 @@ export default function SettingsPage() {
                                                     <div className="flex flex-wrap items-center justify-between gap-3">
                                                         <div className="min-w-0">
                                                             <div className="flex items-center gap-2">
-                                                                <span className="truncate text-body font-semibold text-[var(--social-fg)]">
-                                                                    {profile.name}
-                                                                </span>
+                                                                <FitText kind="title" text={profile.name} className="text-body font-semibold text-[var(--social-fg)]" />
                                                                 {profile.isActive ? (
                                                                     <Badge variant="success" dot>
                                                                         {t('settings.codexCredentials.profile.active')}

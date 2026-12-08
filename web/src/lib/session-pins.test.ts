@@ -22,6 +22,12 @@ describe('session pins', () => {
         expect(getUserTags(session)).toEqual(['agent', 'prod'])
     })
 
+    it('hides the tags that scheduled tasks and digital employees add', () => {
+        const session = tagged('agent', 'scheduled', 'employee:32fbffcb', 'employee:32fbffcb:review-pr4', 'employee-clone', 'employees')
+        expect(getUserTags(session)).toEqual(['agent', 'employees'])
+        expect(withUserTags(session, ['ops'])).toEqual(['ops', 'scheduled', 'employee:32fbffcb', 'employee:32fbffcb:review-pr4', 'employee-clone'])
+    })
+
     it('keeps the pin and the snooze when user tags are edited', () => {
         expect(withUserTags(tagged('agent', PINNED_TAG, 'snooze:1000'), ['ops'])).toEqual(['ops', PINNED_TAG, 'snooze:1000'])
         expect(withUserTags(tagged('agent'), [])).toEqual([])

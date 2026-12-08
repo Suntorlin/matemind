@@ -35,6 +35,9 @@ export type TaskDraft = {
     tag?: string | null
     /** The repository the planner picked. */
     repoPath?: string | null
+    /** The machine the planner picked, and why. */
+    machineId?: string | null
+    machineReason?: string | null
     goal: string
     nonGoals: string[]
     criteria: AcceptanceCriterion[]
@@ -68,6 +71,8 @@ export type TaskView = {
     acceptance: AcceptanceCriterion[]
     repoPath: string | null
     machineId: string | null
+    /** The machine's display name or host, for the task page. */
+    machineName: string | null
     leadSessionId: string | null
     members: Array<{ sessionId: string; role: string }>
     guide: { state: TaskGuideState; error: string | null; request: string | null }
@@ -141,7 +146,7 @@ export type TaskDecision = {
     subtaskId: string | null
     askedAt: number
     /** answered: by the user, or by a precedent in memory with high confidence. */
-    answer: { label: string; by: 'user' | 'precedent'; memoryId: string | null; at: number } | null
+    answer: { label: string; by: 'user' | 'precedent' | 'employee'; memoryId: string | null; at: number } | null
     /** The user asked back ("Ask"): what, when, and the session it went to. The session's next question replaces this one. */
     asked?: { text: string; at: number; to: string | null } | null
 }
@@ -174,7 +179,8 @@ export type TaskRevision = {
     doneAt: number | null
 }
 
-export type TaskDelivery = { conclusion: string; body: string; at: number }
+/** The lead's hand-over: conclusion and body fit one phone screen; details are folded. */
+export type TaskDelivery = { conclusion: string; body: string; details: string | null; at: number }
 
 export type TaskRun = {
     phase: TaskPhase

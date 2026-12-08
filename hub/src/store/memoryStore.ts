@@ -7,6 +7,7 @@ import {
     memoryIdsBackedByUser,
     addMemoryLink,
     deleteMemory,
+    detachEmployeeMemories,
     getMemory,
     getMemoryEvent,
     hasMemoryEventWithHash,
@@ -19,6 +20,7 @@ import {
     listMemoryVectors,
     listMergeEvents,
     listUserTurns,
+    memorySnapshotStats,
     mentionStats,
     removeMemoryLink,
     setMemoryChecked,
@@ -26,6 +28,7 @@ import {
     setMemoryVector,
     updateMemory,
     type MemoryPatch,
+    type MemorySnapshotStats,
     type NewMemory,
     type NewMemoryEvent,
     type StoredVector,
@@ -41,6 +44,7 @@ export class MemoryStore {
     list(namespace: string): StoredMemory[] { return listMemories(this.db, namespace) }
     update(id: string, namespace: string, patch: MemoryPatch): StoredMemory | null { return updateMemory(this.db, id, namespace, patch) }
     delete(id: string, namespace: string): boolean { return deleteMemory(this.db, id, namespace) }
+    detachEmployee(namespace: string, employeeId: string, reason: string): number { return detachEmployeeMemories(this.db, namespace, employeeId, reason) }
     link(namespace: string, fromId: string, toId: string): void { addMemoryLink(this.db, namespace, fromId, toId) }
     unlink(namespace: string, fromId: string, toId: string): void { removeMemoryLink(this.db, namespace, fromId, toId) }
     links(namespace: string): StoredMemoryLink[] { return listMemoryLinks(this.db, namespace) }
@@ -50,6 +54,7 @@ export class MemoryStore {
     merges(namespace: string): StoredMemoryEvent[] { return listMergeEvents(this.db, namespace) }
     events(namespace: string, limit: number): StoredMemoryEvent[] { return listMemoryEvents(this.db, namespace, limit) }
     eventsSince(namespace: string, since: number): StoredMemoryEvent[] { return listMemoryEventsSince(this.db, namespace, since) }
+    snapshotStats(namespace: string, todaySince: number, monthSince: number): MemorySnapshotStats { return memorySnapshotStats(this.db, namespace, todaySince, monthSince) }
     hasEventHash(namespace: string, hash: string): boolean { return hasMemoryEventWithHash(this.db, namespace, hash) }
     mentions(namespace: string, since: number): Map<string, { recent: number; lastAt: number }> { return mentionStats(this.db, namespace, since) }
     approved(namespace: string): Set<string> { return approvedMemoryIds(this.db, namespace) }

@@ -1,60 +1,54 @@
 import { createHighlighterCore } from 'shiki/core'
 import { createJavaScriptRegexEngine } from 'shiki/engine/javascript'
-import type { HighlighterCore } from 'shiki/core'
+import type { HighlighterCore, LanguageInput } from 'shiki/core'
 import { useState, useEffect, useMemo, type ReactNode } from 'react'
 import { toJsxRuntime } from 'hast-util-to-jsx-runtime'
 import { jsx, jsxs, Fragment } from 'react/jsx-runtime'
 
-// Only 2 themes
-const THEMES = [
-    import('@shikijs/themes/github-light'),
-    import('@shikijs/themes/github-dark'),
-]
-
-// 30 common languages for LLM code output
-const LANGS = [
+// Lazy per-language loaders so opening a chat never fires 30+ grammar downloads up front.
+const LANG_LOADERS: Record<string, () => Promise<{ default: LanguageInput }>> = {
     // Shell
-    import('@shikijs/langs/shellscript'),
-    import('@shikijs/langs/powershell'),
+    shellscript: () => import('@shikijs/langs/shellscript'),
+    powershell: () => import('@shikijs/langs/powershell'),
     // Data formats
-    import('@shikijs/langs/json'),
-    import('@shikijs/langs/yaml'),
-    import('@shikijs/langs/toml'),
-    import('@shikijs/langs/xml'),
-    import('@shikijs/langs/ini'),
+    json: () => import('@shikijs/langs/json'),
+    yaml: () => import('@shikijs/langs/yaml'),
+    toml: () => import('@shikijs/langs/toml'),
+    xml: () => import('@shikijs/langs/xml'),
+    ini: () => import('@shikijs/langs/ini'),
     // Markup
-    import('@shikijs/langs/markdown'),
-    import('@shikijs/langs/html'),
-    import('@shikijs/langs/css'),
-    import('@shikijs/langs/scss'),
+    markdown: () => import('@shikijs/langs/markdown'),
+    html: () => import('@shikijs/langs/html'),
+    css: () => import('@shikijs/langs/css'),
+    scss: () => import('@shikijs/langs/scss'),
     // JavaScript ecosystem
-    import('@shikijs/langs/javascript'),
-    import('@shikijs/langs/typescript'),
-    import('@shikijs/langs/jsx'),
-    import('@shikijs/langs/tsx'),
+    javascript: () => import('@shikijs/langs/javascript'),
+    typescript: () => import('@shikijs/langs/typescript'),
+    jsx: () => import('@shikijs/langs/jsx'),
+    tsx: () => import('@shikijs/langs/tsx'),
     // Query languages
-    import('@shikijs/langs/sql'),
-    import('@shikijs/langs/graphql'),
+    sql: () => import('@shikijs/langs/sql'),
+    graphql: () => import('@shikijs/langs/graphql'),
     // Systems languages
-    import('@shikijs/langs/c'),
-    import('@shikijs/langs/rust'),
-    import('@shikijs/langs/go'),
+    c: () => import('@shikijs/langs/c'),
+    rust: () => import('@shikijs/langs/rust'),
+    go: () => import('@shikijs/langs/go'),
     // JVM
-    import('@shikijs/langs/java'),
-    import('@shikijs/langs/kotlin'),
+    java: () => import('@shikijs/langs/java'),
+    kotlin: () => import('@shikijs/langs/kotlin'),
     // Scripting
-    import('@shikijs/langs/python'),
-    import('@shikijs/langs/php'),
+    python: () => import('@shikijs/langs/python'),
+    php: () => import('@shikijs/langs/php'),
     // Apple
-    import('@shikijs/langs/swift'),
+    swift: () => import('@shikijs/langs/swift'),
     // .NET
-    import('@shikijs/langs/csharp'),
+    csharp: () => import('@shikijs/langs/csharp'),
     // DevOps
-    import('@shikijs/langs/dockerfile'),
-    import('@shikijs/langs/make'),
+    dockerfile: () => import('@shikijs/langs/dockerfile'),
+    make: () => import('@shikijs/langs/make'),
     // Misc
-    import('@shikijs/langs/diff'),
-]
+    diff: () => import('@shikijs/langs/diff'),
+}
 
 export const SHIKI_THEMES = {
     light: 'github-light',
@@ -88,18 +82,43 @@ export const langAlias: Record<string, string> = {
     makefile: 'make',
 }
 
-// Singleton highlighter instance
+// Singleton highlighter instance (created lazily on first code block render)
 let highlighterPromise: Promise<HighlighterCore> | null = null
+const loadingLangs = new Map<string, Promise<void>>()
 
 function getHighlighter(): Promise<HighlighterCore> {
     if (!highlighterPromise) {
         highlighterPromise = createHighlighterCore({
-            themes: THEMES,
-            langs: LANGS,
+            themes: [
+                import('@shikijs/themes/github-light'),
+                import('@shikijs/themes/github-dark'),
+            ],
+            langs: [],
             engine: createJavaScriptRegexEngine({ forgiving: true }),
         })
     }
     return highlighterPromise
+}
+
+async function ensureLanguageLoaded(highlighter: HighlighterCore, lang: string): Promise<boolean> {
+    if (highlighter.getLoadedLanguages().includes(lang)) {
+        return true
+    }
+    const loader = LANG_LOADERS[lang]
+    if (!loader) {
+        return false
+    }
+    let pending = loadingLangs.get(lang)
+    if (!pending) {
+        pending = loader()
+            .then((mod) => highlighter.loadLanguage(mod.default))
+            .finally(() => {
+                loadingLangs.delete(lang)
+            })
+        loadingLangs.set(lang, pending)
+    }
+    await pending
+    return highlighter.getLoadedLanguages().includes(lang)
 }
 
 function resolveLanguage(lang: string | undefined): string {
@@ -111,7 +130,7 @@ function resolveLanguage(lang: string | undefined): string {
 }
 
 /**
- * Custom hook for syntax highlighting with our minimal Shiki bundle
+ * Custom hook for syntax highlighting with on-demand Shiki language loading.
  */
 export function useShikiHighlighter(
     code: string,
@@ -121,17 +140,20 @@ export function useShikiHighlighter(
     const lang = useMemo(() => resolveLanguage(language), [language])
 
     useEffect(() => {
+        if (lang === 'text' || !LANG_LOADERS[lang]) {
+            setHighlighted(null)
+            return
+        }
+
         let cancelled = false
 
         async function highlight() {
             const highlighter = await getHighlighter()
             if (cancelled) return
 
-            const loadedLangs = highlighter.getLoadedLanguages()
-
-            // Skip highlighting for unsupported languages (graceful fallback to plain text)
-            if (lang === 'text' || !loadedLangs.includes(lang)) {
-                setHighlighted(null)
+            const ready = await ensureLanguageLoaded(highlighter, lang)
+            if (cancelled || !ready) {
+                if (!cancelled) setHighlighted(null)
                 return
             }
 
@@ -153,7 +175,7 @@ export function useShikiHighlighter(
         }
 
         // Debounce highlighting
-        const timer = setTimeout(highlight, 50)
+        const timer = setTimeout(() => { void highlight() }, 50)
         return () => {
             cancelled = true
             clearTimeout(timer)

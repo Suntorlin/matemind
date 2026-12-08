@@ -11,6 +11,8 @@ export interface Settings {
     pureContextMode?: boolean
     experimentalClaudeLoginShell?: boolean
     codexReportPromptEnabled?: boolean
+    /** Short anti-AI-tone writing rules in every session prompt, plus the scan on report_create / report_update. On unless set to false. */
+    writingRulesEnabled?: boolean
     previewEnabled?: boolean
     /** System switch: every session starts (and resumes) with every permission granted. On unless set to false. */
     alwaysYolo?: boolean
@@ -42,6 +44,19 @@ export interface Settings {
         /** A macOS keychain generic password holding the URL, in place of `url`. */
         keychainService?: string
         secret?: string
+    }
+    /**
+     * Handoff reports are copied into this notes folder (an Obsidian vault or any folder of markdown files) after
+     * their session ends. `index` and `inbox` are relative to `root`. Off when `root` is unset.
+     */
+    handoffNotes?: {
+        root?: string
+        index?: string
+        inbox?: string
+        /** IANA time zone for dates in the index and file names; the machine's zone when unset. */
+        timeZone?: string
+        /** Shown after the time in the index, such as JST. */
+        zoneLabel?: string
     }
     corsOrigins?: string[]
     // Legacy field names (for migration, read-only)

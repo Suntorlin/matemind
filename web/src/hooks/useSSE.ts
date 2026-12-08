@@ -12,7 +12,9 @@ import type {
     SyncEvent
 } from '@/types/api'
 import { queryKeys } from '@/lib/query-keys'
-import { clearMessageWindow, ingestIncomingMessages } from '@/lib/message-window-store'
+import type { ApiClient } from '@/api/client'
+import { ApiError } from '@/api/client'
+import { clearMessageWindow, fetchLatestMessages, ingestIncomingMessages } from '@/lib/message-window-store'
 import { removeCachedSessionDetail } from '@/lib/session-detail-cache'
 
 type SSESubscription = {
@@ -168,6 +170,7 @@ export function useSSE(options: {
     enabled: boolean
     token: string
     baseUrl: string
+    api?: ApiClient | null
     subscription?: SSESubscription
     onEvent: (event: SyncEvent) => void
     onConnect?: () => void
@@ -181,6 +184,7 @@ export function useSSE(options: {
     const onDisconnectRef = useRef(options.onDisconnect)
     const onErrorRef = useRef(options.onError)
     const onToastRef = useRef(options.onToast)
+    const apiRef = useRef(options.api ?? null)
     const eventSourceRef = useRef<EventSource | null>(null)
     const invalidationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const throttleTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
@@ -215,16 +219,94 @@ export function useSSE(options: {
         onToastRef.current = options.onToast
     }, [options.onToast])
 
+    useEffect(() => {
+        apiRef.current = options.api ?? null
+    }, [options.api])
+
     const subscription = options.subscription ?? {}
+    const subscriptionRef = useRef<SSESubscription>(subscription)
+    subscriptionRef.current = subscription
+    const appliedSubKeyRef = useRef<string | null>(null)
 
     const subscriptionKey = useMemo(() => {
         return `${subscription.all ? '1' : '0'}|${subscription.sessionId ?? ''}|${subscription.machineId ?? ''}|${subscription.groupId ?? ''}`
     }, [subscription.all, subscription.sessionId, subscription.machineId, subscription.groupId])
 
+    // Update the active subscription in-place when navigating between sessions/groups
+    // instead of tearing down and reopening the SSE connection.
+    useEffect(() => {
+        if (!options.enabled || !subscriptionId) {
+            return
+        }
+        if (appliedSubKeyRef.current === subscriptionKey) {
+            return
+        }
+        const api = apiRef.current
+        if (!api) {
+            return
+        }
+        let cancelled = false
+        let retryTimer: ReturnType<typeof setTimeout> | null = null
+        const targetKey = subscriptionKey
+        const targetSub = subscriptionRef.current
+        const payload = {
+            subscriptionId,
+            all: Boolean(targetSub.all),
+            sessionId: targetSub.sessionId ?? null,
+            machineId: targetSub.machineId ?? null,
+            groupId: targetSub.groupId ?? null
+        }
+
+        const sendUpdate = (attempt: number) => {
+            void api.updateEventSubscription(payload).then(() => {
+                if (cancelled) return
+                appliedSubKeyRef.current = targetKey
+                // Live events for the new target start only now. A read made before this point can miss
+                // what arrived in between, so read the target once more.
+                if (payload.sessionId) {
+                    void fetchLatestMessages(api, payload.sessionId, { silent: true, afterInFlight: true })
+                    // Its turns too: a turn may have ended while another session was open, and no
+                    // further message would refresh 简报 or 一问一页.
+                    void queryClient.invalidateQueries({ queryKey: queryKeys.turns(payload.sessionId) })
+                }
+                if (payload.groupId) {
+                    void queryClient.invalidateQueries({ queryKey: queryKeys.groupMessages(payload.groupId) })
+                }
+            }).catch((error) => {
+                if (cancelled) return
+                // If the hub restarted or doesn't support in-place updates, reconnect cleanly.
+                if (error instanceof ApiError && (error.status === 404 || error.status === 405)) {
+                    setReconnectNonce((value) => value + 1)
+                    return
+                }
+                // Retry once on transient network errors, then fall back to reconnecting SSE so
+                // the newly selected session never silently loses live streaming.
+                if (attempt === 0) {
+                    retryTimer = setTimeout(() => {
+                        retryTimer = null
+                        if (!cancelled) sendUpdate(1)
+                    }, 400)
+                } else {
+                    setReconnectNonce((value) => value + 1)
+                }
+            })
+        }
+
+        sendUpdate(0)
+        return () => {
+            cancelled = true
+            if (retryTimer) {
+                clearTimeout(retryTimer)
+                retryTimer = null
+            }
+        }
+    }, [options.enabled, subscriptionId, subscriptionKey, queryClient])
+
     useEffect(() => {
         if (!options.enabled) {
             eventSourceRef.current?.close()
             eventSourceRef.current = null
+            appliedSubKeyRef.current = null
             if (invalidationTimerRef.current) {
                 clearTimeout(invalidationTimerRef.current)
                 invalidationTimerRef.current = null
@@ -246,9 +328,11 @@ export function useSSE(options: {
         }
 
         setSubscriptionId(null)
+        const initialSub = subscriptionRef.current
+        appliedSubKeyRef.current = `${initialSub.all ? '1' : '0'}|${initialSub.sessionId ?? ''}|${initialSub.machineId ?? ''}|${initialSub.groupId ?? ''}`
         const url = buildEventsUrl(options.baseUrl, options.token, {
-            ...subscription,
-            sessionId: subscription.sessionId ?? undefined
+            ...initialSub,
+            sessionId: initialSub.sessionId ?? undefined
         }, getVisibilityState())
         const eventSource = new EventSource(url)
         let disconnectNotified = false
@@ -414,7 +498,7 @@ export function useSSE(options: {
                 return { ...previous, sessions: nextSessions }
             })
             // A session that stopped working while another one is open has something new to read.
-            if (finishedWorking && sessionId !== subscription.sessionId) {
+            if (finishedWorking && sessionId !== subscriptionRef.current.sessionId) {
                 markSessionUnread(sessionId)
             }
             return patched
@@ -517,6 +601,16 @@ export function useSSE(options: {
             }
 
             if (event.type === 'session-added' || event.type === 'session-updated' || event.type === 'session-removed') {
+                // A turn starts or ends when the session starts or stops thinking. Message events reach only the
+                // open session, so without this the turns of another session keep the moment a turn began
+                // ("用时 0 秒", no reply) until they go stale.
+                if (event.type === 'session-updated') {
+                    const thinking = hasRecordShape(event.data) && typeof event.data.thinking === 'boolean' ? event.data.thinking : undefined
+                    const before = queryClient.getQueryData<SessionResponse>(queryKeys.session(event.sessionId))?.session.thinking
+                    if (thinking !== undefined && thinking !== before && queryClient.getQueryData(queryKeys.turns(event.sessionId)) !== undefined) {
+                        invalidateThrottled(queryKeys.turns(event.sessionId))
+                    }
+                }
                 if (event.type === 'session-removed') {
                     removeSessionSummary(event.sessionId)
                     void queryClient.removeQueries({ queryKey: queryKeys.session(event.sessionId) })
@@ -614,6 +708,12 @@ export function useSSE(options: {
                 void queryClient.invalidateQueries({ queryKey: queryKeys.schedules })
             }
 
+            // Employee changes often move memories too (write-back, the nightly pass).
+            if (event.type === 'employee-updated') {
+                void queryClient.invalidateQueries({ queryKey: queryKeys.employees })
+                void queryClient.invalidateQueries({ queryKey: queryKeys.memories })
+            }
+
             if (event.type === 'review-loop-round-updated') {
                 void queryClient.invalidateQueries({ queryKey: queryKeys.reviewLoop(event.loopId) })
             }
@@ -699,7 +799,7 @@ export function useSSE(options: {
             }
             setSubscriptionId(null)
         }
-    }, [options.baseUrl, options.enabled, options.token, subscriptionKey, queryClient, reconnectNonce])
+    }, [options.baseUrl, options.enabled, options.token, queryClient, reconnectNonce])
 
     return { subscriptionId }
 }

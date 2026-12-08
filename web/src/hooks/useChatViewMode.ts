@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 
-export type ChatViewMode = 'normal' | 'brief' | 'cli'
+export type ChatViewMode = 'normal' | 'brief' | 'pages' | 'cli'
 
 const CHAT_VIEW_MODE_STORAGE_KEY = 'matemind-chat-view-mode-v1'
 
 function normalizeChatViewMode(value: unknown): ChatViewMode {
     if (value === 'brief') return 'brief'
+    if (value === 'pages') return 'pages'
     if (value === 'cli') return 'cli'
     return 'normal'
 }

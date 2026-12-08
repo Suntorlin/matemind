@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite'
 
 import type { StoredMessage } from './types'
-import { addMessage, copySessionMessages, getMessages, getMessagesAfter, mergeSessionMessages } from './messages'
+import { addMessage, copySessionMessages, getMessages, getMessagesAfter, getReportToolResults, mergeSessionMessages } from './messages'
 
 export class MessageStore {
     private readonly db: Database
@@ -20,6 +20,10 @@ export class MessageStore {
 
     getMessagesAfter(sessionId: string, afterSeq: number, limit: number = 200): StoredMessage[] {
         return getMessagesAfter(this.db, sessionId, afterSeq, limit)
+    }
+
+    getReportToolResults(sessionId: string, fromSeq: number, toSeq: number): Array<{ seq: number; content: string }> {
+        return getReportToolResults(this.db, sessionId, fromSeq, toSeq)
     }
 
     mergeSessionMessages(fromSessionId: string, toSessionId: string): { moved: number; oldMaxSeq: number; newMaxSeq: number } {

@@ -39,6 +39,8 @@ function setup(dir: string) {
     const reports: string[] = []
     const stopped: string[] = []
     const approved: string[] = []
+    const wakes: Array<{ employeeId: string; text: string; source?: string }> = []
+    const notices: Array<{ employeeId: string; text: string }> = []
     const lines: Array<{ text: string; report?: string }> = []
     let next = 1
     // Off by default: a stopped session stays stopped unless a test turns this on.
@@ -90,7 +92,10 @@ function setup(dir: string) {
             activity: () => ({ lastMessageAt: Date.now(), commands: [], lastStep: '运行 npm test' }),
             push: async (_ns, notice) => { pushes.push(notice.title) },
             createReport: (_ns, input) => { reports.push(input.markdown); return { shareUrl: 'https://example.test/share/r/x' } },
-            approve: async (sessionId, requestId) => { approved.push(`${sessionId}:${requestId}`); sessions.get(sessionId)!.requests = sessions.get(sessionId)!.requests.filter((r) => r.id !== requestId) }
+            approve: async (sessionId, requestId) => { approved.push(`${sessionId}:${requestId}`); sessions.get(sessionId)!.requests = sessions.get(sessionId)!.requests.filter((r) => r.id !== requestId) },
+            wakeEmployee: async (_ns, employeeId, text, source) => { wakes.push({ employeeId, text, source }) },
+            noticeEmployee: async (_ns, employeeId, text) => { notices.push({ employeeId, text }) },
+            employeeMain: (_ns, employeeId) => employeeId === 'emp1' ? { sessionId: 'emp-main', name: '小鱼' } : null
         }
     })
     addSession('work', '/repo')
@@ -99,7 +104,7 @@ function setup(dir: string) {
         for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0))
     }
     return {
-        store, service, runs: service.runs!, sessions, addSession, spawned, sent, pushes, reports, stopped, approved, lines, settle,
+        store, service, runs: service.runs!, sessions, addSession, spawned, sent, pushes, reports, stopped, approved, wakes, notices, lines, settle,
         setResumable: (on: boolean) => { resumable = on },
         setPlainFolder: (on: boolean) => { plainFolder = on },
         failSpawn: (message: string | null) => { spawnError = message }
@@ -194,12 +199,20 @@ describe('task run after the guide step', () => {
         const handover = t.sent.filter((m) => m.sessionId === lead).at(-1)!
         expect([handover.text.includes('请写交给用户的交付说明'), handover.text.includes('subtask_id 填 "deliver-1"')]).toEqual([true, true])
         expect(handover.text).toContain('## 用户的原则（必须遵守）')
-        await t.runs.subtaskDone('default', task.id, { subtaskId: 'deliver-1', summary: '归档的记忆能恢复了，没推送。\n\n## 要你做的事\n1. 看分支，决定要不要合并。' })
+        // A hand-over too long for a phone goes back to the lead; links do not count.
+        await expect(t.runs.subtaskDone('default', task.id, { subtaskId: 'deliver-1', summary: `归档的记忆能恢复了。\n\n${'过程'.repeat(146)}\n\n## 详情\n${'细节'.repeat(300)}` })).rejects.toThrow('above "## 详情" has 302 characters without links, the limit is 300')
+        await expect(t.runs.subtaskDone('default', task.id, { subtaskId: 'deliver-1', summary: `${'结论'.repeat(21)}\n\n正文` })).rejects.toThrow('first line has 42 characters')
+        await expect(t.runs.subtaskDone('default', task.id, { subtaskId: 'deliver-1', summary: '能恢复了。\n\n## 要你做的事\n1. 甲\n2. 乙\n3. 丙\n4. 丁' })).rejects.toThrow('"## 要你做的事" has 4 items, the limit is 3')
+        expect(t.service.get('default', task.id)!.run!.phase).toBe('delivering')
+        await t.runs.subtaskDone('default', task.id, { subtaskId: 'deliver-1', summary: '归档的记忆能恢复了，没推送。\n\n## 要你做的事\n1. 看分支，决定要不要合并。\n\n## 交付物\n- 报告：https://example.test/share/r/' + 'x'.repeat(800) + '\n\n## 详情\n### 关键数字\n- 恢复 12 条' })
         await t.settle()
         const reporting = t.service.get('default', task.id)!
         expect(reporting.run!.phase).toBe('reporting')
         expect(reporting.run!.report).toMatchObject({ conclusion: '归档的记忆能恢复了，没推送。', shareUrl: 'https://example.test/share/r/x' })
-        expect(t.reports.at(-1)).toContain('## 要你做的事\n1. 看分支，决定要不要合并。\n\n---\n\n## 附：Matemind 的核对')
+        expect(t.reports.at(-1)).toContain('## 要你做的事\n1. 看分支，决定要不要合并。')
+        expect(t.reports.at(-1)).toContain('<details><summary>Matemind 的核对：验收 3/3 达到，返工 1 次</summary>')
+        expect(t.reports.at(-1)).toContain('<details><summary>详情</summary>\n\n### 关键数字\n- 恢复 12 条\n\n</details>')
+        expect(reporting.run!.delivery!.details).toBe('### 关键数字\n- 恢复 12 条')
         expect(t.reports.at(-1)).toContain('返工 · 返工 1')
         expect(t.reports.at(-1)).not.toContain('负责人整理交付')
         expect(t.stopped).not.toContain(lead)
@@ -225,7 +238,7 @@ describe('task run after the guide step', () => {
         const second = t.sent.filter((m) => m.sessionId === lead).at(-1)!
         expect(second.text).toContain('subtask_id 填 "deliver-2"')
         expect(second.text).toContain('## 你上次交给用户的（这次要替换它）\n归档的记忆能恢复了，没推送。')
-        expect(second.text).toContain('「## 按你的意见改了」')
+        expect(second.text).toContain('「### 按你的意见改了」')
         expect(second.text).toContain('写了易读版：https://example.test/share/r/easy')
         await t.runs.subtaskDone('default', task.id, { subtaskId: 'deliver-2', summary: '按你的意见出了易读版。\n\n## 交付物\n- 易读版：https://example.test/share/r/easy' })
         await t.settle()
@@ -246,6 +259,72 @@ describe('task run after the guide step', () => {
         await t.runs.verdict('default', task.id, { approved: false, text: '还有一处没改' })
         await t.settle()
         expect(t.service.get('default', task.id)!.run!.phase).toBe('fixing')
+    })
+
+    it('a task an employee escalated sends its delivery back to the employee, at the report and at the acceptance', async () => {
+        const t = setup(dir)
+        t.addSession('emp-main', '/repo/员工-小鱼')
+        t.sessions.get('emp-main')!.employeeId = 'emp1'
+        const task = await t.service.create('default', { text: '跨仓库修日志格式', fromSessionId: 'emp-main' })
+        await t.settle()
+        t.service.submitDraft('default', task.id, { ...DRAFT, repoPath: '/repo' })
+        await t.service.confirm('default', task.id, { criteria: DRAFT.criteria.map((_c, i) => ({ id: `c${i + 1}`, kept: true })), answers: {} })
+        await t.settle()
+        await t.runs.submitPlan('default', task.id, { subtasks: [{ id: 'all', title: '全部', brief: '做完', criteria: ['c1', 'c2', 'c3'] }] })
+        await t.settle()
+        await t.runs.subtaskDone('default', task.id, { subtaskId: 'all', summary: '做完了' })
+        await t.settle()
+        await t.runs.integrated('default', task.id, { branch: `task/${task.id}`, worktreePath: `/repo-worktrees/task-${task.id}`, summary: '无冲突' })
+        await t.settle()
+        await t.runs.reviewSubmitted('default', task.id, { results: [
+            { criterionId: 'c1', status: 'met', evidence: 'ok' },
+            { criterionId: 'c2', status: 'met', evidence: 'ok' },
+            { criterionId: 'c3', status: 'met', evidence: 'ok' }
+        ] })
+        await t.settle()
+        expect(t.wakes).toEqual([])
+        await t.runs.subtaskDone('default', task.id, { subtaskId: 'deliver-1', summary: '跨仓库的修复做完了。' })
+        await t.settle()
+        // The delivery summary goes to the employee's main session, marked as Matemind's own message.
+        expect(t.wakes).toHaveLength(1)
+        expect(t.wakes[0]!.employeeId).toBe('emp1')
+        expect(t.wakes[0]!.text).toContain('[Matemind 任务交付]')
+        expect(t.wakes[0]!.text).toContain('跨仓库的修复做完了。')
+        expect(t.wakes[0]!.text).toContain('https://example.test/share/r/x')
+        await t.runs.verdict('default', task.id, { approved: true })
+        await t.settle()
+        expect(t.wakes).toHaveLength(2)
+        expect(t.wakes[1]!.text).toContain('验收通过')
+    })
+
+    it('an employee task asks the employee main session first; only that session may answer, and its answer is no precedent', async () => {
+        const t = setup(dir)
+        t.addSession('emp-main', '/repo/员工-小鱼')
+        t.sessions.get('emp-main')!.employeeId = 'emp1'
+        const task = await t.service.create('default', { text: '跨仓库修日志格式', fromSessionId: 'emp-main' })
+        await t.settle()
+        t.service.submitDraft('default', task.id, { ...DRAFT, repoPath: '/repo' })
+        await t.service.confirm('default', task.id, { criteria: DRAFT.criteria.map((_c, i) => ({ id: `c${i + 1}`, kept: true })), answers: {} })
+        await t.settle()
+        await t.runs.submitPlan('default', task.id, { subtasks: [{ id: 'all', title: '全部', brief: '做完', criteria: ['c1', 'c2', 'c3'] }] })
+        await t.settle()
+        expect(t.notices.at(-1)?.text).toContain('拆成了 1 个子任务')
+        const worker = t.service.get('default', task.id)!.run!.subtasks[0]!.sessionId!
+        const pushesBefore = t.pushes.length
+
+        const asked = await t.runs.askDecision('default', task.id, { question: '日志用哪种格式', options: [{ label: 'JSON' }, { label: '纯文本' }], sessionId: worker })
+        expect(asked.message).toContain("employee's main session first")
+        expect(t.pushes.length).toBe(pushesBefore)
+        expect(t.wakes.at(-1)).toMatchObject({ employeeId: 'emp1', source: 'task-decision' })
+        expect(t.wakes.at(-1)!.text).toContain('task_decision_answer')
+        const decision = t.service.get('default', task.id)!.run!.decisions[0]!
+
+        await expect(t.runs.answerDecisionAsEmployee('default', task.id, decision.id, { label: 'JSON', sessionId: worker })).rejects.toThrow(TaskError)
+        await t.runs.answerDecisionAsEmployee('default', task.id, decision.id, { label: 'JSON', reason: '其他服务都用 JSON', sessionId: 'emp-main' })
+        expect(t.service.get('default', task.id)!.run!.decisions[0]!.answer).toMatchObject({ label: 'JSON', by: 'employee' })
+        expect(t.sent.at(-1)).toEqual({ sessionId: worker, text: `[MATEMIND_TASK_WORK] 任务 ${task.id}：「日志用哪种格式」员工主会话定了：JSON。按这个继续。` })
+        expect(t.lines.some((line) => line.text.includes('员工「小鱼」定了'))).toBe(true)
+        expect(t.store.memories.list('default').some((m) => m.source === 'decision')).toBe(false)
     })
 
     it('asks the user mid-way, writes the answer as an experience, and answers the same question by precedent next time', async () => {

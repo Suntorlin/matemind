@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiClient, ApiError } from '@/api/client'
+import { clearPersistedQueries } from '@/lib/query-cache-persist'
 import type { AuthResponse } from '@/types/api'
 
 export type AuthSource =
@@ -111,6 +112,18 @@ function clearCachedAuth(baseUrl: string): void {
     } catch {
         // Ignore storage errors
     }
+    clearPersistedQueries(baseUrl)
+}
+
+export function readBootCachedToken(baseUrl: string): string | null {
+    if (typeof window === 'undefined') return null
+    try {
+        const storedToken = localStorage.getItem(`matemind_access_token::${baseUrl}`)
+        if (!storedToken) return null
+        return readCachedAuth(baseUrl, { type: 'accessToken', token: storedToken })?.token ?? null
+    } catch {
+        return null
+    }
 }
 
 export function useAuth(authSource: AuthSource | null, baseUrl: string): {
@@ -123,8 +136,9 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
     requiresLogin: boolean
     bind: (accessToken: string) => Promise<void>
 } {
-    const [token, setToken] = useState<string | null>(null)
-    const [user, setUser] = useState<AuthResponse['user'] | null>(null)
+    const initialCached = authSource ? readCachedAuth(baseUrl, authSource) : null
+    const [token, setToken] = useState<string | null>(() => initialCached?.token ?? null)
+    const [user, setUser] = useState<AuthResponse['user'] | null>(() => initialCached?.user ?? null)
     const [isLoading, setIsLoading] = useState<boolean>(false)
     const [error, setError] = useState<string | null>(null)
     const [needsBinding, setNeedsBinding] = useState<boolean>(false)

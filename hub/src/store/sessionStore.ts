@@ -7,8 +7,10 @@ import {
     getOrCreateSession,
     getSession,
     getSessionByNamespace,
+    getSessionIdsForEmployee,
     getSessions,
     getSessionsByNamespace,
+    listSessionPathsByNamespace,
     setSessionPreviewUrl,
     setSessionTeamState,
     setSessionTodos,
@@ -76,6 +78,14 @@ export class SessionStore {
 
     getSessionsByNamespace(namespace: string): StoredSession[] {
         return getSessionsByNamespace(this.db, namespace)
+    }
+
+    listSessionPathsByNamespace(namespace: string): string[] {
+        return listSessionPathsByNamespace(this.db, namespace)
+    }
+
+    idsForEmployee(namespace: string, employeeId: string): string[] {
+        return getSessionIdsForEmployee(this.db, namespace, employeeId)
     }
 
     deleteSession(id: string, namespace: string): boolean {

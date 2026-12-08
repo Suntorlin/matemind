@@ -76,7 +76,11 @@ export function createTaskRoutes(getSyncEngine: () => SyncEngine | null): Hono<W
         const tasks = withTasks(c)
         if (tasks instanceof Response) return tasks
         const tag = c.req.query('tag')?.trim().toLowerCase() || undefined
-        return c.json({ tasks: tasks.list(c.get('namespace'), tag) })
+        const view = c.req.query('view')
+        const list = view === 'summary'
+            ? tasks.listSummary(c.get('namespace'), tag)
+            : tasks.list(c.get('namespace'), tag)
+        return c.json({ tasks: list })
     })
 
     app.post('/tasks', async (c) => {
@@ -192,6 +196,7 @@ export function createTaskRoutes(getSyncEngine: () => SyncEngine | null): Hono<W
         await runs.answerDecision(ns, id, c.req.param('decisionId') ?? '', parsed.data.label)
         return { task: getSyncEngine()!.getTaskService().get(ns, id) }
     })
+    runRoute('/tasks/:id/decisions/:decisionId/employee', (runs, ns, id, body, c) => runs.answerDecisionAsEmployee(ns, id, c.req.param('decisionId') ?? '', body))
     runRoute('/tasks/:id/decisions/:decisionId/ask', async (runs, ns, id, body, c) => {
         const parsed = askBackSchema.safeParse(body)
         if (!parsed.success) throw new TaskError('Invalid body: text is required')

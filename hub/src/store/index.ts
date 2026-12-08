@@ -15,6 +15,10 @@ import { ReportStore } from './reportStore'
 import { ReviewLoopStore } from './reviewLoopStore'
 import { MemoryStore } from './memoryStore'
 import { MEMORY_ADDED_COLUMNS, MEMORY_SCHEMA_SQL } from './memories'
+import { EmployeeStore } from './employeeStore'
+import { EMPLOYEE_SCHEMA_SQL } from './employees'
+import { GUARD_SCHEMA_SQL, GuardStore } from './guardStore'
+import { HANDOFF_SCHEMA_SQL, HandoffExportStore } from './handoffExportStore'
 import { MessageClassStore } from './messageClassStore'
 import { ScheduleStore } from './scheduleStore'
 import { TaskEventStore } from './taskEventStore'
@@ -39,12 +43,20 @@ export type {
     StoredReport,
     StoredReportAsset,
     StoredReportShare,
+    StoredGalleryEntry,
     StoredReviewLoop,
     StoredReviewLoopStatus,
     StoredReviewLoopUserPreference,
     StoredReviewRound,
     StoredReviewRoundStatus,
+    StoredEmployee,
+    StoredEmployeeInboxItem,
+    StoredEmployeeIssue,
+    StoredEmployeeMemoryView,
+    StoredEmployeeSession,
     StoredSession,
+    StoredSessionGuard,
+    StoredHandoffExport,
     StoredUser,
     VersionedUpdateResult
 } from './types'
@@ -60,10 +72,14 @@ export { GroupStore } from './groupStore'
 export { ReportStore } from './reportStore'
 export { ReviewLoopStore } from './reviewLoopStore'
 export { MemoryStore } from './memoryStore'
+export { GuardStore } from './guardStore'
+export { HandoffExportStore } from './handoffExportStore'
+export { EmployeeStore } from './employeeStore'
 
-const SCHEMA_VERSION: number = 14
+const SCHEMA_VERSION: number = 19
 const REQUIRED_TABLES = [
     'sessions',
+    'employee_inbox',
     'machines',
     'messages',
     'conversation_turns',
@@ -92,7 +108,15 @@ const REQUIRED_TABLES = [
     'message_classes',
     'scheduled_tasks',
     'scheduled_task_runs',
-    'report_pages'
+    'report_pages',
+    'report_gallery',
+    'session_guards',
+    'handoff_exports',
+    'employees',
+    'employee_issues',
+    'employee_memory_views',
+    'employee_reviews',
+    'employee_sessions'
 ] as const
 
 export class Store {
@@ -114,6 +138,9 @@ export class Store {
     readonly taskEvents: TaskEventStore
     readonly messageClasses: MessageClassStore
     readonly schedules: ScheduleStore
+    readonly guards: GuardStore
+    readonly handoffs: HandoffExportStore
+    readonly employees: EmployeeStore
 
     constructor(dbPath: string) {
         this.dbPath = dbPath
@@ -165,6 +192,9 @@ export class Store {
         this.taskEvents = new TaskEventStore(this.db)
         this.messageClasses = new MessageClassStore(this.db)
         this.schedules = new ScheduleStore(this.db)
+        this.guards = new GuardStore(this.db)
+        this.handoffs = new HandoffExportStore(this.db)
+        this.employees = new EmployeeStore(this.db)
     }
 
     getDatabasePath(): string {
@@ -286,6 +316,41 @@ export class Store {
         if (currentVersion === 13 && SCHEMA_VERSION >= 14) {
             this.migrateFromV13ToV14()
             this.setUserVersion(14)
+            this.migrateSchema()
+            return
+        }
+
+        if (currentVersion === 14 && SCHEMA_VERSION >= 15) {
+            this.migrateFromV14ToV15()
+            this.setUserVersion(15)
+            this.migrateSchema()
+            return
+        }
+
+        if (currentVersion === 15 && SCHEMA_VERSION >= 16) {
+            this.migrateFromV15ToV16()
+            this.setUserVersion(16)
+            this.migrateSchema()
+            return
+        }
+
+        if (currentVersion === 16 && SCHEMA_VERSION >= 17) {
+            this.migrateFromV16ToV17()
+            this.setUserVersion(17)
+            this.migrateSchema()
+            return
+        }
+
+        if (currentVersion === 17 && SCHEMA_VERSION >= 18) {
+            this.migrateFromV17ToV18()
+            this.setUserVersion(18)
+            this.migrateSchema()
+            return
+        }
+
+        if (currentVersion === 18 && SCHEMA_VERSION >= 19) {
+            this.migrateFromV18ToV19()
+            this.setUserVersion(19)
             this.migrateSchema()
             return
         }
@@ -615,6 +680,7 @@ export class Store {
                 user_preference TEXT NOT NULL DEFAULT 'auto',
                 current_round INTEGER NOT NULL DEFAULT 0,
                 max_rounds INTEGER NOT NULL DEFAULT 10,
+                employee_id TEXT,
                 created_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL,
                 FOREIGN KEY (worker_session_id) REFERENCES sessions(id) ON DELETE CASCADE,
@@ -679,6 +745,20 @@ export class Store {
                 FOREIGN KEY (report_id) REFERENCES reports(id) ON DELETE CASCADE
             );
 
+            -- A report on show in the gallery. expires_at null = shown until removed; a starred report never
+            -- expires. While on show, the report's share links keep opening past their own expiry.
+            -- Added without a schema version bump, like report_pages.
+            CREATE TABLE IF NOT EXISTS report_gallery (
+                report_id TEXT PRIMARY KEY,
+                namespace TEXT NOT NULL DEFAULT 'default',
+                added_at INTEGER NOT NULL,
+                expires_at INTEGER,
+                starred_at INTEGER,
+                FOREIGN KEY (report_id) REFERENCES reports(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_report_gallery_namespace
+                ON report_gallery(namespace, added_at DESC);
+
             -- Scheduled tasks. Added without a schema version bump, like task_events.
             CREATE TABLE IF NOT EXISTS scheduled_tasks (
                 id TEXT PRIMARY KEY,
@@ -695,6 +775,8 @@ export class Store {
                 account_id TEXT,
                 worktree INTEGER NOT NULL DEFAULT 0,
                 max_minutes INTEGER NOT NULL DEFAULT 90,
+                employee_id TEXT,
+                session_target TEXT NOT NULL DEFAULT 'isolated',
                 spec TEXT NOT NULL,
                 timezone TEXT NOT NULL,
                 enabled INTEGER NOT NULL DEFAULT 1,
@@ -735,6 +817,9 @@ export class Store {
                 ON scheduled_task_runs(status);
         `)
         this.db.exec(MEMORY_SCHEMA_SQL)
+        this.db.exec(GUARD_SCHEMA_SQL)
+        this.db.exec(HANDOFF_SCHEMA_SQL)
+        this.db.exec(EMPLOYEE_SCHEMA_SQL)
     }
 
     private migrateLegacySchemaIfNeeded(): void {
@@ -1242,6 +1327,72 @@ export class Store {
         }
     }
 
+    private migrateFromV14ToV15(): void {
+        try {
+            this.db.exec('BEGIN')
+            this.db.exec(GUARD_SCHEMA_SQL)
+            this.db.exec('COMMIT')
+        } catch (error) {
+            this.db.exec('ROLLBACK')
+            const message = error instanceof Error ? error.message : String(error)
+            throw new Error(`SQLite schema migration v14->v15 failed: ${message}`)
+        }
+    }
+
+    private migrateFromV15ToV16(): void {
+        try {
+            this.db.exec('BEGIN')
+            this.db.exec(HANDOFF_SCHEMA_SQL)
+            this.db.exec('COMMIT')
+        } catch (error) {
+            this.db.exec('ROLLBACK')
+            const message = error instanceof Error ? error.message : String(error)
+            throw new Error(`SQLite schema migration v15->v16 failed: ${message}`)
+        }
+    }
+
+    /** Employee tables; the new memories columns come from ensureMemoryColumnsPresent, which runs on every startup. */
+    private migrateFromV16ToV17(): void {
+        try {
+            this.db.exec('BEGIN')
+            this.db.exec(EMPLOYEE_SCHEMA_SQL)
+            this.db.exec('COMMIT')
+        } catch (error) {
+            this.db.exec('ROLLBACK')
+            const message = error instanceof Error ? error.message : String(error)
+            throw new Error(`SQLite schema migration v16->v17 failed: ${message}`)
+        }
+    }
+
+    /** Scheduled tasks can belong to an employee and pick where their runs go. */
+    private migrateFromV17ToV18(): void {
+        try {
+            this.db.exec('BEGIN')
+            const columns = new Set((this.db.prepare('PRAGMA table_info(scheduled_tasks)').all() as Array<{ name: string }>).map((row) => row.name))
+            if (!columns.has('employee_id')) this.db.exec('ALTER TABLE scheduled_tasks ADD COLUMN employee_id TEXT')
+            if (!columns.has('session_target')) this.db.exec("ALTER TABLE scheduled_tasks ADD COLUMN session_target TEXT NOT NULL DEFAULT 'isolated'")
+            this.db.exec('COMMIT')
+        } catch (error) {
+            this.db.exec('ROLLBACK')
+            const message = error instanceof Error ? error.message : String(error)
+            throw new Error(`SQLite schema migration v17->v18 failed: ${message}`)
+        }
+    }
+
+    /** Review loops remember the employee whose work they review; the weekly review table arrives via REQUIRED_TABLES. */
+    private migrateFromV18ToV19(): void {
+        try {
+            this.db.exec('BEGIN')
+            const columns = new Set((this.db.prepare('PRAGMA table_info(review_loops)').all() as Array<{ name: string }>).map((row) => row.name))
+            if (!columns.has('employee_id')) this.db.exec('ALTER TABLE review_loops ADD COLUMN employee_id TEXT')
+            this.db.exec('COMMIT')
+        } catch (error) {
+            this.db.exec('ROLLBACK')
+            const message = error instanceof Error ? error.message : String(error)
+            throw new Error(`SQLite schema migration v18->v19 failed: ${message}`)
+        }
+    }
+
     private getSessionColumnNames(): Set<string> {
         const rows = this.db.prepare('PRAGMA table_info(sessions)').all() as Array<{ name: string }>
         return new Set(rows.map((row) => row.name))
@@ -1329,6 +1480,7 @@ export class Store {
             ['repo_path', 'TEXT'],
             ['machine_id', 'TEXT'],
             ['lead_session_id', 'TEXT'],
+            ['employee_id', 'TEXT'],
             ['completed_at', 'INTEGER'],
             ['archived_at', 'INTEGER']
         ]

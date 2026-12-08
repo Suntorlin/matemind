@@ -1,111 +1,125 @@
-import { Button } from "@/components/ui/button";
 import { Github, Menu, X } from "lucide-react";
 import { useState } from "react";
 import { Link } from "wouter";
-import { ModeToggle } from "./ModeToggle";
 import { LanguageToggle } from "./LanguageToggle";
 import { useTranslation } from "react-i18next";
+
+export const GITHUB_URL = "https://github.com/Suntorlin/matemind";
+
+function Logo() {
+  return (
+    <span className="flex items-center gap-2">
+      <span
+        aria-hidden="true"
+        className="grid h-8 w-8 place-items-center rounded-sm bg-primary text-callout font-medium text-primary-foreground"
+      >
+        M
+      </span>
+      <span className="text-body font-medium">Matemind</span>
+    </span>
+  );
+}
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const { t } = useTranslation();
 
   return (
-    <div className="min-h-screen flex flex-col bg-background font-sans selection:bg-primary selection:text-primary-foreground">
-      {/* Header */}
-      <header className="sticky top-0 z-50 w-full border-b-2 border-border bg-background/70 backdrop-blur-xl supports-[backdrop-filter]:bg-background/60">
+    <div className="min-h-screen flex flex-col bg-background">
+      {/* Header — functional glass layer: canvas 90% + blur 40, content fades under the bottom edge */}
+      <header className="s-glass-bar sticky top-0 z-50 w-full">
         <div className="container flex h-16 items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Link href="/" className="flex items-center gap-2 group">
-              <div className="h-8 w-8 rounded-lg bg-primary flex items-center justify-center border-2 border-border shadow-hard-sm group-hover:translate-y-0.5 group-hover:shadow-none transition-all">
-                <span className="text-primary-foreground font-bold text-lg">M</span>
-              </div>
-              <span className="font-bold text-xl tracking-tight">Matemind</span>
-            </Link>
-          </div>
+          <Link href="/" className="flex min-h-11 items-center rounded-sm" aria-label="Matemind">
+            <Logo />
+          </Link>
 
-          {/* Desktop Nav */}
-          <nav className="hidden md:flex items-center gap-6">
-            <div className="flex items-center gap-4">
-              <LanguageToggle />
-              <ModeToggle />
-              <a href="https://github.com/matemind/matemind" target="_blank" rel="noreferrer" className="text-muted-foreground hover:text-foreground transition-colors">
-                <Github className="h-5 w-5" />
-              </a>
-              <Button className="font-bold shadow-hard hover:translate-y-0.5 hover:shadow-none transition-all border-2 border-border" asChild>
-                <a href="/docs/">{t('nav.getStarted')}</a>
-              </Button>
-            </div>
+          {/* Desktop nav */}
+          <nav className="hidden md:flex items-center gap-2">
+            <LanguageToggle />
+            <a
+              href={GITHUB_URL}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={t("nav.github")}
+              title={t("nav.github")}
+              className="s-icon-btn"
+            >
+              <Github className="h-5 w-5" aria-hidden="true" />
+            </a>
+            <a href="/docs/" className="s-btn s-btn--secondary ml-2">
+              {t("nav.getStarted")}
+            </a>
           </nav>
 
-          {/* Mobile Menu Toggle */}
-          <div className="flex items-center gap-4 md:hidden">
+          {/* Mobile */}
+          <div className="flex items-center gap-1 md:hidden">
             <LanguageToggle />
-            <ModeToggle />
-            <button className="p-2" onClick={() => setIsMenuOpen(!isMenuOpen)}>
-              {isMenuOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
+            <button
+              type="button"
+              className="s-icon-btn"
+              onClick={() => setIsMenuOpen(!isMenuOpen)}
+              aria-label={isMenuOpen ? t("nav.closeMenu") : t("nav.menu")}
+              aria-expanded={isMenuOpen}
+              aria-controls="mobile-menu"
+            >
+              {isMenuOpen ? <X className="h-6 w-6" aria-hidden="true" /> : <Menu className="h-6 w-6" aria-hidden="true" />}
             </button>
           </div>
         </div>
 
-        {/* Mobile Nav */}
+        {/* Mobile menu */}
         {isMenuOpen && (
-          <div className="md:hidden border-b-2 border-border bg-background p-4">
-            <nav className="flex flex-col gap-4">
-              <div className="flex flex-col gap-2">
-                <Button className="w-full font-bold shadow-hard border-2 border-border" asChild>
-                  <a href="/docs/">{t('nav.getStarted')}</a>
-                </Button>
-                <a href="https://github.com/matemind/matemind" target="_blank" rel="noreferrer" className="flex items-center justify-center gap-2 text-sm font-medium p-2 hover:bg-muted rounded-md">
-                  <Github className="h-4 w-4" /> {t('nav.viewOnGithub')}
-                </a>
-              </div>
-            </nav>
-          </div>
+          <nav id="mobile-menu" className="container md:hidden pb-4">
+            <div className="flex flex-col gap-2">
+              <a href="/docs/" className="s-btn s-btn--secondary w-full">
+                {t("nav.getStarted")}
+              </a>
+              <a href={GITHUB_URL} target="_blank" rel="noreferrer" className="s-btn s-btn--ghost w-full">
+                <Github className="h-5 w-5" aria-hidden="true" /> {t("nav.viewOnGithub")}
+              </a>
+            </div>
+          </nav>
         )}
       </header>
 
-      {/* Main Content */}
-      <main className="flex-1">
-        {children}
-      </main>
+      <main className="flex-1">{children}</main>
 
       {/* Footer */}
-      <footer className="border-t-2 border-border bg-muted/30 py-12">
+      <footer className="border-t border-border py-12">
         <div className="container">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
-            <div className="col-span-1 md:col-span-2">
-              <div className="flex items-center gap-2 mb-4">
-                <div className="h-8 w-8 rounded-lg bg-primary flex items-center justify-center border-2 border-border shadow-hard-sm">
-                  <span className="text-primary-foreground font-bold text-lg">M</span>
-                </div>
-                <span className="font-bold text-xl tracking-tight">Matemind</span>
+          <div className="grid grid-cols-1 gap-8 md:grid-cols-4">
+            <div className="md:col-span-2">
+              <div className="mb-4">
+                <Logo />
               </div>
-              <p className="text-muted-foreground text-sm max-w-xs leading-relaxed" dangerouslySetInnerHTML={{ __html: t('footer.desc') }} />
+              <p
+                className="max-w-xs text-body-sm text-muted-foreground"
+                dangerouslySetInnerHTML={{ __html: t("footer.desc") }}
+              />
             </div>
-            
+
             <div>
-              <h3 className="font-bold mb-4">{t('footer.product')}</h3>
-              <ul className="space-y-2 text-sm text-muted-foreground">
-                <li><a href="#features" className="hover:text-foreground transition-colors">{t('nav.features')}</a></li>
-                <li><a href="#how-it-works" className="hover:text-foreground transition-colors">{t('nav.howItWorks')}</a></li>
-                <li><a href="#installation" className="hover:text-foreground transition-colors">{t('nav.installation')}</a></li>
+              <h3 className="mb-2 text-body-sm font-medium">{t("footer.product")}</h3>
+              <ul className="text-body-sm text-muted-foreground">
+                <li><a href="#features" className="inline-flex min-h-11 min-w-11 items-center hover:text-foreground">{t("nav.features")}</a></li>
+                <li><a href="#how-it-works" className="inline-flex min-h-11 min-w-11 items-center hover:text-foreground">{t("nav.howItWorks")}</a></li>
+                <li><a href="#installation" className="inline-flex min-h-11 min-w-11 items-center hover:text-foreground">{t("nav.installation")}</a></li>
               </ul>
             </div>
 
             <div>
-              <h3 className="font-bold mb-4">{t('footer.community')}</h3>
-              <ul className="space-y-2 text-sm text-muted-foreground">
-                <li><a href="https://github.com/matemind/matemind" target="_blank" rel="noreferrer" className="hover:text-foreground transition-colors">GitHub</a></li>
-                <li><a href="https://github.com/matemind/matemind/issues" target="_blank" rel="noreferrer" className="hover:text-foreground transition-colors">Issues</a></li>
-                <li><a href="/docs/" className="hover:text-foreground transition-colors">Docs</a></li>
+              <h3 className="mb-2 text-body-sm font-medium">{t("footer.community")}</h3>
+              <ul className="text-body-sm text-muted-foreground">
+                <li><a href={GITHUB_URL} target="_blank" rel="noreferrer" className="inline-flex min-h-11 min-w-11 items-center hover:text-foreground">GitHub</a></li>
+                <li><a href={`${GITHUB_URL}/issues`} target="_blank" rel="noreferrer" className="inline-flex min-h-11 min-w-11 items-center hover:text-foreground">Issues</a></li>
+                <li><a href="/docs/" className="inline-flex min-h-11 min-w-11 items-center hover:text-foreground">Docs</a></li>
               </ul>
             </div>
           </div>
-          
-          <div className="mt-12 pt-8 border-t-2 border-border flex flex-col md:flex-row justify-between items-center gap-4 text-sm text-muted-foreground">
-            <p>{t('footer.copyright', { year: new Date().getFullYear() })}</p>
-            <p dangerouslySetInnerHTML={{ __html: t('footer.designedWith') }} />
+
+          <div className="mt-12 flex flex-col gap-4 border-t border-border pt-8 text-footnote text-muted-foreground md:flex-row md:items-center md:justify-between">
+            <p>{t("footer.copyright", { year: new Date().getFullYear() })}</p>
+            <p dangerouslySetInnerHTML={{ __html: t("footer.designedWith") }} />
           </div>
         </div>
       </footer>

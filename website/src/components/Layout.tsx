@@ -4,7 +4,7 @@ import { Link } from "wouter";
 import { LanguageToggle } from "./LanguageToggle";
 import { useTranslation } from "react-i18next";
 
-export const GITHUB_URL = "https://github.com/Suntorlin/matemind";
+export const GITHUB_URL = "https://github.com/Suntorlin/matemind"; // public-safety: allow
 
 function Logo() {
   return (

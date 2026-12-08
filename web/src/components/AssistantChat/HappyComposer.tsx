@@ -1311,7 +1311,7 @@ export function HappyComposer(props: {
                                     onKeyDown={handleKeyDown}
                                     onPaste={handlePaste}
                                     onFocus={() => setShowToolPanel(false)}
-                                    className={`w-full flex-1 resize-none bg-transparent text-headline leading-6 text-[var(--social-fg)] placeholder-[var(--social-fg-subtle)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${cliMode ? 'font-mono' : ''}`}
+                                    className={`-my-2.5 w-full flex-1 resize-none bg-transparent py-2.5 text-headline leading-6 text-[var(--social-fg)] placeholder-[var(--social-fg-subtle)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${cliMode ? 'font-mono' : ''}`}
                                 />
                                 {dictationButton('-my-1 -mr-2 ml-1 self-end')}
                             </div>

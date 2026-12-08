@@ -14,6 +14,7 @@ import { setChatZoomLevel, useChatZoomLevel } from '@/components/AssistantChat/c
 import { ZOOM_ALL, ZOOM_BRIEF, ZOOM_REPLY } from '@/components/AssistantChat/chatZoomText'
 import type { SemanticZoomController } from '@/vendor/semantic-zoom'
 import { IconButton } from '@/components/ui/IconButton'
+import { InfoTip } from '@/components/ui/InfoTip'
 import { SessionAvatar, getProjectName, getSessionProjectPath } from '@/components/mobile/SessionAvatar'
 import { DesktopPaneHeader } from '@/components/mobile/DesktopPaneHeader'
 import { QueueListIcon,
@@ -386,7 +387,7 @@ export function SessionHeader(props: {
             ) : null}
 
             {props.zoomController ? (
-                <SheetSection title={t('chat.zoom.label')}>
+                <SheetSection title={<span className="inline-flex items-center gap-2">{t('chat.zoom.label')}<InfoTip text={t('chat.zoom.hint')} /></span>}>
                     <SegmentedControl
                         framed={false}
                         label={t('chat.zoom.label')}
@@ -397,7 +398,6 @@ export function SessionHeader(props: {
                             if (props.zoomController) setChatZoomLevel(props.zoomController, Number(level))
                         }}
                     />
-                    <div className="px-4 pb-3 pt-1 text-caption text-[var(--social-fg-muted)]">{t('chat.zoom.hint')}</div>
                 </SheetSection>
             ) : null}
 

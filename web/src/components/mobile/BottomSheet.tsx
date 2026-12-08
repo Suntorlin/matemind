@@ -135,7 +135,7 @@ export function SheetNote(props: { children: ReactNode; tone?: 'error' }) {
 }
 
 /** Inset grouped list section (iOS Settings / WeChat 聊天信息 style). */
-export function SheetSection(props: { title?: string; children: ReactNode; className?: string }) {
+export function SheetSection(props: { title?: ReactNode; children: ReactNode; className?: string }) {
     return (
         <section className={cn('px-4 pb-3', props.className)}>
             {props.title ? (

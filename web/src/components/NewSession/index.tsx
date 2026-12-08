@@ -477,12 +477,13 @@ export function NewSession(props: {
     }
 
     const projectName = directory.trim() ? getProjectName(directory.trim()) : undefined
-    // What is folded behind "More options": say what is set there, or what lives there.
+    // What is folded behind "More options": say what is set there.
     const moreSummary = useMemo(() => {
         const parts: string[] = []
         if (sessionType === 'worktree') parts.push(t('newSession.type.worktree'))
         if (experimentalSettings.previewEnabled && previewUrlInput.trim()) parts.push(t('newSession.previewUrl'))
-        return parts.length > 0 ? parts.join(' · ') : t('newSession.moreHint')
+        // Nothing set: no line under the title (Spaces 13.5); the row title says what is behind it.
+        return parts.length > 0 ? parts.join(' · ') : undefined
     }, [sessionType, experimentalSettings.previewEnabled, previewUrlInput, t])
 
     return (

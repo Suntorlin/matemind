@@ -251,7 +251,6 @@ export default function SettingsPage() {
     const currentQueuePanelLabel = t(`settings.behavior.queueInlinePanel.${queueInlinePanelMode}`)
     const currentCodexSendModeLabel = t(`queue.mode.${codexSendModeDefault}`)
     const currentSessionReopenPositionLabel = t(`settings.behavior.sessionReopenPosition.${sessionReopenPosition}`)
-    const currentQueuePanelModeDescription = t(`settings.behavior.queueInlinePanel.${queueInlinePanelMode}.description`)
     const currentImageCompressionLevelLabel = t(
         `settings.behavior.imageCompression.level.${imageUploadCompressionLevel}`
     )
@@ -965,7 +964,7 @@ export default function SettingsPage() {
                             />
                             <SettingsSelectRow
                                 title={t('settings.behavior.queueInlinePanel')}
-                                subtitle={`${t('settings.behavior.queueInlinePanel.description')} · ${currentQueuePanelModeDescription}`}
+                                subtitle={t('settings.behavior.queueInlinePanel.description')}
                                 valueLabel={currentQueuePanelLabel}
                                 options={queuePanelOptions}
                                 value={queueInlinePanelMode}
@@ -1027,15 +1026,9 @@ export default function SettingsPage() {
                             />
                             <SettingsSwitchRow
                                 title={t('settings.behavior.enterBehavior')}
-                                subtitle={(
-                                    <>
-                                        {t('settings.behavior.enterBehavior.description')}
-                                        <br />
-                                        {enterBehavior === 'send'
-                                            ? t('settings.behavior.enterBehavior.send')
-                                            : t('settings.behavior.enterBehavior.newline')}
-                                    </>
-                                )}
+                                subtitle={`${t('settings.behavior.enterBehavior.description')} ${enterBehavior === 'send'
+                                    ? t('settings.behavior.enterBehavior.send')
+                                    : t('settings.behavior.enterBehavior.newline')}`}
                                 label={t('settings.behavior.enterBehavior')}
                                 checked={enterBehavior === 'newline'}
                                 onCheckedChange={(checked) => setEnterBehavior(checked ? 'newline' : 'send')}

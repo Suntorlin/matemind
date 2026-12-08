@@ -8,7 +8,8 @@ const badgeVariants = cva(
     {
         variants: {
             variant: {
-                default: 'bg-[var(--social-muted)] text-[var(--social-fg-muted)]',
+                // Primary ink: secondary text on the fill over the canvas is only 4.27:1.
+                default: 'bg-[var(--social-muted)] text-[var(--social-fg)]',
                 solid: 'bg-[var(--social-primary)] text-[var(--social-primary-fg)]',
                 info: 'bg-[var(--app-badge-info-bg)] text-[var(--app-badge-info-text)]',
                 warning: 'bg-[var(--app-badge-warning-bg)] text-[var(--app-badge-warning-text)]',

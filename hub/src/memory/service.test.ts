@@ -222,6 +222,13 @@ describe('MemoryService.propose', () => {
         expect(store.memories.get(first.memoryId!, 'default')?.status).toBe('candidate')
         expect(await propose('也许推送前先预热缓存会快一些')).toMatchObject({ action: 'reinforced', message: expect.stringContaining('交给你审批') })
         expect(store.memories.get(first.memoryId!, 'default')).toMatchObject({ status: 'pending', support: 3 })
+        // Housekeeping leaves an earned promotion alone: no pending → candidate → pending loop on every pass.
+        await service.maintain('default')
+        await service.maintain('default')
+        expect(store.memories.get(first.memoryId!, 'default')?.status).toBe('pending')
+        const promotedEvents = (store as unknown as { db: Database }).db
+            .prepare("SELECT COUNT(*) AS n FROM memory_events WHERE memory_id = ? AND action = 'promoted'").get(first.memoryId!) as { n: number }
+        expect(promotedEvents.n).toBeLessThanOrEqual(1)
         service.confirm('default', first.memoryId!)
 
         const lonely = await propose('也许 lint 在 Node 26 上更慢')
@@ -485,5 +492,21 @@ describe('MemoryService decisions and tags', () => {
         expect(old.tags).toEqual([])
         await service.maintain('default')
         expect(store.memories.get(old.id, 'default')?.tags).toEqual(['agent'])
+    })
+    it('drops the cached snapshot on a pin-only edit and after a housekeeping pass', async () => {
+        const store = new Store(':memory:')
+        const service = new MemoryService(store, { paths: () => ({ dataDir: dir, settingsFile: join(dir, 'settings-cache.json') }), onChange: () => {}, fetchFn: fakeJev([]) })
+        const made = await service.propose({ namespace: 'default', text: '构建前先清 dist 目录', said: true, source: 'propose', sourceLabel: null, sessionId: null, project: 'matemind' })
+        const id = made.memoryId!
+        expect((await service.snapshot('default')).memories.find((m) => m.id === id)?.pinned).toBe(false)
+
+        service.edit('default', id, { pinned: true })
+        expect((await service.snapshot('default')).memories.find((m) => m.id === id)?.pinned).toBe(true)
+
+        // A write that bypasses the service shows up after the next pass, not 15 s later.
+        store.memories.update(id, 'default', { text: '构建前先清空 dist 目录' })
+        await service.maintain('default')
+        expect((await service.snapshot('default')).memories.find((m) => m.id === id)?.text).toBe('构建前先清空 dist 目录')
+        ;(store as unknown as { db: Database }).db.close()
     })
 })

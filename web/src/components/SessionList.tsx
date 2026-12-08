@@ -10,6 +10,7 @@ import {
     type PointerEvent as ReactPointerEvent,
     type TouchEvent as ReactTouchEvent
 } from 'react'
+import { FitText } from '@/components/ui/FitText'
 import { useUnreadSessions } from '@/lib/unread-sessions'
 import { DndContext, MouseSensor, TouchSensor, useSensor, useSensors } from '@dnd-kit/core'
 import type { DragEndEvent } from '@dnd-kit/core'
@@ -20,7 +21,7 @@ import type { SessionSummary, TaskView } from '@/types/api'
 import type { ApiClient } from '@/api/client'
 import { useLongPress } from '@/hooks/useLongPress'
 import { cn } from '@/lib/utils'
-import { FEED_ROW_CLASS } from '@/components/ui/ListRow'
+import { FeedRow } from '@/components/ui/FeedRow'
 import { usePlatform } from '@/hooks/usePlatform'
 import { useSessionActions } from '@/hooks/mutations/useSessionActions'
 import { SessionActionMenu } from '@/components/SessionActionMenu'
@@ -30,8 +31,7 @@ import { SessionTagsDialog } from '@/components/SessionTagsDialog'
 import { SessionTaskSheet } from '@/components/SessionTaskSheet'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { IconButton } from '@/components/ui/IconButton'
-import { BulbIcon, DisclosureIcon, GripIcon, PlusIcon } from '@/components/mobile/icons'
-import { useArchiveConfirmation } from '@/hooks/useArchiveConfirmation'
+import { BulbIcon, DisclosureIcon, GripIcon, PlusIcon, ShieldAlertIcon } from '@/components/mobile/icons'
 import { useProjectOfflineDirectories } from '@/hooks/useProjectOfflineDirectories'
 import { useProjectQuickCreate } from '@/hooks/useProjectQuickCreate'
 import { useSessionQuickArchive } from '@/hooks/useSessionQuickArchive'
@@ -53,12 +53,35 @@ import { getSessionTitle } from '@/lib/session-title'
 import { useTranslation } from '@/lib/use-translation'
 import type { SessionListDensity } from '@/hooks/useSessionListDensity'
 import { SessionAvatar, getProjectName, getSessionProjectPath } from '@/components/mobile/SessionAvatar'
+import { useEmployees } from '@/hooks/queries/useEmployees'
+import { tagLabel } from '@/lib/employee-tags'
+import type { Employee } from '@/types/api'
 import { getSnoozeUntil, getUserTags, isSessionPinned, isSessionSnoozed, withUserTags } from '@/lib/session-pins'
 import { formatSnoozeStatus } from '@/lib/session-snooze'
 import { SessionSnoozeDialog } from '@/components/SessionSnoozeDialog'
 import { useSessionPin, useSessionSnooze, useSessionTaskLink } from '@/hooks/mutations/useSessionPin'
+import { useQueryClient } from '@tanstack/react-query'
 import { useTasks } from '@/hooks/queries/useTasks'
 import { isTaskOpen, taskIdsOfSession } from '@/lib/tasks'
+import { preloadSession } from '@/lib/route-preload'
+import { useChatViewMode } from '@/hooks/useChatViewMode'
+import { useNavigate } from '@tanstack/react-router'
+import {
+    attentionFirst,
+    bareTitle,
+    familyOnline,
+    familyRows,
+    canExpandFamily,
+    foldEmployeeSessions,
+    isFamilyExpanded,
+    loadFoldState,
+    persistFoldState,
+    type EmployeeFamily,
+    type FamilyRow,
+    type FoldChild,
+    type FoldSection,
+    type FoldStateMap
+} from '@/lib/employee-fold'
 
 type SessionGroup = {
     directory: string
@@ -95,6 +118,26 @@ type SessionListRow =
         session: SessionSummary
         forceOffline: boolean
         snoozed?: boolean
+        /** Set on an employee's parent row: the sub-sessions folded under it. */
+        family?: EmployeeFamily
+        familyExpanded?: boolean
+    }
+    | {
+        type: 'family-section'
+        family: EmployeeFamily
+        section: FoldSection
+        open: boolean
+    }
+    | {
+        type: 'family-child'
+        family: EmployeeFamily
+        child: FoldChild
+        bubble: boolean
+    }
+    | {
+        type: 'family-history'
+        family: EmployeeFamily
+        count: number
     }
 
 export type NewSessionPreset = {
@@ -111,7 +154,10 @@ function getGroupDisplayName(directory: string): string {
     return `${parts[parts.length - 2]}/${parts[parts.length - 1]}`
 }
 
-function groupSessionsByDirectory(sessions: SessionSummary[]): SessionGroup[] {
+function groupSessionsByDirectory(
+    sessions: SessionSummary[],
+    isOnline: (session: SessionSummary) => boolean = (session) => session.active
+): SessionGroup[] {
     const groups = new Map<string, SessionSummary[]>()
 
     sessions.forEach(session => {
@@ -128,7 +174,7 @@ function groupSessionsByDirectory(sessions: SessionSummary[]): SessionGroup[] {
                 if (a.createdAt !== b.createdAt) return b.createdAt - a.createdAt
                 return a.id.localeCompare(b.id)
             })
-            const hasActiveSession = groupSessions.some(s => s.active)
+            const hasActiveSession = groupSessions.some(isOnline)
             const displayName = getGroupDisplayName(directory)
 
             return { directory, displayName, sessions: sortedSessions, hasActiveSession }
@@ -161,7 +207,10 @@ function flattenSessionRows(
     isGroupCollapsed: (group: SessionGroup) => boolean,
     isOfflineCollapsed: (directory: string) => boolean,
     isProjectForcedOffline: (group: SessionGroup) => boolean,
-    areOfflineProjectsCollapsed: boolean
+    areOfflineProjectsCollapsed: boolean,
+    isOnline: (session: SessionSummary) => boolean = (session) => session.active,
+    /** The rows of the parent row itself and what folds under it; plain sessions get one row. */
+    sessionRows: (session: SessionSummary, forceOffline: boolean) => SessionListRow[] = (session, forceOffline) => [{ type: 'session', session, forceOffline }]
 ): SessionListRow[] {
     const rows: SessionListRow[] = []
     const activeGroups = groups.filter((group) => !isProjectForcedOffline(group))
@@ -173,15 +222,11 @@ function flattenSessionRows(
             rows.push({ type: 'group', group, isProjectOffline: forcedOffline, isCollapsed: collapsed })
             if (collapsed) continue
 
-            const onlineSessions = forcedOffline ? [] : group.sessions.filter((session) => session.active)
-            const offlineSessions = forcedOffline ? group.sessions : group.sessions.filter((session) => !session.active)
+            const onlineSessions = forcedOffline ? [] : group.sessions.filter(isOnline)
+            const offlineSessions = forcedOffline ? group.sessions : group.sessions.filter((session) => !isOnline(session))
 
             for (const session of onlineSessions) {
-                rows.push({
-                    type: 'session',
-                    session,
-                    forceOffline: false
-                })
+                rows.push(...sessionRows(session, false))
             }
 
             if (offlineSessions.length === 0) {
@@ -192,11 +237,7 @@ function flattenSessionRows(
             // instead of requiring an extra "OFFLINE" expand step.
             if (onlineSessions.length === 0) {
                 for (const session of offlineSessions) {
-                    rows.push({
-                        type: 'session',
-                        session,
-                        forceOffline: forcedOffline
-                    })
+                    rows.push(...sessionRows(session, forcedOffline))
                 }
                 continue
             }
@@ -214,11 +255,7 @@ function flattenSessionRows(
             }
 
             for (const session of offlineSessions) {
-                rows.push({
-                    type: 'session',
-                    session,
-                    forceOffline: forcedOffline
-                })
+                rows.push(...sessionRows(session, forcedOffline))
             }
         }
     }
@@ -240,7 +277,7 @@ function flattenSessionRows(
     return rows
 }
 
-type ListHeaderContext = { header?: ReactNode }
+type ListHeaderContext = { header?: ReactNode; empty?: ReactNode }
 
 const SessionListScroller = forwardRef<HTMLDivElement, React.ComponentProps<'div'> & { context?: ListHeaderContext }>(
     function SessionListScroller(props, ref) {
@@ -257,6 +294,16 @@ const SessionListScroller = forwardRef<HTMLDivElement, React.ComponentProps<'div
 
 function ListHeader(props: { context?: ListHeaderContext }) {
     return <>{props.context?.header ?? null}</>
+}
+
+function ListEmptyPlaceholder(props: { context?: ListHeaderContext }) {
+    return <>{props.context?.empty ?? null}</>
+}
+
+const FEED_VIRTUOSO_COMPONENTS = {
+    Scroller: SessionListScroller,
+    Header: ListHeader,
+    EmptyPlaceholder: ListEmptyPlaceholder
 }
 
 function getTodoProgress(session: SessionSummary): { completed: number; total: number } | null {
@@ -307,39 +354,56 @@ function getLivePendingCount(session: SessionSummary): number {
     return session.active ? session.pendingRequestsCount : 0
 }
 
-function FeedPreview(props: { session: SessionSummary; active: boolean; thinking: boolean }) {
+/** The compliance light, shown only when red: one tinted shield, no words (yellow and the reason sit in the session info sheet). */
+function FeedGuardStatus(props: { session: SessionSummary }) {
+    const { t } = useTranslation()
+    if (props.session.guard?.status !== 'alert') return null
+    return (
+        <span role="img" aria-label={t('session.guard.alert')} className="shrink-0 text-[var(--social-danger)]">
+            <ShieldAlertIcon className="h-[15px] w-[15px]" />
+        </span>
+    )
+}
+
+/** The line under a session's title: who waits on it, then project · model · tags, then todo progress. */
+function FeedPreviewStatus(props: { session: SessionSummary; active: boolean; thinking: boolean }) {
     const { t } = useTranslation()
     const { session: s } = props
+    if (props.active && s.pendingRequestsCount > 0) {
+        return (
+            <span className="shrink-0 font-semibold text-[var(--social-badge)]">
+                {t('mobile.feed.pending', { n: s.pendingRequestsCount })} ·
+            </span>
+        )
+    }
+    if (!props.thinking) return null
+    return (
+        <span className="inline-flex shrink-0 items-center font-semibold text-[var(--social-fg)]">
+            {t('mobile.feed.thinking')}
+            <span className="typing-dots ml-0.5 inline-flex items-center" aria-hidden="true">
+                <span /><span /><span />
+            </span>
+        </span>
+    )
+}
+
+function feedPreviewText(s: SessionSummary, employees: readonly Employee[]): string {
     const projectName = getProjectName(getSessionProjectPath(s))
     const model = s.metadata?.model?.trim() || s.modelMode || ''
-    const progress = getTodoProgress(s)
-    const meta = [
+    return [
         projectName,
         model && model !== 'default' ? shortModelName(model) : null,
-        ...getUserTags(s).map((tag) => `#${tag}`)
+        ...getUserTags(s).map((tag) => `#${tagLabel(tag, employees)}`)
     ].filter(Boolean).join(' · ')
+}
 
+function FeedProgress(props: { session: SessionSummary }) {
+    const progress = getTodoProgress(props.session)
+    if (!progress) return null
     return (
-        <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-footnote leading-snug text-[var(--social-fg-muted)]">
-            {props.active && s.pendingRequestsCount > 0 ? (
-                <span className="shrink-0 font-semibold text-[var(--social-badge)]">
-                    {t('mobile.feed.pending', { n: s.pendingRequestsCount })} ·
-                </span>
-            ) : props.thinking ? (
-                <span className="inline-flex shrink-0 items-center font-semibold text-[var(--social-fg)]">
-                    {t('mobile.feed.thinking')}
-                    <span className="typing-dots ml-0.5 inline-flex items-center" aria-hidden="true">
-                        <span /><span /><span />
-                    </span>
-                </span>
-            ) : null}
-            <span className="min-w-0 truncate">{meta}</span>
-            {progress ? (
-                <span className="ml-auto shrink-0 pl-1 text-caption tabular-nums text-[var(--social-fg-subtle)]">
-                    {progress.completed}/{progress.total}
-                </span>
-            ) : null}
-        </div>
+        <span className="shrink-0 pl-1 text-caption tabular-nums text-[var(--social-fg-subtle)]">
+            {progress.completed}/{progress.total}
+        </span>
     )
 }
 
@@ -354,6 +418,11 @@ function SessionItem(props: {
     forceOffline?: boolean
     variant?: 'default' | 'feed'
     sortable?: boolean
+    /** An employee's parent row: its avatar also shows the sub-sessions that run or wait on the user. */
+    family?: EmployeeFamily
+    /** Parent row only: the sub-sessions are unfolded. The avatar's count badge folds and unfolds them. */
+    familyExpanded?: boolean
+    onToggleFamily?: () => void
 }) {
     const { t, locale } = useTranslation()
     const { session: s, onSelect, showPath = true, api, availableTags = [], selected = false, density, forceOffline = false, variant = 'default', sortable = true } = props
@@ -366,7 +435,6 @@ function SessionItem(props: {
     const [tagsOpen, setTagsOpen] = useState(false)
     const [tasksOpen, setTasksOpen] = useState(false)
     const [snoozeOpen, setSnoozeOpen] = useState(false)
-    const [archiveOpen, setArchiveOpen] = useState(false)
     const [deleteOpen, setDeleteOpen] = useState(false)
     const [isQuickArchiveVisible, setIsQuickArchiveVisible] = useState(false)
     const itemRef = useRef<HTMLDivElement | null>(null)
@@ -392,12 +460,34 @@ function SessionItem(props: {
         s.id,
         s.metadata?.flavor ?? null
     )
-    const { skipArchiveConfirmation } = useArchiveConfirmation()
     const { sessionQuickArchiveEnabled } = useSessionQuickArchive()
+    const queryClient = useQueryClient()
+    const { viewMode } = useChatViewMode()
     const pinSession = useSessionPin(api)
     const snoozeSession = useSessionSnooze(api)
     const linkTask = useSessionTaskLink(api)
     const { tasks } = useTasks(api)
+
+    const hoverWarmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const cancelHoverWarm = () => {
+        if (hoverWarmTimerRef.current) {
+            clearTimeout(hoverWarmTimerRef.current)
+            hoverWarmTimerRef.current = null
+        }
+    }
+    useEffect(() => cancelHoverWarm, [])
+
+    const warmSession = () => {
+        cancelHoverWarm()
+        preloadSession(s.id, api, queryClient, viewMode)
+    }
+    const scheduleHoverWarm = () => {
+        cancelHoverWarm()
+        hoverWarmTimerRef.current = setTimeout(() => {
+            hoverWarmTimerRef.current = null
+            preloadSession(s.id, api, queryClient, viewMode)
+        }, 80)
+    }
 
     const longPressHandlers = useLongPress({
         onLongPress: (point) => {
@@ -418,17 +508,29 @@ function SessionItem(props: {
     const snoozeUntil = isSessionSnoozed(s) ? getSnoozeUntil(s) : null
     const snoozeStatus = snoozeUntil === null ? null : formatSnoozeStatus(snoozeUntil, Date.now(), locale, t)
     const updateSnooze = (until: number | null) => snoozeSession(s, until)
+    const { employees } = useEmployees(props.api)
     const userTags = getUserTags(s)
     // Editing tags must not drop the pin or the snooze (both are stored as system tags).
     const saveUserTags = (tags: string[]) => setTags(withUserTags(s, tags))
-    const taskIds = taskIdsOfSession(tasks, s.id)
+    const taskIds = useMemo(
+        () => (menuOpen || tasksOpen ? taskIdsOfSession(tasks, s.id) : []),
+        [menuOpen, tasksOpen, tasks, s.id]
+    )
     // Open tasks of the session's own tags first; a done task still shows while the session is in it.
-    const menuTasks = tasks
-        .filter((task) => isTaskOpen(task) || taskIds.includes(task.id))
-        .sort((a, b) => Number(userTags.includes(b.tag)) - Number(userTags.includes(a.tag)))
+    const menuTasks = useMemo(() => {
+        if (!menuOpen && !tasksOpen) return []
+        return tasks
+            .filter((task) => isTaskOpen(task) || taskIds.includes(task.id))
+            .sort((a, b) => Number(userTags.includes(b.tag)) - Number(userTags.includes(a.tag)))
+    }, [menuOpen, tasksOpen, tasks, taskIds, userTags])
     const effectiveActive = forceOffline ? false : s.active
     const effectiveThinking = forceOffline ? false : s.thinking
-    const statusDotClass = effectiveActive
+    const family = props.family
+    const familyLive = !forceOffline && (family?.running ?? 0) > 0
+    const familyWaiting = forceOffline ? 0 : family?.attention.length ?? 0
+    const ownPending = effectiveActive ? s.pendingRequestsCount : 0
+    const waitingTotal = ownPending + familyWaiting
+    const statusDotClass = effectiveActive || familyLive
         ? (effectiveThinking ? 'bg-[var(--app-badge-info-text)]' : 'bg-[var(--app-badge-success-text)]')
         : 'bg-[var(--social-fg-muted)]'
     const isCompact = density === 'compact'
@@ -440,11 +542,6 @@ function SessionItem(props: {
     }
 
     const handleArchive = () => {
-        if (!skipArchiveConfirmation) {
-            setArchiveOpen(true)
-            return
-        }
-
         void archiveSession().catch((error) => {
             console.error('Failed to archive session', error)
         })
@@ -475,8 +572,15 @@ function SessionItem(props: {
                 }}
                 style={{ transform: CSS.Transform.toString(transform), transition }}
                 className={`group/session-item relative ${isDragging ? 'z-10 bg-[var(--social-surface)] opacity-70' : ''}`}
-                onMouseEnter={() => setIsQuickArchiveVisible(true)}
-                onMouseLeave={() => setIsQuickArchiveVisible(false)}
+                onMouseEnter={() => {
+                    setIsQuickArchiveVisible(true)
+                    scheduleHoverWarm()
+                }}
+                onPointerDown={warmSession}
+                onMouseLeave={() => {
+                    cancelHoverWarm()
+                    setIsQuickArchiveVisible(false)
+                }}
                 onFocusCapture={() => setIsQuickArchiveVisible(true)}
                 onBlurCapture={(event) => {
                     const nextTarget = event.relatedTarget
@@ -487,33 +591,39 @@ function SessionItem(props: {
                 }}
             >
                 {isFeed ? (
-                    <button
-                        type="button"
+                    <FeedRow
                         {...longPressHandlers}
-                        className={cn('session-list-item focus-visible:outline-none', FEED_ROW_CLASS, sortable && 'max-lg:pr-12', effectiveActive && s.pendingRequestsCount > 0 && 'bg-[var(--social-muted)]/60')}
+                        className={cn('session-list-item focus-visible:outline-none', sortable && 'max-lg:pr-12', waitingTotal > 0 && 'bg-[var(--social-muted)]/60')}
                         style={{ WebkitTouchCallout: 'none' }}
                         aria-current={selected ? 'page' : undefined}
-                    >
-                        <SessionAvatar
-                            session={s}
-                            size={44}
-                            ring={effectiveActive && s.pendingRequestsCount > 0 ? 'pending' : effectiveThinking ? 'live' : null}
-                            muted={!effectiveActive}
-                            badgeCount={effectiveActive ? s.pendingRequestsCount : 0}
-                            unread={unreadSessions.has(s.id)}
-                        />
-                        <div className="flex min-w-0 flex-1 flex-col justify-center">
-                            <div className="flex items-baseline gap-2">
-                                <span className={`min-w-0 flex-1 truncate text-body leading-snug tracking-[-0.01em] ${effectiveActive ? 'font-semibold text-[var(--social-fg)]' : 'text-[var(--social-fg)]'}`}>
-                                    {sessionName}
-                                </span>
-                                <span className="shrink-0 text-caption text-[var(--social-fg-subtle)]">
-                                    {snoozeStatus ?? formatRelativeTime(s.updatedAt, t)}
-                                </span>
-                            </div>
-                            <FeedPreview session={s} active={effectiveActive} thinking={effectiveThinking} />
-                        </div>
-                    </button>
+                        avatar={(
+                            <FamilyAvatarToggle
+                                family={family && props.onToggleFamily && (family.children.length > 0 || props.familyExpanded) ? family : undefined}
+                                expanded={props.familyExpanded ?? false}
+                                onToggle={props.onToggleFamily}
+                            >
+                                <SessionAvatar
+                                    session={s}
+                                    size={44}
+                                    ring={waitingTotal > 0 ? 'pending' : effectiveThinking || familyLive ? 'live' : null}
+                                    muted={!effectiveActive && !familyLive}
+                                    badgeCount={waitingTotal}
+                                    unread={unreadSessions.has(s.id)}
+                                />
+                            </FamilyAvatarToggle>
+                        )}
+                        title={sessionName}
+                        titleClassName={effectiveActive || familyLive ? 'font-semibold' : undefined}
+                        aside={snoozeStatus ?? formatRelativeTime(s.updatedAt, t)}
+                        status={(
+                            <>
+                                <FeedGuardStatus session={s} />
+                                <FeedPreviewStatus session={s} active={effectiveActive} thinking={effectiveThinking} />
+                            </>
+                        )}
+                        subtitle={feedPreviewText(s, employees)}
+                        end={<FeedProgress session={s} />}
+                    />
                 ) : (
                     <button
                         type="button"
@@ -529,9 +639,7 @@ function SessionItem(props: {
                                         className={`h-2 w-2 rounded-full ${statusDotClass}`}
                                     />
                                 </span>
-                                <div className={`truncate font-semibold ${isCompact ? 'text-body' : 'text-base'}`}>
-                                    {sessionName}
-                                </div>
+                                <FitText kind="title" text={sessionName} className={`font-semibold ${isCompact ? 'text-body' : 'text-base'}`} />
                             </div>
                             <div className={`flex items-center gap-2 shrink-0 text-xs`}>
                                 {effectiveThinking ? (
@@ -549,9 +657,9 @@ function SessionItem(props: {
                                         </span>
                                     )
                                 })()}
-                                {s.pendingRequestsCount > 0 ? (
+                                {s.pendingRequestsCount + familyWaiting > 0 ? (
                                     <span className="text-[var(--app-badge-warning-text)]">
-                                        {t('session.item.pending')} {s.pendingRequestsCount}
+                                        {t('session.item.pending')} {s.pendingRequestsCount + familyWaiting}
                                     </span>
                                 ) : null}
                                 <span
@@ -562,9 +670,7 @@ function SessionItem(props: {
                             </div>
                         </div>
                         {showPath ? (
-                            <div className="truncate text-xs text-[var(--social-fg-muted)]">
-                                {s.metadata?.path ?? s.id}
-                            </div>
+                            <FitText kind="id" text={s.metadata?.path ?? s.id} className="text-xs text-[var(--social-fg-muted)]" />
                         ) : null}
                         {userTags.length ? (
                             <div className="flex flex-wrap gap-1">
@@ -573,7 +679,7 @@ function SessionItem(props: {
                                         key={tag}
                                         className="rounded-full bg-[var(--social-muted)] px-2 py-0.5 text-caption text-[var(--social-fg-muted)]"
                                     >
-                                        #{tag}
+                                        #{tagLabel(tag, employees)}
                                     </span>
                                 ))}
                             </div>
@@ -698,18 +804,6 @@ function SessionItem(props: {
             />
 
             <ConfirmDialog
-                isOpen={archiveOpen}
-                onClose={() => setArchiveOpen(false)}
-                title={t('dialog.archive.title')}
-                description={t(pinned ? 'dialog.archive.descriptionPinned' : 'dialog.archive.description', { name: sessionName })}
-                confirmLabel={t('dialog.archive.confirm')}
-                confirmingLabel={t('dialog.archive.confirming')}
-                onConfirm={archiveSession}
-                isPending={isPending}
-                destructive
-            />
-
-            <ConfirmDialog
                 isOpen={deleteOpen}
                 onClose={() => setDeleteOpen(false)}
                 title={t('dialog.delete.title')}
@@ -721,6 +815,245 @@ function SessionItem(props: {
                 destructive
             />
         </>
+    )
+}
+
+/** Where the folded rows start: under the parent's avatar on phones (a smaller indent), under its centre on desktop. */
+function familyIndent(feed: boolean): string {
+    return feed ? 'ml-7 mr-5 lg:ml-[41px] lg:mr-2' : 'ml-5 mr-3'
+}
+
+/** "子会话 8 · 2 个在跑" under the parent's title: tap it to fold or unfold. The rest of the row opens the main session. */
+function FamilyFoldChip(props: { family: EmployeeFamily; expanded: boolean; feed: boolean; onToggle: () => void }) {
+    const { t } = useTranslation()
+    const { family } = props
+    const waiting = family.attention.length
+    return (
+        <div className={props.feed ? 'pb-2 pl-[78px] pr-5 lg:pl-[86px]' : 'pb-2 pl-9 pr-3'}>
+            <button
+                type="button"
+                onClick={props.onToggle}
+                aria-expanded={props.expanded}
+                title={t('employeeFold.toggle')}
+                className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--social-border)] bg-[var(--social-surface)] px-2.5 py-0.5 text-caption text-[var(--social-fg)] transition-colors hover:bg-[var(--social-hover)]"
+            >
+                <DisclosureIcon className="h-3 w-3 shrink-0 text-[var(--social-fg-muted)]" open={props.expanded} />
+                <span className="shrink-0">{t('employeeFold.children', { n: family.children.length })}</span>
+                {waiting > 0 ? (
+                    <span className="whitespace-nowrap font-semibold text-[var(--app-badge-warning-text)]">· {t('employeeFold.waiting', { n: waiting })}</span>
+                ) : family.running > 0 ? (
+                    <>
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--social-success)]" aria-hidden="true" />
+                        <span className="whitespace-nowrap text-[var(--social-fg-muted)]">{t('employeeFold.running', { n: family.running })}</span>
+                    </>
+                ) : null}
+            </button>
+        </div>
+    )
+}
+
+function sectionLabel(section: FoldSection, t: (key: string, params?: Record<string, string | number>) => string): string {
+    switch (section.kind) {
+        case 'task': return t('employeeFold.section.task', { name: section.task?.name ?? '' })
+        case 'clones': return t('employeeFold.section.clones')
+        case 'live': return t('employeeFold.section.live')
+    }
+}
+
+function FamilySectionRow(props: { section: FoldSection; open: boolean; feed: boolean; onToggle: () => void }) {
+    const { t } = useTranslation()
+    const { section } = props
+    const count = section.progress
+        ? `${section.progress.done}/${section.progress.total}`
+        : String(section.children.length)
+    return (
+        <div className={familyIndent(props.feed)}>
+            <button
+                type="button"
+                onClick={props.onToggle}
+                aria-expanded={props.open}
+                className="flex w-full items-center gap-1.5 border-l-2 border-[var(--social-border)] py-1.5 pl-3 text-left text-caption text-[var(--social-fg-muted)] transition-colors hover:text-[var(--social-fg)]"
+            >
+                <DisclosureIcon className="h-3 w-3 shrink-0" open={props.open} />
+                <FitText
+                    kind="preview"
+                    text={sectionLabel(section, t)}
+                    className={cn('min-w-0 flex-1', section.kind === 'task' && 'font-semibold text-[var(--social-fg)]')}
+                />
+                <span className="shrink-0 tabular-nums">{count}</span>
+            </button>
+        </div>
+    )
+}
+
+const CHILD_STATE_CLASS: Record<FoldChild['state'], string> = {
+    waiting: 'font-semibold text-[var(--app-badge-warning-text)]',
+    running: 'text-[var(--social-success)]',
+    queued: 'text-[var(--social-fg-muted)]',
+    done: 'text-[var(--social-success)]',
+    stopped: 'text-[var(--social-fg-muted)]',
+    idle: 'text-[var(--social-fg-muted)]'
+}
+
+function FamilyChildRow(props: {
+    family: EmployeeFamily
+    child: FoldChild
+    bubble: boolean
+    feed: boolean
+    selected: boolean
+    onSelect: (sessionId: string) => void
+}) {
+    const { t } = useTranslation()
+    const { child } = props
+    const title = bareTitle(child.session, props.family.employee) || getSessionTitle(child.session)
+    const stateLabel = child.state === 'idle' ? '' : t(`employeeFold.state.${child.state}`)
+    const mini = (
+        <span
+            className={cn(
+                'flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--social-muted)] text-[11px] font-semibold text-[var(--social-fg-muted)]',
+                child.state === 'running' && 'ring-2 ring-[var(--social-success)] ring-offset-1 ring-offset-[var(--social-surface)]',
+                child.state === 'waiting' && 'ring-2 ring-[var(--social-warning)] ring-offset-1 ring-offset-[var(--social-surface)]'
+            )}
+            aria-hidden="true"
+        >
+            {child.role}
+        </span>
+    )
+    if (props.bubble) {
+        return (
+            <div className={props.feed ? 'pb-2 pl-[78px] pr-5 lg:pl-[86px] lg:pr-4' : 'pb-2 pl-9 pr-3'}>
+                <button
+                    type="button"
+                    onClick={() => props.onSelect(child.session.id)}
+                    className="flex w-full items-center gap-2 rounded-xl border border-[var(--app-badge-warning-border)] bg-[var(--app-badge-warning-bg)] px-2.5 py-1.5 text-left text-footnote text-[var(--social-fg)]"
+                >
+                    {mini}
+                    <FitText kind="preview" text={title} className="min-w-0 flex-1" />
+                    <span className="shrink-0 font-semibold text-[var(--app-badge-warning-text)]">{t('employeeFold.go')} ›</span>
+                </button>
+            </div>
+        )
+    }
+    return (
+        <div className={familyIndent(props.feed)}>
+            <button
+                type="button"
+                onClick={() => props.onSelect(child.session.id)}
+                aria-current={props.selected ? 'page' : undefined}
+                className={cn(
+                    'flex w-full items-center gap-2 border-l-2 border-[var(--social-border)] py-1.5 pl-3 pr-2 text-left text-footnote transition-colors hover:bg-[var(--social-hover)]',
+                    props.selected && 'bg-[var(--social-muted)]',
+                    (child.state === 'done' || child.state === 'idle' || child.state === 'stopped') && !props.selected && 'text-[var(--social-fg-muted)]'
+                )}
+            >
+                {mini}
+                <FitText kind="preview" text={title} className="min-w-0 flex-1" />
+                {stateLabel ? <span className={cn('shrink-0 text-caption', CHILD_STATE_CLASS[child.state])}>{stateLabel}</span> : null}
+            </button>
+        </div>
+    )
+}
+
+/**
+ * The avatar of an employee's parent row. A count badge on its lower right shows how many sub-sessions are current
+ * work; tapping the avatar folds or unfolds them, and the rest of the row opens the main session. No badge, no toggle.
+ */
+function FamilyAvatarToggle(props: { family?: EmployeeFamily; expanded: boolean; onToggle?: () => void; children: ReactNode }) {
+    const { t } = useTranslation()
+    const { family, onToggle } = props
+    if (!family || !onToggle) return <>{props.children}</>
+    const toggle = (event: { stopPropagation: () => void; preventDefault: () => void }) => {
+        event.stopPropagation()
+        event.preventDefault()
+        onToggle()
+    }
+    return (
+        <span
+            role="button"
+            tabIndex={0}
+            aria-expanded={props.expanded}
+            aria-label={t('employeeFold.children', { n: family.children.length })}
+            title={t('employeeFold.toggle')}
+            onClick={toggle}
+            // The row opens the session on mouse up / touch end (its long-press hook): keep those off the avatar.
+            onMouseDown={(event) => event.stopPropagation()}
+            onMouseUp={(event) => event.stopPropagation()}
+            onTouchStart={(event) => event.stopPropagation()}
+            onTouchEnd={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') toggle(event)
+            }}
+            className="relative inline-flex shrink-0 cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--social-fg)]"
+        >
+            {props.children}
+            <span
+                className={cn(
+                    'absolute -bottom-1 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center gap-px rounded-full px-1 text-[10px] font-semibold tabular-nums leading-none shadow-[0_0_0_2px_var(--social-surface)] transition-colors',
+                    props.expanded
+                        ? 'bg-[var(--social-fg)] text-[var(--social-surface)]'
+                        : 'bg-[var(--social-muted)] text-[var(--social-fg)]'
+                )}
+                aria-hidden="true"
+            >
+                {family.children.length}
+                <DisclosureIcon className="h-2 w-2" open={props.expanded} />
+            </span>
+        </span>
+    )
+}
+
+/** The last row under an unfolded parent: finished sub-sessions live on the employee page. */
+function FamilyHistoryRow(props: { family: EmployeeFamily; count: number; feed: boolean }) {
+    const { t } = useTranslation()
+    const navigate = useNavigate()
+    const { employee } = props.family
+    return (
+        <div className={familyIndent(props.feed)}>
+            <button
+                type="button"
+                onClick={() => void navigate({ to: '/employees/$employeeId', params: { employeeId: employee.id } })}
+                className="flex w-full items-center gap-1.5 border-l-2 border-[var(--social-border)] py-1.5 pl-3 text-left text-caption text-[var(--social-fg-muted)] transition-colors hover:text-[var(--social-fg)]"
+            >
+                <span className="min-w-0 flex-1">{t('employeeFold.history', { n: props.count })}</span>
+                <span className="shrink-0" aria-hidden="true">›</span>
+            </button>
+        </div>
+    )
+}
+
+/** The parent row of an employee whose main session is not in the list: it opens the employee page. */
+function EmployeeStubRow(props: { family: EmployeeFamily; feed: boolean; expanded: boolean; onToggle: () => void }) {
+    const { t } = useTranslation()
+    const navigate = useNavigate()
+    const { employee } = props.family
+    const live = props.family.running > 0
+    const waiting = props.family.attention.length
+    return (
+        <FeedRow
+            onClick={() => void navigate({ to: '/employees/$employeeId', params: { employeeId: employee.id } })}
+            className="session-list-item focus-visible:outline-none"
+            avatar={(
+                <FamilyAvatarToggle
+                    family={props.family.children.length > 0 || props.expanded ? props.family : undefined}
+                    expanded={props.expanded}
+                    onToggle={props.onToggle}
+                >
+                <span className={cn(
+                    'relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--social-muted)] text-xl',
+                    waiting > 0 ? 'ring-2 ring-[var(--social-warning)] ring-offset-2 ring-offset-[var(--social-surface)]'
+                        : live ? 'ring-2 ring-[var(--social-success)] ring-offset-2 ring-offset-[var(--social-surface)]' : ''
+                )}>
+                    {employee.emoji ?? '👤'}
+                    {waiting > 0 ? (
+                        <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--social-danger)] px-1 text-[10px] font-semibold text-white">{waiting}</span>
+                    ) : null}
+                </span>
+                </FamilyAvatarToggle>
+            )}
+            title={employee.name}
+            titleClassName={live ? 'font-semibold' : undefined}
+            subtitle={t('employeeFold.stub')}
+        />
     )
 }
 
@@ -859,15 +1192,15 @@ function SessionGroupRow(props: {
                     className={minimal ? 'h-3.5 w-3.5 text-[var(--social-fg-subtle)]' : 'h-4 w-4 text-[var(--social-fg-muted)]'}
                     open={!isCollapsed}
                 />
-                <div className="flex min-w-0 flex-1 items-center gap-2">
-                    <span
-                        className={minimal
-                            ? 'truncate text-footnote font-semibold tracking-[-0.01em] text-[var(--social-fg)]'
-                            : `font-semibold break-words ${density === 'compact' ? 'text-body' : 'text-base'}`}
+                <div className="flex min-w-0 flex-1 items-center gap-2" title={group.directory}>
+                    <FitText
+                        kind="title"
+                        text={group.displayName}
                         title={group.directory}
-                    >
-                        {group.displayName}
-                    </span>
+                        className={minimal
+                            ? 'text-footnote font-semibold tracking-[-0.01em] text-[var(--social-fg)]'
+                            : `font-semibold ${density === 'compact' ? 'text-body' : 'text-base'}`}
+                    />
                     {isProjectOffline ? (
                         <span className="shrink-0 rounded-md bg-[var(--social-hover)] px-1.5 py-0.5 text-caption uppercase tracking-wide text-[var(--social-fg-muted)]">
                             {t('misc.offline')}
@@ -935,6 +1268,30 @@ function OfflineSectionRow(props: {
     )
 }
 
+/** The list with each digital employee folded into its parent row. */
+function useEmployeeFold(api: ApiClient | null, sessions: SessionSummary[]) {
+    const { employees } = useEmployees(api)
+    const { tasks } = useTasks(api)
+    return useMemo(() => foldEmployeeSessions(sessions, employees, tasks), [sessions, employees, tasks])
+}
+
+/** Which employees and sections are unfolded; kept per employee in localStorage. */
+function useFoldState(): [FoldStateMap, (update: (prev: FoldStateMap) => FoldStateMap) => void] {
+    const [state, setState] = useState<FoldStateMap>(() => loadFoldState())
+    useEffect(() => {
+        persistFoldState(state)
+    }, [state])
+    return [state, setState]
+}
+
+function familyListRow(family: EmployeeFamily, row: FamilyRow): SessionListRow {
+    return row.kind === 'section'
+        ? { type: 'family-section', family, section: row.section, open: row.open }
+        : row.kind === 'history'
+            ? { type: 'family-history', family, count: row.count }
+            : { type: 'family-child', family, child: row.child, bubble: row.bubble }
+}
+
 export function SessionList(props: {
     sessions: SessionSummary[]
     /** Snoozed sessions, kept out of the groups and folded into one section above the offline projects. */
@@ -957,9 +1314,12 @@ export function SessionList(props: {
     const { renderHeader = true, api, selectedSessionId, density = 'comfortable', availableTags = [] } = props
     const listHeaderContext = useMemo<ListHeaderContext>(() => ({ header: props.listHeader }), [props.listHeader])
     const { projectQuickCreateEnabled } = useProjectQuickCreate()
+    const fold = useEmployeeFold(api, props.sessions)
+    const [foldState, setFoldState] = useFoldState()
+    const isOnline = (session: SessionSummary) => familyOnline(session, fold.families.get(session.id))
     const baseGroups = useMemo(
-        () => groupSessionsByDirectory(props.sessions),
-        [props.sessions]
+        () => groupSessionsByDirectory(fold.sessions, (session) => familyOnline(session, fold.families.get(session.id))),
+        [fold]
     )
     const baseDirectories = useMemo(
         () => baseGroups.map((group) => group.directory),
@@ -983,9 +1343,10 @@ export function SessionList(props: {
     const groups = useMemo(
         () => applySessionGroupOrder(baseGroups, groupOrder).map((group) => ({
             ...group,
-            sessions: applySessionItemOrder(group.sessions, sessionItemOrder)
+            // An employee whose sub-session waits on the user goes first in its folder.
+            sessions: attentionFirst(applySessionItemOrder(group.sessions, sessionItemOrder), fold.families)
         })),
-        [baseGroups, groupOrder, sessionItemOrder]
+        [baseGroups, groupOrder, sessionItemOrder, fold]
     )
     const sortableGroupDirectories = useMemo(
         () => groups.map((group) => group.directory),
@@ -1097,6 +1458,24 @@ export function SessionList(props: {
         })
     }
 
+    const sessionRows = (session: SessionSummary, forceOffline: boolean): SessionListRow[] => {
+        const family = fold.families.get(session.id)
+        if (!family) return [{ type: 'session', session, forceOffline }]
+        const state = foldState[family.employee.id]
+        return [
+            { type: 'session', session, forceOffline, family, familyExpanded: isFamilyExpanded(family, state, selectedSessionId) },
+            ...familyRows(family, state, selectedSessionId).map((row) => familyListRow(family, row))
+        ]
+    }
+    const toggleFamily = (family: EmployeeFamily, expanded: boolean) => setFoldState((prev) => ({
+        ...prev,
+        [family.employee.id]: { ...prev[family.employee.id], expanded: !expanded }
+    }))
+    const toggleFamilySection = (family: EmployeeFamily, key: string, open: boolean) => setFoldState((prev) => ({
+        ...prev,
+        [family.employee.id]: { ...prev[family.employee.id], sections: { ...prev[family.employee.id]?.sections, [key]: !open } }
+    }))
+
     const rows = useMemo(
         () => {
             const groupRows = flattenSessionRows(
@@ -1104,7 +1483,9 @@ export function SessionList(props: {
                 isGroupCollapsed,
                 isOfflineCollapsed,
                 isProjectForcedOfflineGroup,
-                isOfflineProjectsCollapsed
+                isOfflineProjectsCollapsed,
+                isOnline,
+                sessionRows
             )
             if (snoozedSessions.length === 0) return groupRows
             const snoozedRows: SessionListRow[] = [
@@ -1122,11 +1503,11 @@ export function SessionList(props: {
                 ? [...groupRows, ...snoozedRows]
                 : [...groupRows.slice(0, offlineIndex), ...snoozedRows, ...groupRows.slice(offlineIndex)]
         },
-        [groups, collapseOverrides, offlineCollapseOverrides, projectOfflineDirectories, isOfflineProjectsCollapsed, snoozedSessions, isSnoozedCollapsed]
+        [groups, collapseOverrides, offlineCollapseOverrides, projectOfflineDirectories, isOfflineProjectsCollapsed, snoozedSessions, isSnoozedCollapsed, fold, foldState, selectedSessionId]
     )
 
     const sortableSessionIds = useMemo(
-        () => rows.flatMap((row) => row.type === 'session' && !row.snoozed ? [row.session.id] : []),
+        () => rows.flatMap((row) => row.type === 'session' && !row.snoozed && !row.family?.stub ? [row.session.id] : []),
         [rows]
     )
 
@@ -1172,8 +1553,10 @@ export function SessionList(props: {
                                 Scroller: SessionListScroller,
                                 Header: ListHeader
                             }}
-                            computeItemKey={(_, row) => (
-                                row.type === 'group'
+                            computeItemKey={(index, row) => (
+                                // Folding employees can shrink the rows under Virtuoso's initial count for one render.
+                                !row ? `missing:${index}`
+                                : row.type === 'group'
                                     ? `group:${row.group.directory}`
                                     : row.type === 'projects-offline-section'
                                         ? 'projects-offline'
@@ -1181,9 +1564,16 @@ export function SessionList(props: {
                                         ? `offline:${row.group.directory}`
                                     : row.type === 'snoozed-section'
                                         ? 'snoozed'
+                                    : row.type === 'family-section'
+                                        ? `family:${row.family.employee.id}:${row.section.key}`
+                                    : row.type === 'family-child'
+                                        ? `family:${row.family.employee.id}:${row.bubble ? 'bubble' : 'child'}:${row.child.session.id}`
+                                    : row.type === 'family-history'
+                                        ? `family:${row.family.employee.id}:history`
                                     : `session:${row.session.id}`
                             )}
                             itemContent={(_, row) => {
+                                if (!row) return null
                                 if (row.type === 'group') {
                                     return (
                                         <SessionGroupRow
@@ -1253,20 +1643,70 @@ export function SessionList(props: {
                                     )
                                 }
 
-                                return (
-                                    <div className={props.itemVariant === 'feed' ? '' : 'border-b border-[var(--social-divider)]'}>
-                                        <SessionItem
-                                            session={row.session}
-                                            onSelect={props.onSelect}
-                                            showPath={false}
-                                            api={api}
-                                            availableTags={availableTags}
-                                            selected={row.session.id === selectedSessionId}
-                                            density={density}
-                                            forceOffline={row.forceOffline}
-                                            variant={props.itemVariant}
-                                            sortable={!row.snoozed}
+                                const feed = props.itemVariant === 'feed'
+                                if (row.type === 'family-section') {
+                                    return (
+                                        <FamilySectionRow
+                                            section={row.section}
+                                            open={row.open}
+                                            feed={feed}
+                                            onToggle={() => toggleFamilySection(row.family, row.section.key, row.open)}
                                         />
+                                    )
+                                }
+
+                                if (row.type === 'family-history') {
+                                    return <FamilyHistoryRow family={row.family} count={row.count} feed={feed} />
+                                }
+
+                                if (row.type === 'family-child') {
+                                    return (
+                                        <FamilyChildRow
+                                            family={row.family}
+                                            child={row.child}
+                                            bubble={row.bubble}
+                                            feed={feed}
+                                            selected={row.child.session.id === selectedSessionId}
+                                            onSelect={props.onSelect}
+                                        />
+                                    )
+                                }
+
+                                const family = row.family
+                                return (
+                                    <div className={feed ? '' : 'border-b border-[var(--social-divider)]'}>
+                                        {family?.stub ? (
+                                            <EmployeeStubRow
+                                                family={family}
+                                                feed={feed}
+                                                expanded={row.familyExpanded ?? false}
+                                                onToggle={() => toggleFamily(family, row.familyExpanded ?? false)}
+                                            />
+                                        ) : (
+                                            <SessionItem
+                                                session={row.session}
+                                                onSelect={props.onSelect}
+                                                showPath={false}
+                                                api={api}
+                                                availableTags={availableTags}
+                                                selected={row.session.id === selectedSessionId}
+                                                density={density}
+                                                forceOffline={row.forceOffline}
+                                                variant={props.itemVariant}
+                                                sortable={!row.snoozed}
+                                                family={family}
+                                                familyExpanded={row.familyExpanded ?? false}
+                                                onToggleFamily={family ? () => toggleFamily(family, row.familyExpanded ?? false) : undefined}
+                                            />
+                                        )}
+                                        {family && !feed && canExpandFamily(family, selectedSessionId) ? (
+                                            <FamilyFoldChip
+                                                family={family}
+                                                expanded={row.familyExpanded ?? false}
+                                                feed={feed}
+                                                onToggle={() => toggleFamily(family, row.familyExpanded ?? false)}
+                                            />
+                                        ) : null}
                                     </div>
                                 )
                             }}
@@ -1279,7 +1719,13 @@ export function SessionList(props: {
     )
 }
 
-type FeedRow = { type: 'session'; session: SessionSummary } | { type: 'offline-section' } | { type: 'snoozed-section' }
+type FeedRow =
+    | { type: 'session'; session: SessionSummary; family?: EmployeeFamily; familyExpanded?: boolean }
+    | { type: 'family-section'; family: EmployeeFamily; section: FoldSection; open: boolean }
+    | { type: 'family-child'; family: EmployeeFamily; child: FoldChild; bubble: boolean }
+    | { type: 'family-history'; family: EmployeeFamily; count: number }
+    | { type: 'offline-section' }
+    | { type: 'snoozed-section' }
 
 function sortByRecency(sessions: SessionSummary[]): SessionSummary[] {
     return [...sessions].sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
@@ -1327,30 +1773,64 @@ export function SessionFeed(props: {
         if (a.updatedAt !== b.updatedAt) return b.updatedAt - a.updatedAt
         return a.id.localeCompare(b.id)
     }
+    const fold = useEmployeeFold(api, props.sessions)
+    const [foldState, setFoldState] = useFoldState()
     // Running sessions first (waiting-for-approval on top); offline ones fold into a section below.
-    const { activeSessions, offlineSessions } = useMemo(() => ({
-        activeSessions: props.sessions.filter((session) => session.active).sort((a, b) => {
-            const aPinned = getLivePendingCount(a) > 0 ? 1 : 0
-            const bPinned = getLivePendingCount(b) > 0 ? 1 : 0
-            if (aPinned !== bPinned) return bPinned - aPinned
-            return byRecency(a, b)
-        }),
-        offlineSessions: props.sessions.filter((session) => !session.active).sort(byRecency)
-    }), [props.sessions])
+    // An employee's row counts as running while a sub-session runs, and as waiting while one waits on the user.
+    const { activeSessions, offlineSessions } = useMemo(() => {
+        const online = (session: SessionSummary) => familyOnline(session, fold.families.get(session.id))
+        const waiting = (session: SessionSummary) => getLivePendingCount(session) + (fold.families.get(session.id)?.attention.length ?? 0)
+        return {
+            activeSessions: fold.sessions.filter(online).sort((a, b) => {
+                const aPinned = waiting(a) > 0 ? 1 : 0
+                const bPinned = waiting(b) > 0 ? 1 : 0
+                if (aPinned !== bPinned) return bPinned - aPinned
+                return byRecency(a, b)
+            }),
+            offlineSessions: fold.sessions.filter((session) => !online(session)).sort(byRecency)
+        }
+    }, [fold])
+    const selectedRowId = props.selectedSessionId ? fold.parentOf.get(props.selectedSessionId) ?? props.selectedSessionId : null
     // A selected offline session keeps its section open so the row stays visible.
-    const selectedIsOffline = offlineSessions.some((session) => session.id === props.selectedSessionId)
+    const selectedIsOffline = offlineSessions.some((session) => session.id === selectedRowId)
     useEffect(() => {
         if (selectedIsOffline) setOfflineCollapsed(false)
     }, [selectedIsOffline])
     // Snoozed work comes back tomorrow, so it sits between the running and the offline sessions.
-    const rows = useMemo<FeedRow[]>(() => [
-        ...activeSessions.map((session): FeedRow => ({ type: 'session', session })),
-        ...(snoozedSessions.length > 0 ? [{ type: 'snoozed-section' } as const] : []),
-        ...(snoozedCollapsed ? [] : snoozedSessions.map((session): FeedRow => ({ type: 'session', session }))),
-        ...(offlineSessions.length > 0 ? [{ type: 'offline-section' } as const] : []),
-        ...(offlineCollapsed ? [] : offlineSessions.map((session): FeedRow => ({ type: 'session', session })))
-    ], [activeSessions, offlineSessions, offlineCollapsed, snoozedSessions, snoozedCollapsed])
-    const listHeaderContext = useMemo<ListHeaderContext>(() => ({ header: props.listHeader }), [props.listHeader])
+    const rows = useMemo<FeedRow[]>(() => {
+        const withFamily = (session: SessionSummary): FeedRow[] => {
+            const family = fold.families.get(session.id)
+            if (!family) return [{ type: 'session', session }]
+            const state = foldState[family.employee.id]
+            return [
+                { type: 'session', session, family, familyExpanded: isFamilyExpanded(family, state, props.selectedSessionId) },
+                ...familyRows(family, state, props.selectedSessionId).map((row): FeedRow => row.kind === 'section'
+                    ? { type: 'family-section', family, section: row.section, open: row.open }
+                    : row.kind === 'history'
+                        ? { type: 'family-history', family, count: row.count }
+                        : { type: 'family-child', family, child: row.child, bubble: row.bubble })
+            ]
+        }
+        return [
+            ...activeSessions.flatMap(withFamily),
+            ...(snoozedSessions.length > 0 ? [{ type: 'snoozed-section' } as const] : []),
+            ...(snoozedCollapsed ? [] : snoozedSessions.map((session): FeedRow => ({ type: 'session', session }))),
+            ...(offlineSessions.length > 0 ? [{ type: 'offline-section' } as const] : []),
+            ...(offlineCollapsed ? [] : offlineSessions.flatMap(withFamily))
+        ]
+    }, [activeSessions, offlineSessions, offlineCollapsed, snoozedSessions, snoozedCollapsed, fold, foldState, props.selectedSessionId])
+    const toggleFamily = (family: EmployeeFamily, expanded: boolean) => setFoldState((prev) => ({
+        ...prev,
+        [family.employee.id]: { ...prev[family.employee.id], expanded: !expanded }
+    }))
+    const toggleFamilySection = (family: EmployeeFamily, key: string, open: boolean) => setFoldState((prev) => ({
+        ...prev,
+        [family.employee.id]: { ...prev[family.employee.id], sections: { ...prev[family.employee.id]?.sections, [key]: !open } }
+    }))
+    const listHeaderContext = useMemo<ListHeaderContext>(
+        () => ({ header: props.listHeader, empty: props.empty }),
+        [props.listHeader, props.empty]
+    )
 
     return (
         <div className="flex h-full min-h-0 w-full flex-col">
@@ -1361,13 +1841,37 @@ export function SessionFeed(props: {
                 increaseViewportBy={480}
                 initialItemCount={Math.min(rows.length, 20)}
                 context={listHeaderContext}
-                components={{
-                    Scroller: SessionListScroller,
-                    Header: ListHeader,
-                    EmptyPlaceholder: () => <>{props.empty}</>
-                }}
-                computeItemKey={(_, row) => row.type === 'session' ? row.session.id : row.type === 'snoozed-section' ? '__snoozed__' : '__offline__'}
-                itemContent={(_, row) => row.type === 'snoozed-section' ? (
+                components={FEED_VIRTUOSO_COMPONENTS}
+                computeItemKey={(index, row) => !row
+                    ? `missing:${index}`
+                    : row.type === 'session'
+                    ? row.session.id
+                    : row.type === 'family-section'
+                        ? `family:${row.family.employee.id}:${row.section.key}`
+                        : row.type === 'family-child'
+                            ? `family:${row.family.employee.id}:${row.bubble ? 'bubble' : 'child'}:${row.child.session.id}`
+                            : row.type === 'family-history'
+                                ? `family:${row.family.employee.id}:history`
+                            : row.type === 'snoozed-section' ? '__snoozed__' : '__offline__'}
+                itemContent={(_, row) => !row ? null : row.type === 'family-section' ? (
+                    <FamilySectionRow
+                        section={row.section}
+                        open={row.open}
+                        feed
+                        onToggle={() => toggleFamilySection(row.family, row.section.key, row.open)}
+                    />
+                ) : row.type === 'family-history' ? (
+                    <FamilyHistoryRow family={row.family} count={row.count} feed />
+                ) : row.type === 'family-child' ? (
+                    <FamilyChildRow
+                        family={row.family}
+                        child={row.child}
+                        bubble={row.bubble}
+                        feed
+                        selected={row.child.session.id === props.selectedSessionId}
+                        onSelect={props.onSelect}
+                    />
+                ) : row.type === 'snoozed-section' ? (
                     <OfflineSectionRow
                         directory="__feed_snoozed__"
                         count={snoozedSessions.length}
@@ -1387,6 +1891,32 @@ export function SessionFeed(props: {
                         label={t('misc.offline')}
                         onToggleGroup={(_directory, isCollapsed) => setOfflineCollapsed(!isCollapsed)}
                     />
+                ) : row.family ? (
+                    <div>
+                        {row.family.stub ? (
+                            <EmployeeStubRow
+                                family={row.family}
+                                feed
+                                expanded={row.familyExpanded ?? false}
+                                onToggle={() => toggleFamily(row.family!, row.familyExpanded ?? false)}
+                            />
+                        ) : (
+                            <SessionItem
+                                session={row.session}
+                                onSelect={props.onSelect}
+                                showPath={false}
+                                api={api}
+                                availableTags={availableTags}
+                                selected={row.session.id === props.selectedSessionId}
+                                density="comfortable"
+                                variant="feed"
+                                sortable={false}
+                                family={row.family}
+                                familyExpanded={row.familyExpanded ?? false}
+                                onToggleFamily={() => toggleFamily(row.family!, row.familyExpanded ?? false)}
+                            />
+                        )}
+                    </div>
                 ) : (
                     <SessionItem
                         session={row.session}

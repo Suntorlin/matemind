@@ -7,11 +7,111 @@ export type MatemindMcpToolDefinition = {
     inputSchema: z.ZodTypeAny
 }
 
-const HTML_PATH_DESCRIPTION = 'Absolute path of a full HTML page (up to 10 MB) on this machine. The share link then shows this page in place of the markdown, and keeps the same link when you update it.'
+const HTML_PATH_DESCRIPTION = 'Absolute path of a full HTML page (up to 10 MB) on this machine. The share link then shows this page in place of the markdown, and keeps the same link when you update it. Use a page only when markdown cannot show the content, for example a gallery or an interactive prototype. The page must use the Matemind report look: put <link rel="stylesheet" href="/share/r/_kit/report.css"> in the head, put the content in <div class="layout"><main class="doc">, and put <script src="/share/r/_kit/report.js" defer></script> at the end of the body. Do not write your own fonts, colors or page layout.'
+
+/** A full HTML page that does not link the report kit gets this line in the tool result, so the agent fixes it. */
+export function reportKitWarning(html: string | undefined): string {
+    if (!html || html.includes('/share/r/_kit/report.css')) return ''
+    return '\n\nWarning: this HTML page does not use the Matemind report look. Add <link rel="stylesheet" href="/share/r/_kit/report.css">, put the content in <div class="layout"><main class="doc">, add <script src="/share/r/_kit/report.js" defer></script>, and remove your own fonts, colors and layout. Then call report_update with the same html_path. If markdown can show the content, use markdown and remove the page (html_path "").'
+}
 
 export const changeTitleInputSchema: z.ZodTypeAny = z.object({
-    title: z.string().describe('The new title for the chat session')
+    title: z.string().describe('The new title for the chat session'),
+    short_title: z.string().optional().describe('The same title in a few words (at most 6 Chinese characters or 3 English words), for narrow places such as avatar captions')
 })
+
+export const HANDOFF_DESCRIPTION = "Mark the report as a handoff. After the session ends, Matemind copies the report markdown word for word into the user's notes folder (Obsidian) and adds one line to the notes index. Do not write the notes folder yourself. Keep the markdown complete: a report with only an HTML page is not copied. Fields merge with the handoff fields already on the report."
+
+export const reportHandoffSchema: z.ZodTypeAny = z.object({
+    folder: z.string().min(1).max(500).optional().describe('Folder in the notes folder, relative to its root, that already exists. Get choices from handoff_folders.'),
+    summary: z.string().min(1).max(600).optional().describe('The one-line index entry: the result and key numbers, risks, and what the user must decide.'),
+    short_title: z.string().min(1).max(60).optional().describe('Short link text for the index line. The report title is used when not set.')
+}).describe(HANDOFF_DESCRIPTION)
+
+export const handoffFoldersInputSchema: z.ZodTypeAny = z.object({})
+
+export const REPORT_CREATE_DESCRIPTION = [
+    'Create a markdown report and a public share link (/share/r/<token>, for example <report-public-base-url>/share/r/FrG7h-uOFtuKw0Ay1S8NNWhuBB9uNgDq).',
+    'Write the report in markdown. Do not use html_path for layout. The share page lays the markdown out in the Matemind style and adds a table of contents, a note on each block, and a button that sends the notes of the reader back to this session.',
+    'Structure: the title states the result. The first paragraph states the conclusion and the key numbers. Then one "## " part for each topic; the first sentence of a part is its conclusion. Evidence comes after the conclusion. Logs, code and long lists go last, in a details block. Decisions for the user go at the end.',
+    'Layout blocks are fenced blocks with these languages. Inside split and cards, a line "---" starts the next part.',
+    '- stats: one tile per line, "value | label | note". A "*" at the start of a line marks the key number. Use it for 2 to 4 key numbers.',
+    '- bars: one bar per line, "label | value". A "*" marks the bar to read.',
+    '- timeline: one step per line, "when | what | state". The state is done, now, next or blocked.',
+    '- split: two columns, an image and its text, or before and after.',
+    '- cards: 2 to 4 parallel options. A heading with (推荐) marks the option you suggest.',
+    '- details <title>: content that stays folded until the reader opens it. When it holds a code block, open and close it with four backticks.',
+    '- decide: the first line is the question, each "- " line is an option, "(推荐)" marks the option you suggest. The reader picks an option on the page.',
+    'Callouts: "> [!NOTE]", "> [!TIP]", "> [!IMPORTANT]", "> [!WARNING]", "> [!CAUTION]" as the first line of a quote. A plain ">" is a quotation.',
+    'Images: one image on its own line is a figure. Images on adjacent lines, with no empty line between them, make a gallery. To show a screenshot, a video or an audio file, write its absolute local path in the text: ![caption](/abs/path.png). The tool uploads each file and puts it in place, in the same call. report_add_asset is only for files given as base64.',
+    'Tables: put the options in the columns. A header with (推荐) marks that column. A cell with only a status word (通过, 失败, 进行中, 未开始) becomes a coloured label.',
+    'The full guide with examples is at /share/r/_kit/guide.md on the host of the share link. The tool result gives layout hints; follow them with report_update.'
+].join('\n')
+
+const LAYOUT_FENCES = new Set(['stats', 'bars', 'timeline', 'split', 'cards', 'details', 'decide'])
+
+/** Short hints when a markdown report breaks the layout rules. The agent sees them in the tool result. */
+export function reportLayoutHints(markdown: string | undefined): string {
+    if (!markdown || !markdown.trim()) return ''
+    const hints: string[] = []
+    const lines = markdown.split('\n')
+
+    const parts = (markdown.match(/^## /gm) ?? []).length
+    if (markdown.length > 1500 && parts < 2) {
+        hints.push('Split the report into parts with "## " headings.')
+    }
+
+    const top = lines.findIndex((line) => line.trim())
+    const start = /^#\s/.test(lines[top]?.trim() ?? '') ? top + 1 : top
+    const first = lines.slice(start).find((line) => line.trim())?.trim() ?? ''
+    if (/^(\||[-*+]\s|\d+\.\s|#{2,}\s|```|~~~|!\[)/.test(first)) {
+        hints.push('Start with one paragraph that states the result and the key numbers, before any heading, list, table or image.')
+    }
+
+    // Top-level fences: a long code or log block that is not folded, and the layout blocks that are skipped.
+    let longCode = false
+    let fence: { mark: string; lang: string; start: number } | null = null
+    let tableRows = 0
+    let longTable = false
+    let lonelyImages = 0
+    let lonelyRun = 0
+    let previousBlank = true
+    lines.forEach((raw, index) => {
+        const line = raw.trim()
+        if (fence) {
+            if (line.startsWith(fence.mark) && /^(`+|~+)$/.test(line) && line.length >= fence.mark.length) {
+                if (!LAYOUT_FENCES.has(fence.lang) && index - fence.start - 1 > 20) longCode = true
+                fence = null
+            }
+            return
+        }
+        const open = /^(`{3,}|~{3,})\s*(\S*)/.exec(line)
+        if (open) {
+            fence = { mark: open[1] ?? '```', lang: (open[2] ?? '').toLowerCase(), start: index }
+            return
+        }
+        tableRows = line.startsWith('|') ? tableRows + 1 : 0
+        if (tableRows > 17) longTable = true
+        // An image alone in its paragraph, right after another lone image, should have been one gallery.
+        const lonely = /^!\[[^\]]*\]\([^)]*\)$/.test(line) && previousBlank && !(lines[index + 1] ?? '').trim().startsWith('![')
+        if (lonely) {
+            lonelyRun += 1
+            lonelyImages = Math.max(lonelyImages, lonelyRun)
+        } else if (line) {
+            lonelyRun = 0
+        }
+        previousBlank = !line
+    })
+    if (longCode) hints.push('Put code or logs longer than 20 lines in a details block (four backticks, language details).')
+    if (longTable) hints.push('Keep only the key rows of a long table in the text. Put the full table in a details block.')
+    if (lonelyImages >= 3) hints.push('Put screenshots that belong together on adjacent lines, with no empty line between them, to make a gallery.')
+
+    return hints.length > 0 ? `\n\nLayout hints:\n${hints.map((hint) => `- ${hint}`).join('\n')}` : ''
+}
+
+export const REPORT_ADD_ASSET_DESCRIPTION = 'Add an image, video, audio or other file to a report. Give the file as source_path, content_base64 or content_data_url. The result contains markdownRef, which is asset://<id>. Put each file in the report text at the place where the reader needs it. Use ![caption](asset://<id>) for an image, a video or an audio file. Use [name](asset://<id>) for other files. Then call report_update with the new markdown. The share page shows images in the text and plays video and audio in the text. The page puts each file that the markdown does not use in an Assets list at the end of the page. Do not tell the reader to look at that list or at "the attachment below".'
+
+export const HANDOFF_FOLDERS_DESCRIPTION = "List the folders of the user's notes folder that a handoff report of this session can go to: the folders this project used before, then the folders the notes index links to. Use one of them as handoff.folder in report_create or report_update."
 
 export const reportCreateInputSchema: z.ZodTypeAny = z.object({
     session_id: z.string().min(1).max(255).optional(),
@@ -21,7 +121,8 @@ export const reportCreateInputSchema: z.ZodTypeAny = z.object({
     markdown: z.string().max(400_000).optional(),
     html_path: z.string().min(1).max(1000).optional().describe(HTML_PATH_DESCRIPTION),
     metadata: z.unknown().optional(),
-    share_expires_in_hours: z.number().positive().max(24 * 365).optional()
+    handoff: reportHandoffSchema.optional(),
+    share_expires_in_hours: z.number().positive().max(24 * 365).optional().describe('Hours until the public link expires. At most 72 (3 days), which is also the default.')
 })
 
 export const memoryProposeInputSchema: z.ZodTypeAny = z.object({
@@ -39,14 +140,56 @@ export const MEMORY_SEARCH_DESCRIPTION = "Search the user's long-term memory by 
 
 export const MEMORY_PROPOSE_DESCRIPTION = "Offer one sentence for the user's long-term memory: a standing preference or rule the user stated, or a durable lesson or fact about this project. Matemind decides whether it is a fact, experience or principle, global or for this project, and may hold it for the user's review. Not for task progress, temporary details, secrets, or anything the code or git history already shows."
 
+export const employeeWhoamiInputSchema: z.ZodTypeAny = z.object({})
+
+export const EMPLOYEE_WHOAMI_DESCRIPTION = 'Who you are as a digital employee: name, home folder, main session, open issues and the current state package. Only works in a session that belongs to an employee.'
+
+export const employeeLogInputSchema: z.ZodTypeAny = z.object({
+    kind: z.enum(['goal', 'done', 'decision', 'todo', 'issue_open', 'issue_close', 'memory_add', 'memory_drop', 'inbox_done', 'note']).describe('What the line records. issue_open, issue_close, memory_add, memory_drop and inbox_done also change the issue list, the employee memory or the inbox.'),
+    text: z.string().min(1).max(2000).describe('One short line. For issue_close, memory_drop and inbox_done, put the first 8 characters of the id here.'),
+    ref: z.string().min(1).max(500).optional().describe('Optional reference: a file, a link or a close note. For memory_add: principle, experience or fact.')
+})
+
+export const EMPLOYEE_LOG_DESCRIPTION = [
+    'Write one line into your run log as a digital employee. Use goal, done, decision, todo or note for the record.',
+    'Use issue_open for a loose end. Write one problem in each line, with 120 characters at most. Use memory_add for a lesson or a fact that the employee must keep. Write one rule or one fact, with 200 characters at most.',
+    'From the main session, issue_open and memory_add write the issue list and the employee memory directly. The issue list holds 10 issues at most. The employee memory holds 20 memories or 3000 characters at most. When a list is full, the tool refuses the new line. Then use issue_close or memory_drop to remove an old line first.',
+    'From a task session or a clone, issue_open and memory_add send the line to the inbox of the main session. The main session decides what to keep.',
+    'Use issue_close to close an issue. Put the first 8 characters of the issue id in text. Every session can close an issue.',
+    'Use memory_drop to archive a memory. Put the first 8 characters of the memory id in text. Only the main session can do this.',
+    'Use inbox_done after you sort the inbox. Put the first 8 characters of each inbox id in text, with commas between them. Only the main session can do this.',
+    'The same open issue logged again only raises its count. The tool does not make a second line for it.'
+].join(' ')
+
+export const employeeSpawnInputSchema: z.ZodTypeAny = z.object({
+    task: z.string().min(1).max(20_000).describe('The one job the clone does, with everything it needs to know'),
+    title: z.string().min(1).max(80).optional().describe('Short name of the job; shown in the session list'),
+    key: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/).optional().describe('Optional name of a long-lived clone: the next job with the same key goes to it while it is alive')
+})
+
+export const EMPLOYEE_SPAWN_DESCRIPTION = 'Start a clone of yourself: a new session with your identity that does one job in parallel and reports back to you with employee_send. Only the main session can do this, at most 5 clones run at once, and a clone cannot start clones. Use it for independent jobs; use task_escalate for big code changes.'
+
+export const employeeSessionsInputSchema: z.ZodTypeAny = z.object({})
+
+export const EMPLOYEE_SESSIONS_DESCRIPTION = "List the sessions of your digital employee: the main session, clones, task sessions and scheduled runs, with each one's job, who sent it, whether it is online, and the last result it logged."
+
+export const employeeSendInputSchema: z.ZodTypeAny = z.object({
+    to: z.string().min(1).max(80).describe('"main" for the main session (woken if needed), "all" for every other live session, or a session id from employee_sessions'),
+    text: z.string().min(1).max(20_000).describe('The message: a job, a question, or a result')
+})
+
+export const EMPLOYEE_SEND_DESCRIPTION = "Send a message to another session of your digital employee. It goes through the employee's work group, so the user sees it; an offline target is woken. Clones report results to the session that sent them with this tool."
+
 export const reportUpdateInputSchema: z.ZodTypeAny = z.object({
     report_id: z.string().min(1).max(255),
     task_id: z.string().min(1).max(120).optional(),
     title: z.string().min(1).max(200).optional(),
     status: z.string().min(1).max(40).optional(),
     markdown: z.string().max(400_000).optional(),
+    section: z.string().min(1).max(200).optional().describe('Change one part only: the text of its "## " heading (the start is enough). markdown then holds that part alone, with or without its heading. The rest of the report stays as it is.'),
     html_path: z.string().max(1000).optional().describe(`${HTML_PATH_DESCRIPTION} An empty string removes the page.`),
-    metadata: z.unknown().optional()
+    metadata: z.unknown().optional(),
+    handoff: reportHandoffSchema.optional()
 })
 
 export const reportGetInputSchema: z.ZodTypeAny = z.object({
@@ -91,7 +234,7 @@ export const reportAddAssetInputSchema: z.ZodTypeAny = z.object({
 
 export const reportCreateShareInputSchema: z.ZodTypeAny = z.object({
     report_id: z.string().min(1).max(255),
-    expires_in_hours: z.number().positive().max(24 * 365).optional(),
+    expires_in_hours: z.number().positive().max(24 * 365).optional().describe('Hours until the public link expires. At most 72 (3 days), which is also the default.'),
     created_by: z.string().min(1).max(255).optional()
 })
 
@@ -115,6 +258,8 @@ export const taskDraftSubmitInputSchema: z.ZodTypeAny = z.object({
     task_id: z.string().min(1).max(40).describe('The task id from the guide message'),
     tag: z.string().min(1).max(40).optional().describe('The tag you picked for the task (lowercase); leave out when the guide message says the user set it'),
     repo_path: z.string().min(1).max(500).optional().describe('Absolute path of the repository you picked, when the guide message asks you to pick one'),
+    machine_id: z.string().min(1).max(100).optional().describe('The id of the machine you picked, when the guide message asks you to pick one; repo_path is then the path on that machine'),
+    machine_reason: z.string().min(1).max(80).optional().describe('One line on why you picked that machine'),
     goal: z.string().min(1).max(120).describe('One sentence: what the task achieves'),
     non_goals: z.array(z.string().min(1).max(200)).max(3).optional().describe('What the task does not do (at most 3)'),
     criteria: z.array(z.object({
@@ -167,6 +312,13 @@ export const taskDecisionAskInputSchema: z.ZodTypeAny = z.object({
     recommended: z.string().max(80).optional().describe('The label you recommend')
 })
 
+export const taskEscalateInputSchema: z.ZodTypeAny = z.object({
+    text: z.string().trim().min(1).max(4000).describe('What the task must achieve, with the background the planner needs; name the repositories when you know them'),
+    files: z.array(z.string().min(1).max(1000)).max(5).optional().describe('Absolute paths of reference files on this machine; each is copied into the task')
+})
+
+export const TASK_ESCALATE_DESCRIPTION = 'Escalate work into a Matemind task: for work that spans repositories, splits into parallel parts, or needs hours. Matemind drafts the goal and acceptance criteria, the user confirms, executor sessions do the work, and the delivery summary comes back to this session. Stay available here; do not do the task yourself.'
+
 export const taskIntegratedInputSchema: z.ZodTypeAny = z.object({
     task_id: z.string().min(1).max(40),
     branch: z.string().min(1).max(200),
@@ -184,7 +336,15 @@ export const taskReviewSubmitInputSchema: z.ZodTypeAny = z.object({
     suggestions: z.array(z.string().min(1).max(500)).max(10).optional().describe('Your own ideas outside the acceptance list; they never fail the review')
 })
 
+export const taskDecisionAnswerInputSchema: z.ZodTypeAny = z.object({
+    task_id: z.string().min(1).max(40),
+    decision_id: z.string().min(1).max(20).describe('The decision id from the Matemind message, for example d2'),
+    label: z.string().min(1).max(80).describe('The exact label of one option'),
+    reason: z.string().max(300).optional().describe('Why, in one sentence')
+})
+
 export const TASK_RUN_TOOL_DESCRIPTIONS = {
+    task_decision_answer: 'Answer a decision on a task of your employee. Only the main session of the employee who owns the task can use this tool. Use the task_id, the decision_id and the exact label of one option from the Matemind message. Write the reason in one sentence. Do not answer when the decision pushes, deploys, spends money or sends something outside. Do not answer when you are not sure. Then Matemind asks the user after 10 minutes.',
     task_plan_submit: 'Submit how a confirmed Matemind task splits into subtasks. Each subtask goes to an executor session in its own git worktree. Do not change code yourself.',
     subtask_done: 'Tell Matemind your subtask is done, with a summary and evidence. Commit to your branch first. Do not push.',
     task_decision_ask: 'Ask the user to decide something the work needs (a disagreement, out of scope, an unclear criterion, anything that pushes, deploys, spends or sends). Give 2 to 4 options with gains and costs. Go on with the parts that do not depend on it; the answer comes back to this session.',
@@ -225,7 +385,9 @@ const scheduleFields = {
     model: z.string().min(1).max(100).optional(),
     permission_mode: z.enum(['default', 'acceptEdits', 'bypassPermissions', 'plan']).optional().describe('bypassPermissions runs without permission prompts'),
     max_minutes: z.number().int().min(1).max(1440).optional().describe('A run still open after this fails and stops (default 90)'),
-    enabled: z.boolean().optional()
+    enabled: z.boolean().optional(),
+    session_target: z.string().regex(/^(isolated|main|named:[A-Za-z0-9_-]{1,40})$/).optional()
+        .describe('Digital employees only: where each run goes. isolated (default): a fresh session; main: your main session; named:<key>: one long-lived session per key')
 }
 
 export const scheduleCreateInputSchema: z.ZodTypeAny = z.object({
@@ -258,7 +420,7 @@ export const MATEMIND_MCP_TOOL_DEFINITIONS: MatemindMcpToolDefinition[] = [
     {
         name: 'report_create',
         title: 'Create Report',
-        description: 'Create a markdown report and a public share link. Public links use /share/r/<token> (for example <report-public-base-url>/share/r/FrG7h-uOFtuKw0Ay1S8NNWhuBB9uNgDq).',
+        description: REPORT_CREATE_DESCRIPTION,
         inputSchema: reportCreateInputSchema
     },
     {
@@ -274,9 +436,24 @@ export const MATEMIND_MCP_TOOL_DEFINITIONS: MatemindMcpToolDefinition[] = [
         inputSchema: memorySearchInputSchema
     },
     {
+        name: 'employee_whoami',
+        title: 'Employee Identity',
+        description: EMPLOYEE_WHOAMI_DESCRIPTION,
+        inputSchema: employeeWhoamiInputSchema
+    },
+    {
+        name: 'employee_log',
+        title: 'Employee Run Log',
+        description: EMPLOYEE_LOG_DESCRIPTION,
+        inputSchema: employeeLogInputSchema
+    },
+    { name: 'employee_spawn', title: 'Start a Clone', description: EMPLOYEE_SPAWN_DESCRIPTION, inputSchema: employeeSpawnInputSchema },
+    { name: 'employee_sessions', title: 'List My Sessions', description: EMPLOYEE_SESSIONS_DESCRIPTION, inputSchema: employeeSessionsInputSchema },
+    { name: 'employee_send', title: 'Message My Sessions', description: EMPLOYEE_SEND_DESCRIPTION, inputSchema: employeeSendInputSchema },
+    {
         name: 'report_update',
         title: 'Update Report',
-        description: 'Update report title/status/markdown/metadata, or its full HTML page (html_path). The share link stays the same.',
+        description: 'Update a report: title, status, markdown or its full HTML page (html_path). To change one part, give section (its "## " heading) and markdown for that part only; do not send the whole report again. The share link stays the same; the result is a short line, not the report.',
         inputSchema: reportUpdateInputSchema
     },
     {
@@ -294,8 +471,14 @@ export const MATEMIND_MCP_TOOL_DEFINITIONS: MatemindMcpToolDefinition[] = [
     {
         name: 'report_add_asset',
         title: 'Add Report Asset',
-        description: 'Attach image/file asset to a report using base64/data-url/source-path',
+        description: REPORT_ADD_ASSET_DESCRIPTION,
         inputSchema: reportAddAssetInputSchema
+    },
+    {
+        name: 'handoff_folders',
+        title: 'Handoff Folders',
+        description: HANDOFF_FOLDERS_DESCRIPTION,
+        inputSchema: handoffFoldersInputSchema
     },
     {
         name: 'report_create_share',
@@ -309,9 +492,11 @@ export const MATEMIND_MCP_TOOL_DEFINITIONS: MatemindMcpToolDefinition[] = [
         description: TASK_DRAFT_SUBMIT_DESCRIPTION,
         inputSchema: taskDraftSubmitInputSchema
     },
+    { name: 'task_escalate', title: 'Escalate Into a Task', description: TASK_ESCALATE_DESCRIPTION, inputSchema: taskEscalateInputSchema },
     { name: 'task_plan_submit', title: 'Submit Task Plan', description: TASK_RUN_TOOL_DESCRIPTIONS.task_plan_submit, inputSchema: taskPlanSubmitInputSchema },
     { name: 'subtask_done', title: 'Subtask Done', description: TASK_RUN_TOOL_DESCRIPTIONS.subtask_done, inputSchema: subtaskDoneInputSchema },
     { name: 'task_decision_ask', title: 'Ask the User to Decide', description: TASK_RUN_TOOL_DESCRIPTIONS.task_decision_ask, inputSchema: taskDecisionAskInputSchema },
+    { name: 'task_decision_answer', title: 'Decide for the Employee', description: TASK_RUN_TOOL_DESCRIPTIONS.task_decision_answer, inputSchema: taskDecisionAnswerInputSchema },
     { name: 'task_integrated', title: 'Branches Merged', description: TASK_RUN_TOOL_DESCRIPTIONS.task_integrated, inputSchema: taskIntegratedInputSchema },
     { name: 'task_review_submit', title: 'Submit Task Review', description: TASK_RUN_TOOL_DESCRIPTIONS.task_review_submit, inputSchema: taskReviewSubmitInputSchema },
     { name: 'scheduled_run_done', title: 'Scheduled Run Done', description: SCHEDULE_TOOL_DESCRIPTIONS.scheduled_run_done, inputSchema: scheduledRunDoneInputSchema },

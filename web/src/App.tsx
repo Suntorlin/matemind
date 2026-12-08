@@ -14,6 +14,7 @@ import { useIsMobileLayout } from '@/hooks/useIsMobileLayout'
 import { queryKeys } from '@/lib/query-keys'
 import { AppContextProvider } from '@/lib/app-context'
 import { fetchLatestMessages } from '@/lib/message-window-store'
+import { clearPersistedQueries } from '@/lib/query-cache-persist'
 import { useAppGoBack } from '@/hooks/useAppGoBack'
 import { useTranslation } from '@/lib/use-translation'
 import { VoiceProvider } from '@/lib/voice-context'
@@ -132,8 +133,8 @@ function AppInner() {
     const [sseDisconnected, setSseDisconnected] = useState(false)
     const [sseDisconnectReason, setSseDisconnectReason] = useState<string | null>(null)
     const syncTokenRef = useRef(0)
-    const needsFullRefreshRef = useRef(true)
-    const lastSessionsRefreshAtRef = useRef(0)
+    const needsFullRefreshRef = useRef(false)
+    const lastSessionsRefreshAtRef = useRef(Date.now())
     const isFirstConnectRef = useRef(true)
     const baseUrlRef = useRef(baseUrl)
     const pushPromptedRef = useRef(false)
@@ -146,6 +147,7 @@ function AppInner() {
         baseUrlRef.current = baseUrl
         isFirstConnectRef.current = true
         syncTokenRef.current = 0
+        clearPersistedQueries()
         queryClient.clear()
     }, [baseUrl, queryClient])
 
@@ -202,11 +204,20 @@ function AppInner() {
         // Increment token to track this specific connection
         const token = ++syncTokenRef.current
 
-        // Only force show banner on first connect (page load)
-        // Subsequent connects (session switches) use non-forced mode
-        // which only shows banner when returning from background
-        if (isFirstConnectRef.current) {
+        const wasFirstConnect = isFirstConnectRef.current
+        if (wasFirstConnect) {
             isFirstConnectRef.current = false
+            // Initial mount queries (sessions, session detail, messages) are already in-flight;
+            // avoid firing a duplicate burst the moment the SSE stream opens.
+            if (!needsFullRefreshRef.current) {
+                // The first message read can finish before the stream opens; read the open chat once more
+                // so nothing that arrived in between is lost.
+                if (selectedSessionId && api) {
+                    void fetchLatestMessages(api, selectedSessionId, { silent: true, afterInFlight: true })
+                }
+                endSync()
+                return
+            }
             startSync({ force: true })
         } else {
             startSync()
@@ -300,6 +311,7 @@ function AppInner() {
         enabled: Boolean(api && token),
         token: token ?? '',
         baseUrl,
+        api,
         subscription: eventSubscription,
         onConnect: handleSseConnect,
         onDisconnect: handleSseDisconnect,

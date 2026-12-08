@@ -6,7 +6,7 @@ describe('NewSession model options', () => {
         const claudeValues = MODEL_OPTIONS.claude.map((option) => option.value)
         expect(claudeValues).toEqual([
             'auto',
-            'claude-fable-5',
+            'claude-fable-5-2',
             'sonnet',
             'opus',
             'haiku',
@@ -32,9 +32,13 @@ describe('NewSession model options', () => {
         expect(codexValues).toContain('gpt-5.3-codex')
     })
 
-    it('uses Gemini auto/manual presets', () => {
+    it('offers the Antigravity Gemini 4 models between the default and manual presets', () => {
         const geminiValues = MODEL_OPTIONS.gemini.map((option) => option.value)
-        expect(geminiValues).toEqual(['auto-gemini-3', 'auto-gemini-2.5', 'manual'])
+        expect(geminiValues[0]).toBe('auto-gemini-3')
+        expect(geminiValues.at(-1)).toBe('manual')
+        expect(geminiValues).toContain('gemini-4-neon-high')
+        expect(geminiValues).toContain('gemini-4-neon-xhigh')
+        expect(geminiValues).not.toContain('auto-gemini-2.5')
     })
 
     it('includes Claude think effort options', () => {

@@ -49,7 +49,7 @@ registerRoute(
     ({ url }) => url.pathname.startsWith('/assets/'),
     new CacheFirst({
         cacheName: 'assets-runtime',
-        plugins: [new ExpirationPlugin({ maxEntries: 80, maxAgeSeconds: 60 * 60 * 24 * 30 })]
+        plugins: [new ExpirationPlugin({ maxEntries: 200, maxAgeSeconds: 60 * 60 * 24 * 30 })]
     })
 )
 
@@ -130,7 +130,7 @@ self.addEventListener('push', (event) => {
     const title = payload.title || 'Matemind'
     const body = payload.body ?? ''
     const icon = payload.icon ?? '/pwa-192x192.png'
-    const badge = payload.badge ?? '/badge-96x96.png'
+    const badge = payload.badge ?? '/badge-96x96.png?v=3'
     const data = payload.data
     const tag = payload.tag
 

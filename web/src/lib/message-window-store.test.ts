@@ -40,6 +40,27 @@ describe('fetchLatestMessages', () => {
         expect(state.messages.map((m) => m.seq)).toEqual([50, 51])
         expect(state.hasMore).toBe(true)
     })
+
+    it('reads again after an in-flight read when asked with afterInFlight', async () => {
+        let calls = 0
+        const api = {
+            getMessages: async () => {
+                calls += 1
+                const page = calls === 1 ? [message(1)] : [message(1), message(2)]
+                await new Promise((resolve) => setTimeout(resolve, 5))
+                return { messages: page, page: { hasMore: false } }
+            }
+        } as unknown as ApiClient
+
+        const first = fetchLatestMessages(api, sessionId)
+        // A plain call during the read is dropped; the afterInFlight call queues one more read.
+        await fetchLatestMessages(api, sessionId, { silent: true })
+        await fetchLatestMessages(api, sessionId, { silent: true, afterInFlight: true })
+        await first
+
+        expect(calls).toBe(2)
+        expect(getMessageWindowState(sessionId).messages.map((m) => m.seq)).toEqual([1, 2])
+    })
 })
 
 describe('incoming messages away from the bottom', () => {

@@ -19,10 +19,18 @@ interface Settings {
   cliApiToken?: string
   experimentalClaudeLoginShell?: boolean
   codexReportPromptEnabled?: boolean
+  // Hold a Claude turn end once when the last reply has no report share link (`/share/r/<token>`)
+  requireShareLink?: boolean
   // API URL for server connections (priority: env MATEMIND_API_URL > this > default)
   apiUrl?: string
   // Legacy field name (for migration, read-only)
   serverUrl?: string
+  // Cloudflare Access service token, for a hub behind Access (env MATEMIND_CF_ACCESS_CLIENT_ID/SECRET win)
+  cfAccessClientId?: string
+  cfAccessClientSecret?: string
+  // Root of the notes vault (Obsidian) on this machine; employee homes live under it. Interim until the
+  // multi-machine module provides it.
+  vaultRoot?: string
 }
 
 const defaultSettings: Settings = {}

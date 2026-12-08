@@ -9,10 +9,12 @@ import { projectNameFor } from '../memory/harvest'
 import type { MemoryService } from '../memory/service'
 import type { Store } from '../store'
 import type { StoredGroup, StoredTaskEvent } from '../store/types'
+import { z } from 'zod'
+
 import { TaskError } from './errors'
 import type { TaskKernel } from './kernel/kernel'
 import {
-    RUN_EVENT, RUN_LIMITS, currentSessionId, decisionAskSchema, isDeliverId, integratedSchema, planInputSchema, readRun, readyToStart, reviewSubmitSchema, subtaskDoneSchema
+    DELIVERY_DETAILS, RUN_EVENT, RUN_LIMITS, currentSessionId, decisionAskSchema, deliveryTooLong, isDeliverId, integratedSchema, planInputSchema, readRun, readyToStart, reviewSubmitSchema, subtaskDoneSchema
 } from './kernel/run'
 import { matchPrecedent } from './plugins/decisions/precedent'
 import { observe, type WatchedSession } from './plugins/observer/observer'
@@ -40,8 +42,8 @@ export type RunHost = {
     /** Starts a stopped session again with its history; returns its id now (a resume can change it), or null. */
     resume?: (namespace: string, sessionId: string) => Promise<string | null>
     session: (namespace: string, sessionId: string) => RunSession | null
-    /** When the session last wrote, and the shell commands it ran after `since`. */
-    activity: (sessionId: string, since: number) => { lastMessageAt: number; commands: string[]; lastStep?: string | null }
+    /** When the session last wrote, the shell commands it ran after `since`, and a quota refusal as its latest reply. */
+    activity: (sessionId: string, since: number) => { lastMessageAt: number; commands: string[]; lastStep?: string | null; quota?: { text: string; at: number } | null }
     stopSession: (namespace: string, sessionId: string) => Promise<void>
     /** Grants a permission request on the user's behalf (only read-only requests are). */
     approve: (sessionId: string, requestId: string) => Promise<void>
@@ -50,7 +52,22 @@ export type RunHost = {
     push: (namespace: string, notice: { title: string; body: string; url: string }) => Promise<void>
     createReport: (namespace: string, input: { title: string; markdown: string }) => { shareUrl: string | null }
     load: (namespace: string, sessionIds: string[], since: number) => import('@matemind/protocol/types').TaskLoad | null
+    /** Delivers a line to the employee's main session (waking it when needed); for tasks an employee escalated. */
+    wakeEmployee?: (namespace: string, employeeId: string, text: string, source?: string) => Promise<unknown>
+    /** A progress line for the employee's main session: sent when it is live, kept in its run log when not; never wakes. */
+    noticeEmployee?: (namespace: string, employeeId: string, text: string) => Promise<unknown>
+    /** The employee's current main session and name; null when the employee has none. */
+    employeeMain?: (namespace: string, employeeId: string) => { sessionId: string | null; name: string } | null
 }
+
+const employeeAnswerSchema = z.object({
+    label: z.string().trim().min(1).max(80),
+    reason: z.string().trim().max(300).optional(),
+    sessionId: z.string().min(1)
+})
+
+/** A decision on an employee's task waits this long for the employee's main session before the user is pushed. */
+const EMPLOYEE_DECISION_WAIT_MS = 10 * 60_000
 
 const ACTIVE_PHASES = new Set(['running', 'integrating', 'reviewing', 'fixing', 'delivering'])
 /** The lead stays up from the split to the user's verdict, so the user always has someone to talk to. */
@@ -133,6 +150,7 @@ export class RunService {
         this.kernel.log(namespace, taskId, RUN_EVENT.planSubmitted, { subtasks: parsed.data.subtasks })
         this.phase(namespace, taskId, 'running')
         this.host.timeline(namespace, taskId, `拆成了 ${parsed.data.subtasks.length} 个子任务：${parsed.data.subtasks.map((s) => s.title).join('、')}。`)
+        this.noticeEmployee(namespace, task, `[Matemind 任务进展] 任务「${task.name}」（${taskId}）拆成了 ${parsed.data.subtasks.length} 个子任务：${parsed.data.subtasks.map((s) => s.title).join('、')}。`)
         // The lead stays up: the user talks to it while the executors work.
         void this.dispatch(namespace, taskId)
         return { message: `Plan accepted: ${parsed.data.subtasks.length} subtasks start now. Stop here and wait; the user may talk to you on the task page.` }
@@ -193,6 +211,10 @@ export class RunService {
         const subtask = run?.subtasks.find((s) => s.id === parsed.data.subtaskId)
         if (!run || !subtask) throw new TaskError(`Unknown subtask ${parsed.data.subtaskId}.`, 404)
         if (subtask.state === 'done') return { message: 'Already recorded. You are done.' }
+        const tooLong = isDeliverId(subtask.id) ? deliveryTooLong(parsed.data.summary) : null
+        if (tooLong) {
+            throw new TaskError(`Rejected: the hand-over is too long for the user: ${tooLong}. Cut process, repeated facts and anything the user does not need to decide; keep the sections. Then call subtask_done again.`)
+        }
         // An executor waits for the user's answer to its own question: an answer that comes after it stopped would
         // reach no one. The lead's hand-over is not held; its open questions go into the report.
         const open = isDeliverId(subtask.id) || !subtask.sessionId ? [] : run.decisions.filter((d) => !d.answer && d.askedBy === subtask.sessionId)
@@ -297,6 +319,9 @@ export class RunService {
         if (reviewer) void this.host.stopSession(namespace, reviewer).catch(() => {})
         const failed = parsed.data.results.filter((r) => r.status === 'not_met')
         this.host.timeline(namespace, taskId, `评审第 ${round} 轮：达到 ${parsed.data.results.filter((r) => r.status === 'met').length} 条，没达到 ${failed.length} 条。`)
+        if (failed.length) {
+            this.noticeEmployee(namespace, task, `[Matemind 任务进展] 任务「${task.name}」（${taskId}）评审第 ${round} 轮没通过 ${failed.length} 条：${failed.map((r) => r.criterionId).join('、')}。${round < RUN_LIMITS.reviewRounds ? '已开返工。' : '返工次数用完，按现状交付。'}`)
+        }
         if (failed.length && round < RUN_LIMITS.reviewRounds) {
             const byId = new Map(task.acceptance.map((c) => [c.id, c]))
             void this.fix(namespace, task, failed.map((r) => `[${r.criterionId}] ${byId.get(r.criterionId)?.text ?? ''}：评审说 ${r.evidence}`), failed.map((r) => r.criterionId))
@@ -344,7 +369,7 @@ export class RunService {
             ],
             principles: this.principles(namespace, task),
             worktree: run.integration?.worktree ?? null,
-            previous: run.delivery ? [run.delivery.conclusion, run.delivery.body].join('\n') : null
+            previous: run.delivery ? [run.delivery.conclusion, run.delivery.body, ...(run.delivery.details ? [DELIVERY_DETAILS, run.delivery.details] : [])].join('\n') : null
         })
         const lead = await this.wakeLead(namespace, task, text, id).catch(() => null)
         if (!lead) {
@@ -410,6 +435,19 @@ export class RunService {
         this.phase(namespace, task.id, 'reporting')
         this.host.timeline(namespace, task.id, `做完了，等你验收：${conclusion}`, { report: { markdown } })
         void this.host.push(namespace, { title: `等你验收：${task.name}`, body: conclusion, url: `/groups/${task.id}` }).catch(() => {})
+        this.deliverToEmployee(namespace, task, `任务「${task.name}」（${task.id}）交付了，等用户验收。结论：${conclusion}${shareUrl ? `\n报告：${shareUrl}` : ''}`)
+    }
+
+    /** A progress line for the employee's main session; it never wakes a stopped one. */
+    private noticeEmployee(namespace: string, task: StoredGroup, text: string): void {
+        if (!task.employeeId || !this.host.noticeEmployee) return
+        void this.host.noticeEmployee(namespace, task.employeeId, text).catch(() => {})
+    }
+
+    /** The delivery summary goes back to the escalating employee's main session, so it can pick up the thread. */
+    private deliverToEmployee(namespace: string, task: StoredGroup, text: string): void {
+        if (!task.employeeId || !this.host.wakeEmployee) return
+        void this.host.wakeEmployee(namespace, task.employeeId, `[Matemind 任务交付] ${text}`).catch(() => {})
     }
 
     /** The user accepts the result, or asks for a change (which goes to a fixer, then review and a new report). */
@@ -423,6 +461,7 @@ export class RunService {
             this.kernel.move(namespace, taskId, 'done')
             await this.stopAll(namespace, taskId)
             this.host.timeline(namespace, taskId, '你接收了结果，任务完成。')
+            this.deliverToEmployee(namespace, task, `任务「${task.name}」（${taskId}）用户已验收通过。`)
             return
         }
         const text = body.text?.trim()
@@ -516,9 +555,30 @@ export class RunService {
             this.host.timeline(namespace, taskId, `按你以前的选择定了：${parsed.data.question} → ${precedent.label}`)
             return { message: `The user chose this before in a similar case: "${precedent.label}". Go on with it.` }
         }
+        const executor = subtaskId !== null && !isDeliverId(subtaskId)
+        const main = task.employeeId ? this.host.employeeMain?.(namespace, task.employeeId) ?? null : null
+        if (task.employeeId && main && this.host.wakeEmployee) {
+            const options = parsed.data.options.map((o) => `「${o.label}」${o.good ? `（好处：${o.good}）` : ''}${o.cost ? `（代价：${o.cost}）` : ''}`).join(' / ')
+            const prompt = [
+                `[Matemind 任务决策] 任务「${task.name}」（${taskId}）的会话问：${parsed.data.question}`,
+                parsed.data.context ? `背景：${parsed.data.context}` : null,
+                `选项：${options}${parsed.data.recommended ? `。提问的会话推荐「${parsed.data.recommended}」` : ''}。`,
+                `你按员工记忆和以往做法能定，就用 task_decision_answer 回答（task_id=${taskId}，decision_id=${id}，label 填选项原文，reason 写一句理由）。`,
+                `涉及推送、部署、花钱、对外发送，或你拿不准，就不要回答：${EMPLOYEE_DECISION_WAIT_MS / 60_000} 分钟后 Matemind 会转给用户。`
+            ].filter(Boolean).join('\n')
+            void this.host.wakeEmployee(namespace, task.employeeId, prompt, 'task-decision').catch(() => {})
+            this.host.timeline(namespace, taskId, `等员工「${main.name}」先定：${parsed.data.question}（${EMPLOYEE_DECISION_WAIT_MS / 60_000} 分钟没定就问你，你也可以直接选）`)
+            const timer = setTimeout(() => {
+                const still = this.run(namespace, taskId)?.decisions.find((d) => d.id === id)
+                if (!still || still.answer) return
+                this.host.timeline(namespace, taskId, `员工没定，等你拍板：${parsed.data.question}`)
+                void this.host.push(namespace, { title: `等你拍板：${task.name}`, body: parsed.data.question, url: `/groups/${taskId}` }).catch(() => {})
+            }, EMPLOYEE_DECISION_WAIT_MS)
+            ;(timer as { unref?: () => void }).unref?.()
+            return { message: `Sent to the employee's main session first, then to the user after ${EMPLOYEE_DECISION_WAIT_MS / 60_000} minutes. Go on with the parts that do not depend on it; the answer comes to this session as a message.${executor ? ' Do not call subtask_done before the answer.' : ''}` }
+        }
         this.host.timeline(namespace, taskId, `等你拍板：${parsed.data.question}`)
         void this.host.push(namespace, { title: `等你拍板：${task.name}`, body: parsed.data.question, url: `/groups/${taskId}` }).catch(() => {})
-        const executor = subtaskId !== null && !isDeliverId(subtaskId)
         return { message: `Sent to the user. Go on with the parts that do not depend on it; the answer comes to this session as a message.${executor ? ' Do not call subtask_done before the answer.' : ''}` }
     }
 
@@ -551,21 +611,39 @@ export class RunService {
         return resumed && this.host.session(namespace, resumed)?.active ? resumed : null
     }
 
-    async answerDecision(namespace: string, taskId: string, decisionId: string, label: string): Promise<void> {
+    /**
+     * The employee's main session settles a decision on that employee's task. Only the current main session of the
+     * task's employee may; the answer travels like the user's, but it is not recorded as the user's own precedent.
+     */
+    async answerDecisionAsEmployee(namespace: string, taskId: string, decisionId: string, body: unknown): Promise<{ message: string }> {
+        const parsed = employeeAnswerSchema.safeParse(body)
+        if (!parsed.success) throw new TaskError('Rejected: label and sessionId are required')
+        const task = this.requireRunning(namespace, taskId)
+        const main = task.employeeId ? this.host.employeeMain?.(namespace, task.employeeId) ?? null : null
+        if (!task.employeeId || !main || main.sessionId !== parsed.data.sessionId) {
+            throw new TaskError('Only the main session of the employee who owns this task can answer its decisions.', 409)
+        }
+        await this.answerDecision(namespace, taskId, decisionId, parsed.data.label, { by: 'employee', name: main.name, reason: parsed.data.reason ?? null })
+        return { message: `Answered: ${parsed.data.label}. The session that asked gets it now.` }
+    }
+
+    async answerDecision(namespace: string, taskId: string, decisionId: string, label: string, as: { by: 'user' } | { by: 'employee'; name: string; reason: string | null } = { by: 'user' }): Promise<void> {
         const task = this.requireRunning(namespace, taskId)
         const decision = this.run(namespace, taskId)?.decisions.find((d) => d.id === decisionId)
         if (!decision) throw new TaskError('Decision not found', 404)
         if (decision.answer) throw new TaskError('Already answered', 409)
-        if (!decision.options.some((o) => o.label === label)) throw new TaskError('Pick one of the options')
-        this.kernel.log(namespace, taskId, RUN_EVENT.decisionAnswered, { id: decisionId, label, by: 'user' })
-        this.host.timeline(namespace, taskId, `你定了：${decision.question} → ${label}`)
+        if (!decision.options.some((o) => o.label === label)) throw new TaskError(`Pick one of the options: ${decision.options.map((o) => o.label).join(' / ')}`)
+        this.kernel.log(namespace, taskId, RUN_EVENT.decisionAnswered, { id: decisionId, label, by: as.by, ...(as.by === 'employee' ? { reason: as.reason } : {}) })
+        this.host.timeline(namespace, taskId, as.by === 'employee'
+            ? `员工「${as.name}」定了：${decision.question} → ${label}${as.reason ? `（${as.reason}）` : ''}`
+            : `你定了：${decision.question} → ${label}`)
         const run = this.run(namespace, taskId)
         if (run?.phase === 'reporting' && run.integration) {
             await this.fixFromAnswer(namespace, task, decision, label)
         } else {
             // To the session that asked; if it stopped, or it is the lead (which does no work itself), also to the
             // sessions still working. Later sessions get it in their brief.
-            const text = answerPrompt(taskId, decision.question, label, 'user')
+            const text = answerPrompt(taskId, decision.question, label, as.by)
             let delivered = decision.askedBy ? await this.host.send(decision.askedBy, text, meta(taskId, `answer:${decisionId}`)).catch(() => false) : false
             if (!delivered || decision.askedBy === task.leadSessionId) {
                 for (const subtask of run?.subtasks ?? []) {
@@ -575,6 +653,8 @@ export class RunService {
             }
             if (!delivered) this.host.timeline(namespace, taskId, '提问的会话已经停了；这个决定会写进之后每个会话的指令。')
         }
+        // Only the user's own picks become precedents; the employee's are its judgment, not the user's word.
+        if (as.by !== 'user') return
         await this.memory.recordDecision({
             namespace, situation: decision.question, options: decision.options.map((o) => o.label), chosen: label,
             project: task.repoPath ? projectNameFor(task.repoPath) : null, tags: task.tag ? [task.tag] : [], sessionId: decision.askedBy, sourceRef: `task:${taskId}#${decisionId}`
@@ -708,7 +788,8 @@ export class RunService {
                     thinking: session.thinking,
                     lastMessageAt: Math.max(activity.lastMessageAt, subtask.startedAt ?? 0),
                     pendingRequests: session.pendingRequests,
-                    newCommands: activity.commands
+                    newCommands: activity.commands,
+                    quota: activity.quota ?? null
                 })
                 const request = session.pendingRequests[0]
                 this.live.set(subtask.sessionId, {

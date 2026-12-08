@@ -4,6 +4,12 @@ import type { AcceptanceCriterion, TaskDecision, TaskRun, TaskSubtask, TaskView 
 import { useTranslation } from '@/lib/use-translation'
 import {
     CheckRing,
+    AgentTimeline,
+    AtDetail,
+    DetailSwitch,
+    ReportDetailProvider,
+    StoryCards,
+    StatTiles,
     Checklist,
     DecisionCard,
     DecisionConfirmation,
@@ -16,11 +22,14 @@ import {
     type CheckItem,
     type ProgressItem,
     type ReportStat,
-    type ReportTone
+    type ReportTone,
+    type TimelineAgent,
+    type TimelineSpan
 } from '@/components/report'
 import { BottomSheet } from '@/components/mobile/BottomSheet'
 import { ChevronLeftIcon } from '@/components/mobile/icons'
 import { Button } from '@/components/ui/button'
+import { FitText } from '@/components/ui/FitText'
 import { InfoTip } from '@/components/ui/InfoTip'
 import { BriefFullMarkdownContent } from '@/components/AssistantChat/BriefFullMarkdownContent'
 import { ReportSheet, reportMarkdownForApp } from './ReportSheet'
@@ -170,8 +179,8 @@ function CheckSheet(props: { task: TaskView; run: TaskRun; criterion: Acceptance
                         <div className="flex items-center gap-3 border-t border-[var(--social-divider)] pt-4">
                             <ProgressOrb seed={owner.sessionId ?? owner.id} size={36} progress={criteriaDone(run, owner).done / criteriaDone(run, owner).total} tone={SUBTASK_TONE[owner.state]} />
                             <span className="min-w-0 flex-1">
-                                <span className="block truncate text-body text-[var(--social-fg)]">{owner.title}</span>
-                                <span className="block truncate text-footnote text-[var(--social-fg-muted)]">{t(`taskRun.state.${owner.state}`)}</span>
+                                <FitText kind="title" text={owner.title} className="text-body text-[var(--social-fg)]" />
+                                <FitText kind="label" lines={1} text={t(`taskRun.state.${owner.state}`)} className="text-footnote text-[var(--social-fg-muted)]" />
                             </span>
                             {owner.sessionId ? (
                                 <Button size="sm" variant="secondary" onClick={() => void navigate({ to: '/sessions/$sessionId', params: { sessionId: owner.sessionId! } })}>{t('taskRun.seeProcess')}</Button>
@@ -228,7 +237,9 @@ function Summary(props: { text: string; t: Translate }) {
         <>
             <SectionCaption>{props.t('taskRun.summary')}</SectionCaption>
             <button type="button" onClick={() => setOpen(!open)} className="mx-5 block text-left">
-                <span className={`whitespace-pre-line text-body leading-relaxed text-[var(--social-fg-muted)] ${open ? 'block' : 'line-clamp-3'}`}>{props.text}</span>
+                {open
+                    ? <span className="block whitespace-pre-line text-body leading-relaxed text-[var(--social-fg-muted)]">{props.text}</span>
+                    : <FitText kind="preview" lines={3} text={props.text} className="whitespace-pre-line text-body leading-relaxed text-[var(--social-fg-muted)]" />}
             </button>
         </>
     )
@@ -254,7 +265,7 @@ function SubtaskDetail(props: { task: TaskView; run: TaskRun; subtask: TaskSubta
             <button type="button" onClick={props.onBack} className="flex min-h-11 w-full items-center gap-1 px-4 text-left">
                 <ChevronLeftIcon className="h-4 w-4 shrink-0 text-[var(--social-fg-muted)]" />
                 <span className="min-w-0 flex-1">
-                    <span className="block truncate text-body font-semibold text-[var(--social-fg)]">{subtask.title}</span>
+                    <FitText kind="title" text={subtask.title} className="text-body font-semibold text-[var(--social-fg)]" />
                     {used ? <span className="block text-caption text-[var(--social-fg-muted)]">{t('taskRun.used', { time: used })}{subtask.branch ? ` · ${subtask.branch}` : ''}</span> : null}
                 </span>
             </button>
@@ -303,6 +314,28 @@ function SubtaskDetail(props: { task: TaskView; run: TaskRun; subtask: TaskSubta
     )
 }
 
+/** Every subtask that started, as a row on the task's shared time axis (minutes before now). */
+function timelineAgents(run: TaskRun, now: number, t: Translate): { agents: TimelineAgent[]; window: number } {
+    const started = workers(run).filter((s) => s.startedAt)
+    const earliest = started.reduce((min, s) => Math.min(min, s.startedAt!), now)
+    const span = Math.max(10, Math.ceil((now - earliest) / 60_000 / 10) * 10)
+    const agents = started.map((s): TimelineAgent => {
+        const status = subtaskStatus(run, s, now, t)
+        const waiting = Boolean(openDecisionOf(run, s) || s.live?.waiting)
+        const state: TimelineSpan['state'] = s.state === 'done' ? 'done' : s.state === 'stuck' || s.state === 'stopped' ? 'stuck' : waiting ? 'wait' : 'live'
+        const progress = criteriaDone(run, s)
+        return {
+            id: s.id,
+            seed: s.sessionId ?? s.id,
+            name: s.title,
+            tone: status.tone,
+            progress: progress.total > 0 ? progress.done / progress.total : 0,
+            spans: [{ from: (s.startedAt! - now) / 60_000, to: s.doneAt ? (s.doneAt - now) / 60_000 : 0, state, label: s.state === 'done' && s.doneAt ? duration(s.doneAt - s.startedAt!, t) : status.text }]
+        }
+    })
+    return { agents, window: span }
+}
+
 function runHeadline(task: TaskView, run: TaskRun, t: Translate): string {
     const open = run.decisions.filter((d) => !d.answer).length
     const list = workers(run).filter((s) => !s.fix)
@@ -346,6 +379,7 @@ export function RunReport(props: {
     const [subtaskId, setSubtaskId] = useState<string | null>(null)
     const [checkId, setCheckId] = useState<string | null>(null)
     const [reportOpen, setReportOpen] = useState(false)
+    const [storiesOpen, setStoriesOpen] = useState(false)
     // One stable callback: an inline one runs on every re-render (data refresh) and pulls the page back to the top.
     const scrollToTop = useCallback((el: HTMLSpanElement | null) => el?.scrollIntoView({ block: 'start' }), [])
     const now = Date.now()
@@ -372,7 +406,7 @@ export function RunReport(props: {
             { value: t('taskRun.count', { n: stuck }), label: t('taskRun.stat.stuck') },
             { value: t('taskRun.count', { n: open.length }), label: t('taskRun.stat.waiting') }
         ]
-    const meta = [task.tag ? `#${task.tag}` : null, task.repoPath?.split('/').filter(Boolean).pop(), run.integration?.branch].filter(Boolean).join(' · ')
+    const meta = [task.tag ? `#${task.tag}` : null, task.repoPath?.split('/').filter(Boolean).pop(), task.machineName, run.integration?.branch].filter(Boolean).join(' · ')
     const subtask = subtaskId ? run.subtasks.find((s) => s.id === subtaskId) ?? null : null
     // What the lead handed over leads the page, newest version only; it is stale once the user asks for a change.
     const lastRevision = run.revisions?.at(-1) ?? null
@@ -419,6 +453,16 @@ export function RunReport(props: {
         if (item.id === 'lead' && task.leadSessionId) void navigate({ to: '/sessions/$sessionId', params: { sessionId: task.leadSessionId } })
         else setSubtaskId(item.id)
     }
+    const timeline = finished ? null : timelineAgents(run, now, t)
+    const toDecisions = () => document.getElementById('task-decisions')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    // The same report as a few cards, one idea each, for a quick look on a phone.
+    const stories = [
+        { id: 'result', label: t('taskRun.story.result'), content: <div className="flex flex-col gap-4"><p className="m-0 text-title font-semibold leading-snug text-[var(--social-fg)]">{runHeadline(task, run, t)}</p><StatTiles stats={stats} /></div> },
+        ...(open.length > 0 ? [{ id: 'waiting', label: t('taskReport.waiting'), content: <Decisions run={run} decisions={open} onAnswer={props.onAnswer} onAsk={props.onAsk} now={now} t={t} /> }] : []),
+        ...(timeline && timeline.agents.length > 0 ? [{ id: 'progress', label: t('taskRun.progress'), content: <AgentTimeline agents={timeline.agents} window={timeline.window} /> }] : items.length > 0 ? [{ id: 'progress', label: t('taskRun.progress'), content: <ProgressList items={items} onOpen={() => {}} /> }] : []),
+        ...(risks.length > 0 ? [{ id: 'risks', label: t('taskRun.risks'), content: <RiskNotice risks={risks} /> }] : []),
+        { id: 'checks', label: t('taskGuide.criteria'), content: <Checklist items={task.acceptance.map((c) => checkOf(run, c, t))} /> }
+    ]
 
     return (
         <>
@@ -434,13 +478,33 @@ export function RunReport(props: {
                     ) : null}
                 </p>
             ) : null}
+            <div className="mx-4 mt-3 sm:hidden">
+                <Button variant="secondary" size="sm" className="w-full" onClick={() => setStoriesOpen(true)}>{t('taskRun.story.open')}</Button>
+            </div>
+            {storiesOpen ? (
+                <div className="fixed inset-0 z-50 bg-[var(--social-surface)] pt-[env(safe-area-inset-top)]">
+                    <StoryCards title={task.name} seed={task.leadSessionId ?? task.id} stories={stories} onClose={() => setStoriesOpen(false)} />
+                </div>
+            ) : null}
 
             {delivery && delivery.body ? (
                 <>
                     <SectionCaption>{t('taskRun.delivery')}</SectionCaption>
-                    <div className="mx-4 rounded-2xl border border-[var(--social-border)] bg-[var(--social-surface)] p-4">
-                        <BriefFullMarkdownContent content={reportMarkdownForApp(delivery.body)} className="text-body [&>*:first-child]:!mt-0" />
-                    </div>
+                    {delivery.details ? (
+                        // One line / key points / everything: the lead's conclusion, its body, and the folded details.
+                        <ReportDetailProvider initial="points">
+                            <div className="mx-4 flex flex-col gap-3 rounded-2xl border border-[var(--social-border)] bg-[var(--social-surface)] p-4">
+                                <DetailSwitch />
+                                <p className="m-0 text-body font-semibold text-[var(--social-fg)]">{delivery.conclusion}</p>
+                                <AtDetail from="points"><BriefFullMarkdownContent content={reportMarkdownForApp(delivery.body)} className="text-body [&>*:first-child]:!mt-0" /></AtDetail>
+                                <AtDetail from="full"><BriefFullMarkdownContent content={reportMarkdownForApp(delivery.details)} className="border-t border-[var(--social-divider)] pt-3 text-body [&>*:first-child]:!mt-0" /></AtDetail>
+                            </div>
+                        </ReportDetailProvider>
+                    ) : (
+                        <div className="mx-4 rounded-2xl border border-[var(--social-border)] bg-[var(--social-surface)] p-4">
+                            <BriefFullMarkdownContent content={reportMarkdownForApp(delivery.body)} className="text-body [&>*:first-child]:!mt-0" />
+                        </div>
+                    )}
                 </>
             ) : revision ? (
                 <>
@@ -456,6 +520,7 @@ export function RunReport(props: {
 
             {open.length > 0 ? (
                 <>
+                    <span id="task-decisions" className="block scroll-mt-16" aria-hidden="true" />
                     <SectionCaption>{t('taskReport.waiting')}</SectionCaption>
                     <Decisions run={run} decisions={open} onAnswer={props.onAnswer} onAsk={props.onAsk} now={now} t={t} />
                 </>
@@ -464,6 +529,11 @@ export function RunReport(props: {
             {finished ? null : items.length > 0 ? (
                 <>
                     <SectionCaption>{t('taskRun.progress')}</SectionCaption>
+                    {timeline && timeline.agents.length > 0 ? (
+                        <div className="mx-4 mb-3">
+                            <AgentTimeline agents={timeline.agents} window={timeline.window} onDecide={toDecisions} onOpen={(agent) => setSubtaskId(agent.id)} />
+                        </div>
+                    ) : null}
                     <div className="mx-4"><ProgressList items={items} onOpen={openProgress} /></div>
                 </>
             ) : null}
@@ -496,7 +566,7 @@ export function RunReport(props: {
                         {answered.map((d) => (
                             <div key={d.id} className="flex min-h-[52px] items-center gap-3 px-4 py-3">
                                 <span className="min-w-0 flex-1 text-body text-[var(--social-fg)]">{d.question} → {d.answer!.label}</span>
-                                <span className="shrink-0 text-footnote text-[var(--social-fg-subtle)]">{d.answer!.by === 'precedent' ? t('taskRun.byPrecedent') : t('taskRun.byYou')}</span>
+                                <span className="shrink-0 text-footnote text-[var(--social-fg-subtle)]">{d.answer!.by === 'precedent' ? t('taskRun.byPrecedent') : d.answer!.by === 'employee' ? t('taskRun.byEmployee') : t('taskRun.byYou')}</span>
                             </div>
                         ))}
                     </div>

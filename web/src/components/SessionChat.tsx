@@ -54,6 +54,7 @@ import { useToast } from '@/lib/toast-context'
 import { registerSessionStore, registerVoiceHooksStore, voiceHooks } from '@/realtime'
 import { supportsQueueControlsFlavor } from '@/lib/agentFlavorUtils'
 import type { ChatViewMode } from '@/hooks/useChatViewMode'
+import { TurnPages } from '@/components/AssistantChat/TurnPages'
 import { computeRunStats, computeTimeSeparators } from '@/components/mobile/chatTimeline'
 import { QueueSheet, QueueStatusSheet } from '@/components/AssistantChat/QueueSheets'
 import { getContextBudgetTokens } from '@/chat/modelConfig'
@@ -422,6 +423,7 @@ export function SessionChat(props: {
     const [isMcpGuideExpanded, setIsMcpGuideExpanded] = useState(false)
     const [customMcpGuideInput, setCustomMcpGuideInput] = useState('')
     const [composerInjectedPrompt, setComposerInjectedPrompt] = useState<{ id: number; text: string } | null>(null)
+    const [turnListOpen, setTurnListOpen] = useState(false)
     const composerPromptIdRef = useRef(0)
     const queueFullTextByIdRef = useRef<Map<string, string>>(new Map())
     const queueFullTextByPreviewRef = useRef<Map<string, string>>(new Map())
@@ -612,7 +614,7 @@ export function SessionChat(props: {
     }, [props.session.metadata?.collaborationMode])
 
     const normalizedMessages: NormalizedMessage[] = useMemo(() => {
-        if (props.viewMode === 'brief') {
+        if (props.viewMode === 'brief' || props.viewMode === 'pages') {
             normalizedCacheRef.current.clear()
             blocksByIdRef.current.clear()
             prevSessionIdRef.current = props.session.id
@@ -649,7 +651,7 @@ export function SessionChat(props: {
     }, [props.messages, props.session.id, props.viewMode])
 
     const toolProgress = useMemo(
-        () => (props.viewMode === 'brief' ? null : extractToolProgress(props.messages)),
+        () => (props.viewMode === 'brief' || props.viewMode === 'pages' ? null : extractToolProgress(props.messages)),
         [props.messages, props.viewMode]
     )
 
@@ -1423,6 +1425,7 @@ export function SessionChat(props: {
                     onViewTerminal={props.session.active ? handleViewTerminal : undefined}
                     viewMode={props.viewMode}
                     onViewModeChange={props.onViewModeChange}
+                    onOpenTurns={props.viewMode === 'pages' ? () => setTurnListOpen(true) : undefined}
                     zoomController={props.viewMode === 'normal' ? chatZoom : undefined}
                     usage={{
                         contextSize: latestContextSize,
@@ -1512,7 +1515,21 @@ export function SessionChat(props: {
                             </div>
                         ) : null}
 
-                        {props.viewMode === 'brief' ? (
+                        {props.viewMode === 'pages' ? (
+                            <TurnPages
+                                turns={props.turns}
+                                isLoading={props.isLoadingTurns}
+                                hasMore={props.hasMoreTurns}
+                                isLoadingMore={props.isLoadingMoreTurns}
+                                onLoadMoreTurns={props.onLoadMoreTurns}
+                                listOpen={turnListOpen}
+                                onListOpenChange={setTurnListOpen}
+                                api={props.api}
+                                session={props.session}
+                                thinking={Boolean(props.session.thinking)}
+                                onSendNotes={(text) => props.onSend(text)}
+                            />
+                        ) : props.viewMode === 'brief' ? (
                             <BriefTurnList
                                 api={props.api}
                                 session={props.session}

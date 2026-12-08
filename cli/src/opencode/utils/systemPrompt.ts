@@ -14,6 +14,7 @@ import { buildPromptWithMatemindAgentInstructions, isPureContextModeEnabled } fr
 export const TITLE_INSTRUCTION = trimIdent(`
     ALWAYS when you start a new chat - you must call the tool "matemind_change_title" to set a chat title.
     Keep the title specific and stable across follow-up steps.
+    Also pass short_title: the same title in a few words (at most 6 Chinese characters or 3 English words), shown where space is narrow.
     Title must summarize the most important outcome of the session, not a secondary step.
     If you implemented a feature and also ran tests, title the feature work, not test execution.
     Do NOT downgrade to generic action-only titles like "Commit changes".

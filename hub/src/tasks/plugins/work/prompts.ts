@@ -3,6 +3,7 @@
  * WORK_MARKER so memory never reads it as the user's words.
  */
 import type { AcceptanceCriterion, TaskSubtask } from '@matemind/protocol/types'
+import { DELIVERY_DETAILS, DELIVERY_LIMITS } from '../../kernel/run'
 
 export const WORK_MARKER = '[MATEMIND_TASK_WORK]'
 
@@ -147,9 +148,6 @@ export function fixPrompt(brief: TaskBrief, items: string[], worktree: string, s
     ].join('\n')
 }
 
-/** The user reads the hand-over on a phone: short, well inside subtask_done's summary limit. */
-const DELIVERY_MAX = 800
-
 /**
  * After review the lead hands the result to the user: it alone decides what the user sees, in the user's own
  * writing rules. A new hand-over replaces the last one, so it says what changed since.
@@ -177,15 +175,12 @@ export function deliverPrompt(brief: TaskBrief, input: {
         '',
         '## 要做的事',
         `1. 读上面的材料。要核对时，只读${input.worktree ? `结果目录 ${input.worktree} 里的` : '相关'}文件，不改文件，不提交。`,
-        `2. 写交付说明（markdown，不超过 ${DELIVERY_MAX} 字）。用户只看这一份，你对它负责：`,
-        '   - 第一行：一句话结论，不超过 40 字，不加 # 或 **。',
-        '   - 「## 要你做的事」：编号，最多 3 条；没有就写「没有。」',
-        ...(brief.userMessages?.some((line) => line.startsWith('验收时要改：'))
-            ? ['   - 「## 按你的意见改了」：用户验收时要改的，每条一句：改了什么，在哪看。']
-            : []),
-        '   - 「## 交付物」：给公网链接（报告、截图），一行一个，写清是什么。不给 localhost 或本机路径以外的内网地址。',
-        '   - 「## 关键数字」：最多 3 条，只放影响用户决定的。',
-        '   - 「## 风险」：没有就不写这一节。',
+        `2. 写交付说明（markdown）。用户在手机上看，「${DELIVERY_DETAILS}」以上的部分要一屏看完：不超过 ${DELIVERY_LIMITS.main} 字，链接不算；超了 Matemind 会退回。用户只看这一份，你对它负责：`,
+        `   - 第一行：一句话结论，不超过 ${DELIVERY_LIMITS.conclusion} 字，不加 # 或 **。`,
+        `   - 「## 要你做的事」：编号，最多 ${DELIVERY_LIMITS.todo} 条，每条一句，写做什么，不写为什么；没有就写「没有。」`,
+        '   - 「## 风险」：最多 2 条，每条一句；没有就不写这一节。',
+        '   - 「## 交付物」：给公网链接（报告、截图），一行一个，写成 [是什么](链接)，不贴裸链接。不给 localhost 或本机路径以外的内网地址。',
+        `   - 「${DELIVERY_DETAILS}」（放最后，Matemind 会折叠，不超过 ${DELIVERY_LIMITS.details} 字）：${brief.userMessages?.some((line) => line.startsWith('验收时要改：')) ? '「### 按你的意见改了」每条一句：改了什么，在哪看；' : ''}「### 关键数字」最多 3 条，只放影响用户决定的；要你做的事的理由也放这里。`,
         '   - 只写结论和用户要用的东西，不写过程，不贴执行会话的原话。',
         `3. 调用 subtask_done：task_id 填 "${brief.taskId}"，subtask_id 填 "${input.subtaskId}"，summary 填交付说明全文。`,
         '4. 提交后停下。'
@@ -229,6 +224,7 @@ export function answerHandedPrompt(taskId: string, question: string, label: stri
     return `${WORK_MARKER} 任务 ${taskId}：「${question}」用户选了：${label}。Matemind 已按这个开了一轮返工，返工会话去做；你不用动手，也不用再开返工。`
 }
 
-export function answerPrompt(taskId: string, question: string, label: string, by: 'user' | 'precedent'): string {
-    return `${WORK_MARKER} 任务 ${taskId}：「${question}」${by === 'user' ? '用户选了' : '按用户以前的同类选择'}：${label}。按这个继续。`
+export function answerPrompt(taskId: string, question: string, label: string, by: 'user' | 'precedent' | 'employee'): string {
+    const who = by === 'user' ? '用户选了' : by === 'employee' ? '员工主会话定了' : '按用户以前的同类选择'
+    return `${WORK_MARKER} 任务 ${taskId}：「${question}」${who}：${label}。按这个继续。`
 }

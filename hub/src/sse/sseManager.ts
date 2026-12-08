@@ -74,6 +74,36 @@ export class SSEManager {
         }
     }
 
+    /** Updates an active subscription's filters in-place so route switches don't reopen the SSE stream. */
+    updateSubscription(
+        id: string,
+        namespace: string,
+        patch: {
+            all?: boolean
+            sessionId?: string | null
+            machineId?: string | null
+            groupId?: string | null
+        }
+    ): boolean {
+        const connection = this.connections.get(id)
+        if (!connection || connection.namespace !== namespace) {
+            return false
+        }
+        if (patch.all !== undefined) {
+            connection.all = patch.all
+        }
+        if (patch.sessionId !== undefined) {
+            connection.sessionId = patch.sessionId
+        }
+        if (patch.machineId !== undefined) {
+            connection.machineId = patch.machineId
+        }
+        if (patch.groupId !== undefined) {
+            connection.groupId = patch.groupId
+        }
+        return true
+    }
+
     async sendToast(namespace: string, event: Extract<SyncEvent, { type: 'toast' }>): Promise<number> {
         const deliveries: Array<Promise<{ id: string; ok: boolean }>> = []
         for (const connection of this.connections.values()) {

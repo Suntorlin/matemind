@@ -17,6 +17,8 @@ export interface SpawnSessionOptions {
     token?: string
     sessionType?: 'simple' | 'worktree'
     worktreeName?: string
+    /** Spawn as this digital employee: the child gets MATEMIND_EMPLOYEE_* env and injects the identity files. */
+    employee?: { id: string; name: string; home: string; compactThreshold?: number; role?: 'main' | 'clone' | 'worker' }
 }
 
 export type SpawnSessionResult =

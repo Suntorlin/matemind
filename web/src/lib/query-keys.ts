@@ -7,6 +7,7 @@ export const queryKeys = {
     messages: (sessionId: string) => ['messages', sessionId] as const,
     turns: (sessionId: string) => ['turns', sessionId] as const,
     machines: ['machines'] as const,
+    machinesAll: ['machines', 'all'] as const,
     machineCodexCredentials: (machineId: string) => ['machine-codex-credentials', machineId] as const,
     previewUrlHistory: ['preview-url-history'] as const,
     experimentalSettings: ['experimental-settings'] as const,
@@ -32,9 +33,23 @@ export const queryKeys = {
     ] as const,
     slashCommands: (sessionId: string) => ['slash-commands', sessionId] as const,
     skills: (sessionId: string) => ['skills', sessionId] as const,
+    gallery: ['gallery'] as const,
+    /** Under `gallery`, so a change to the gallery refreshes the picker too. */
+    galleryCandidates: (query: string, since: number | null = null, until: number | null = null) => ['gallery', 'candidates', query, since, until] as const,
+    galleryCandidateBuckets: (query: string, since: number | null, until: number | null) => ['gallery', 'candidates', 'buckets', query, since, until] as const,
+    /** Under `gallery`: whether a chat turn's report is on the wall. */
+    galleryToken: (token: string) => ['gallery', 'token', token] as const,
     schedules: ['schedules'] as const,
     /** Under `schedules`, so a schedule-updated event refreshes it with the list. */
     schedule: (scheduleId: string) => ['schedules', scheduleId] as const,
+    employees: ['employees'] as const,
+    /** Under `employees`, so an employee-updated event refreshes it with the list. */
+    employee: (employeeId: string) => ['employees', employeeId] as const,
+    employeeIdentity: (employeeId: string) => ['employees', employeeId, 'identity'] as const,
+    employeeMemory: (employeeId: string) => ['employees', employeeId, 'memory'] as const,
+    employeeMetrics: (employeeId: string) => ['employees', employeeId, 'metrics'] as const,
+    employeeReviews: (employeeId: string) => ['employees', employeeId, 'reviews'] as const,
+    employeeSessions: (employeeId: string) => ['employees', employeeId, 'sessions'] as const,
     reviewLoops: ['review-loops'] as const,
     reviewLoop: (loopId: string) => ['review-loop', loopId] as const,
 }

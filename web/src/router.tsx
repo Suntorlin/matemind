@@ -1,6 +1,6 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { DndContext, KeyboardSensor, MouseSensor, TouchSensor, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
-import { SortableContext, rectSortingStrategy, sortableKeyboardCoordinates, useSortable } from '@dnd-kit/sortable'
+import { SortableContext, horizontalListSortingStrategy, sortableKeyboardCoordinates, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { useQueryClient } from '@tanstack/react-query'
 import {
@@ -17,20 +17,36 @@ import {
     useSearch,
 } from '@tanstack/react-router'
 import { App } from '@/App'
-import { MemoryPage } from '@/routes/memory'
-import { SessionChat } from '@/components/SessionChat'
 import { SessionFeed, SessionList, formatRelativeTime, type NewSessionPreset } from '@/components/SessionList'
+import {
+    loadDebugDiffPage,
+    loadEmployeeDetailPage,
+    loadFilePage,
+    loadFilesPage,
+    loadGroupDetailPage,
+    loadMemoryPage,
+    loadNewSession,
+    loadNewTaskForm,
+    loadPreviewPage,
+    loadReviewLoopDetailPage,
+    loadReviewLoopsIndexPage,
+    loadGalleryPage,
+    loadScheduledDetailPage,
+    loadSessionChat,
+    loadSettingsPage
+} from '@/lib/route-preload'
 import { PinnedStoriesStrip } from '@/components/mobile/PinnedStoriesStrip'
 import { MobilePageHeader, MobileTabBar } from '@/components/mobile/MobileTabBar'
-import { ChevronLeftIcon, ChevronRightIcon, FolderIcon, MoreHorizontalIcon, PlusCircleIcon, RecentIcon, SearchIcon, TagIcon } from '@/components/mobile/icons'
+import { ChevronRightIcon, FolderIcon, MoreHorizontalIcon, PlusCircleIcon, RecentIcon, SearchIcon, TagIcon } from '@/components/mobile/icons'
 import { tagChipClass } from '@/components/ui/tagChip'
 import { MobileSearchField } from '@/components/mobile/MobileSearchField'
 import { GroupAvatar, Orb, PairAvatar } from '@/components/mobile/SessionAvatar'
 import { DesktopPaneHeader } from '@/components/mobile/DesktopPaneHeader'
 import { SubPageHeader } from '@/components/mobile/SubPageHeader'
+import { FitText } from '@/components/ui/FitText'
 import { useIsMobileLayout } from '@/hooks/useIsMobileLayout'
-import { applySessionTagOrder, loadSessionTagOrder, moveSessionTag, persistSessionTagOrder } from '@/components/sessionTagOrder'
-import { NewSession } from '@/components/NewSession'
+import { applySessionTagOrder, loadHiddenSessionTags, loadSessionTagOrder, moveSessionTag, persistHiddenSessionTags, persistSessionTagOrder } from '@/components/sessionTagOrder'
+import { SessionTagManagerDialog } from '@/components/SessionTagManagerDialog'
 import {
     loadLastSessionConfig,
     loadPreferredAgent,
@@ -39,8 +55,11 @@ import {
     loadPreferredServiceTier,
     loadPreferredThinkEffort,
     loadPreferredYoloMode,
-    pickRememberedConfig
+    pickRememberedConfig,
+    rememberedAccountSelection
 } from '@/components/NewSession/preferences'
+import { accountsKey } from '@/components/ClaudeAccounts/Settings'
+import type { ClaudeAccountSelection } from '@matemind/protocol/schemas'
 import { resolveSpawnModel, resolveSpawnServiceTier, resolveSpawnSessionSettings, resolveSpawnThinkEffort } from '@/components/NewSession/spawnPayload'
 import { LoadingState } from '@/components/LoadingState'
 import { useAppContext } from '@/lib/app-context'
@@ -48,6 +67,7 @@ import { useAppGoBack } from '@/hooks/useAppGoBack'
 import { isTelegramApp } from '@/hooks/useTelegram'
 import { useMessages } from '@/hooks/queries/useMessages'
 import { useConversationTurns } from '@/hooks/queries/useConversationTurns'
+import { useEmployees } from '@/hooks/queries/useEmployees'
 import { useMachines } from '@/hooks/queries/useMachines'
 import { useSession } from '@/hooks/queries/useSession'
 import { useSessions } from '@/hooks/queries/useSessions'
@@ -72,37 +92,49 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { RenameSessionDialog } from '@/components/RenameSessionDialog'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/EmptyState'
-import { FEED_ROW_CLASS } from '@/components/ui/ListRow'
+import { FeedRow } from '@/components/ui/FeedRow'
 import { IconButton } from '@/components/ui/IconButton'
 import { TextField } from '@/components/ui/TextField'
 import type { GroupDetail, SessionSummary, TaskStatus, TaskView } from '@/types/api'
 import { Badge, DotBadge } from '@/components/ui/badge'
-import { NewTaskForm } from '@/components/tasks/NewTaskForm'
 import { TaskActionMenu } from '@/components/tasks/TaskActionMenu'
 import { safeCopyToClipboard } from '@/lib/clipboard'
 import { cn } from '@/lib/utils'
 import { ProgressOrb, type ReportTone } from '@/components/report'
 import { filterSessionsBySearch } from '@/lib/session-search'
+import { tagLabel } from '@/lib/employee-tags'
 import { getUserTags, isSessionPinned, isSessionSnoozed } from '@/lib/session-pins'
+
+const isEmployeeSession = (session: SessionSummary): boolean =>
+    Boolean(session.metadata?.employeeId) || Boolean(session.metadata?.tags?.some((tag) => tag.startsWith('employee:')))
 import { useMinuteClock } from '@/hooks/useMinuteClock'
 import { useSessionPin, useSessionSnooze } from '@/hooks/mutations/useSessionPin'
 import { useArchiveSession } from '@/hooks/mutations/useArchiveSession'
-import FilesPage from '@/routes/sessions/files'
-import FilePage from '@/routes/sessions/file'
 import { SessionDockLayout } from '@/components/SessionDockLayout'
-import PreviewPage from '@/routes/sessions/preview'
-import SettingsPage from '@/routes/settings'
-import DebugDiffPage from '@/routes/debug/diff'
-import GroupDetailPage from '@/routes/groups/detail'
 import { GroupInfoPanelContext } from '@/routes/groups/group-info'
-import ReviewLoopsIndexPage from '@/routes/review-loops/index'
-import ReviewLoopDetailPage from '@/routes/review-loops/detail'
 import ScheduledListPage from '@/routes/scheduled/index'
-import ScheduledDetailPage from '@/routes/scheduled/detail'
+import EmployeesListPage from '@/routes/employees/index'
 import { useGroups } from '@/hooks/queries/useGroups'
 import { useReviewLoops } from '@/hooks/queries/useReviewLoops'
 import type { ReviewLoop } from '@/types/api'
 import { ReviewLoopStatusBadge, CreateLoopModal, type CreateLoopData } from '@/components/ReviewLoop'
+
+const SessionChat = lazy(() => loadSessionChat().then((m) => ({ default: m.SessionChat })))
+const NewSession = lazy(() => loadNewSession().then((m) => ({ default: m.NewSession })))
+const NewTaskForm = lazy(() => loadNewTaskForm().then((m) => ({ default: m.NewTaskForm })))
+
+const MemoryPage = lazyRouteComponent(loadMemoryPage, 'MemoryPage')
+const SettingsPage = lazyRouteComponent(loadSettingsPage)
+const ScheduledDetailPage = lazyRouteComponent(loadScheduledDetailPage)
+const GalleryPage = lazyRouteComponent(loadGalleryPage)
+const EmployeeDetailPage = lazyRouteComponent(loadEmployeeDetailPage)
+const GroupDetailPage = lazyRouteComponent(loadGroupDetailPage)
+const FilesPage = lazyRouteComponent(loadFilesPage)
+const FilePage = lazyRouteComponent(loadFilePage)
+const PreviewPage = lazyRouteComponent(loadPreviewPage)
+const DebugDiffPage = lazyRouteComponent(loadDebugDiffPage)
+const ReviewLoopsIndexPage = lazyRouteComponent(loadReviewLoopsIndexPage)
+const ReviewLoopDetailPage = lazyRouteComponent(loadReviewLoopDetailPage)
 
 type NewSessionSearch = {
     directory?: string
@@ -139,8 +171,8 @@ function toNewSessionSearch(preset?: NewSessionPreset): NewSessionSearch {
     return next
 }
 
-function SortableSessionTag(props: { tag: string; selected: boolean; onSelect: () => void }) {
-    const { tag, selected, onSelect } = props
+function SortableSessionTag(props: { tag: string; label: string; selected: boolean; onSelect: () => void }) {
+    const { tag, label, selected, onSelect } = props
     const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: tag })
 
     return (
@@ -153,7 +185,7 @@ function SortableSessionTag(props: { tag: string; selected: boolean; onSelect: (
             style={{ transform: CSS.Transform.toString(transform), transition }}
             className={`${tagChipClass(selected)} cursor-grab select-none active:cursor-grabbing ${isDragging ? 'z-10 opacity-70' : ''}`}
         >
-            #{tag}
+            <FitText kind="label" lines={1} text={`#${label}`} />
         </button>
     )
 }
@@ -227,6 +259,7 @@ function persistMobileSessionListMode(mode: MobileSessionListMode): void {
 
 function SessionsPage() {
     const { api } = useAppContext()
+    const { employees } = useEmployees(api)
     const navigate = useNavigate()
     const queryClient = useQueryClient()
     const pathname = useLocation({ select: location => location.pathname })
@@ -244,6 +277,16 @@ function SessionsPage() {
     const [selectedSessionTag, setSelectedSessionTag] = useState<string | null>(null)
     const selectTagView = setSelectedSessionTag
     const [sessionTagOrder, setSessionTagOrder] = useState<string[]>(loadSessionTagOrder)
+    const [hiddenSessionTags, setHiddenSessionTags] = useState<string[]>(loadHiddenSessionTags)
+    const [tagManagerOpen, setTagManagerOpen] = useState(false)
+    const { haptic } = usePlatform()
+    const allTagsPressHandlers = useLongPress({
+        onLongPress: () => {
+            haptic.impact('medium')
+            setTagManagerOpen(true)
+        },
+        onClick: () => selectTagView(null)
+    })
     const tagSensors = useSensors(
         useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
         useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
@@ -280,10 +323,25 @@ function SessionsPage() {
         () => applySessionTagOrder(sessionTags, sessionTagOrder),
         [sessionTags, sessionTagOrder]
     )
+    const visibleSessionTags = useMemo(
+        () => orderedSessionTags.filter((tag) => !hiddenSessionTags.includes(tag)),
+        [orderedSessionTags, hiddenSessionTags]
+    )
+    const sessionTagCounts = useMemo(
+        () => orderedSessionTags.map((tag) => ({
+            tag,
+            count: sessions.filter((session) => getUserTags(session).includes(tag)).length
+        })),
+        [orderedSessionTags, sessions]
+    )
 
     useEffect(() => {
         persistSessionTagOrder(sessionTagOrder)
     }, [sessionTagOrder])
+
+    useEffect(() => {
+        persistHiddenSessionTags(hiddenSessionTags)
+    }, [hiddenSessionTags])
 
     const handleTagDragEnd = ({ active, over }: DragEndEvent) => {
         if (!over || active.id === over.id) return
@@ -295,10 +353,10 @@ function SessionsPage() {
     }
 
     useEffect(() => {
-        if (selectedSessionTag && !sessionTags.includes(selectedSessionTag)) {
+        if (selectedSessionTag && !visibleSessionTags.includes(selectedSessionTag)) {
             setSelectedSessionTag(null)
         }
-    }, [selectedSessionTag, sessionTags])
+    }, [selectedSessionTag, visibleSessionTags])
 
     // Snoozed sessions fold into their own section until the wake time; search still finds them.
     // Pinned sessions live in the row at the top; the list below only repeats them in search results.
@@ -314,7 +372,8 @@ function SessionsPage() {
             : searched
         if (sessionSearchQuery) return { visibleSessions: tagged, snoozedSessions: [] }
         return {
-            visibleSessions: tagged.filter((session) => !isSessionPinned(session) && !isSessionSnoozed(session, now)),
+            // An employee's session stays in the list even when pinned: the employee row is built from it.
+            visibleSessions: tagged.filter((session) => (!isSessionPinned(session) || isEmployeeSession(session)) && !isSessionSnoozed(session, now)),
             snoozedSessions: tagged.filter((session) => isSessionSnoozed(session, now))
         }
     }, [sessions, sessionSearchQuery, selectedSessionTag, now])
@@ -374,6 +433,23 @@ function SessionsPage() {
             const quickYolo = lastConfig?.yoloMode ?? loadPreferredYoloMode()
             const quickPreviewUrl = lastConfig?.previewUrl ?? ''
 
+            // Claude: the account picked last, like the form. A machine login that last failed to
+            // authenticate would fail again, so let the form show it and offer the other accounts.
+            let quickAccount: ClaudeAccountSelection | undefined
+            if (quickCreateAgent === 'claude') {
+                const machineId = preset.machineId
+                const accounts = await queryClient.fetchQuery({
+                    queryKey: accountsKey(machineId),
+                    queryFn: () => api.getClaudeAccounts(machineId),
+                    retry: false
+                }).catch(() => null)
+                quickAccount = rememberedAccountSelection(accounts?.pool, lastConfig?.claudeAccountId)
+                if (!quickAccount && accounts?.machineLogin?.failedAt) {
+                    openNewSession(preset)
+                    return
+                }
+            }
+
             const resolvedModel = resolveSpawnModel(quickCreateAgent, quickModel, quickCustomModel)
             const resolvedThinkEffort = resolveSpawnThinkEffort(quickCreateAgent, quickThinkEffort)
             const resolvedServiceTier = resolveSpawnServiceTier(quickCreateAgent, quickServiceTier)
@@ -390,7 +466,8 @@ function SessionsPage() {
                 yolo: quickYolo,
                 sessionType: sessionSettings.sessionType,
                 worktreeName: sessionSettings.worktreeName,
-                previewUrl: sessionSettings.previewUrl
+                previewUrl: sessionSettings.previewUrl,
+                ...(quickAccount ? { claudeAccount: quickAccount } : {})
             })
 
             if (result.type !== 'success') {
@@ -509,34 +586,37 @@ function SessionsPage() {
                 />
             )}
             {sessionTags.length ? (
-                <div className="flex flex-wrap gap-2 px-5 pb-1 pt-0.5">
+                // One scrolling row, like the memory filters: a wrapped block of tags pushed the chats down.
+                <div className="flex flex-nowrap gap-2 overflow-x-auto px-5 py-1.5">
                     <button
                         type="button"
-                        onClick={() => selectTagView(null)}
-                        className={`${tagChipClass(selectedSessionTag === null)} inline-flex items-center justify-center px-2.5`}
+                        {...allTagsPressHandlers}
+                        style={{ WebkitTouchCallout: 'none' }}
+                        className={`${tagChipClass(selectedSessionTag === null)} select-none justify-center px-2.5`}
                         aria-label={t('sessions.tags.all')}
                         aria-pressed={selectedSessionTag === null}
-                        title={t('sessions.tags.all')}
+                        title={t('sessions.tags.allHint')}
                     >
                         <TagIcon className="h-4 w-4" />
                     </button>
-                    {isMobileLayout ? orderedSessionTags.map((tag) => (
+                    {isMobileLayout ? visibleSessionTags.map((tag) => (
                         <button
                             key={tag}
                             type="button"
                             onClick={() => selectTagView(tag)}
                             className={tagChipClass(selectedSessionTag === tag)}
                         >
-                            #{tag}
+                            <FitText kind="label" lines={1} text={`#${tagLabel(tag, employees)}`} />
                         </button>
                     )) : (
                         // Desktop keeps drag-to-reorder for tag filters.
                         <DndContext sensors={tagSensors} onDragEnd={handleTagDragEnd}>
-                            <SortableContext items={orderedSessionTags} strategy={rectSortingStrategy}>
-                                {orderedSessionTags.map((tag) => (
+                            <SortableContext items={visibleSessionTags} strategy={horizontalListSortingStrategy}>
+                                {visibleSessionTags.map((tag) => (
                                     <SortableSessionTag
                                         key={tag}
                                         tag={tag}
+                                        label={tagLabel(tag, employees)}
                                         selected={selectedSessionTag === tag}
                                         onSelect={() => selectTagView(tag)}
                                     />
@@ -546,6 +626,13 @@ function SessionsPage() {
                     )}
                 </div>
             ) : null}
+            <SessionTagManagerDialog
+                isOpen={tagManagerOpen}
+                onClose={() => setTagManagerOpen(false)}
+                tags={sessionTagCounts}
+                hiddenTags={hiddenSessionTags}
+                onHiddenTagsChange={setHiddenSessionTags}
+            />
         </div>
     )
 
@@ -707,7 +794,7 @@ function SessionPage() {
         hasMore: turnsHasMore,
         loadMore: loadMoreTurns,
         refetch: refetchTurns
-    } = useConversationTurns(api, sessionId, { enabled: viewMode === 'brief' })
+    } = useConversationTurns(api, sessionId, { enabled: viewMode === 'brief' || viewMode === 'pages' })
     const {
         sendMessage,
         retryMessage,
@@ -820,38 +907,40 @@ function SessionPage() {
     }
 
     return (
-        <SessionChat
-            api={api}
-            session={session}
-            messages={messages}
-            messagesWarning={messagesWarning}
-            hasMoreMessages={messagesHasMore}
-            isLoadingMessages={messagesLoading}
-            isLoadingMoreMessages={messagesLoadingMore}
-            turns={turns}
-            turnsWarning={turnsWarning}
-            hasMoreTurns={turnsHasMore}
-            isLoadingTurns={turnsLoading}
-            isLoadingMoreTurns={turnsLoadingMore}
-            isSending={isSending}
-            pendingCount={pendingCount}
-            newestMessageSeq={newestSeq}
-            messagesVersion={messagesVersion}
-            viewMode={viewMode}
-            onViewModeChange={setViewMode}
-            onBack={goBack}
-            onRefresh={refreshSelectedSession}
-            onLoadMore={loadMoreMessages}
-            onLoadMoreTurns={loadMoreTurns}
-            onSend={sendMessage}
-            onFlushPending={flushPending}
-            onAtBottomChange={setAtBottom}
-            onRetryMessage={retryMessage}
-            autocompleteSuggestions={getAutocompleteSuggestions}
-            onToggleSidebar={sessionsLayout?.toggleSidebarFromHeader}
-            sidebarVisible={sessionsLayout?.showDesktopSidebar ?? false}
-            density={density}
-        />
+        <Suspense fallback={null}>
+            <SessionChat
+                api={api}
+                session={session}
+                messages={messages}
+                messagesWarning={messagesWarning}
+                hasMoreMessages={messagesHasMore}
+                isLoadingMessages={messagesLoading}
+                isLoadingMoreMessages={messagesLoadingMore}
+                turns={turns}
+                turnsWarning={turnsWarning}
+                hasMoreTurns={turnsHasMore}
+                isLoadingTurns={turnsLoading}
+                isLoadingMoreTurns={turnsLoadingMore}
+                isSending={isSending}
+                pendingCount={pendingCount}
+                newestMessageSeq={newestSeq}
+                messagesVersion={messagesVersion}
+                viewMode={viewMode}
+                onViewModeChange={setViewMode}
+                onBack={goBack}
+                onRefresh={refreshSelectedSession}
+                onLoadMore={loadMoreMessages}
+                onLoadMoreTurns={loadMoreTurns}
+                onSend={sendMessage}
+                onFlushPending={flushPending}
+                onAtBottomChange={setAtBottom}
+                onRetryMessage={retryMessage}
+                autocompleteSuggestions={getAutocompleteSuggestions}
+                onToggleSidebar={sessionsLayout?.toggleSidebarFromHeader}
+                sidebarVisible={sessionsLayout?.showDesktopSidebar ?? false}
+                density={density}
+            />
+        </Suspense>
     )
 }
 
@@ -923,16 +1012,18 @@ function NewSessionPage() {
                     </div>
                 ) : null}
 
-                <NewSession
-                    api={api}
-                    machines={machines}
-                    isLoading={machinesLoading}
-                    initialDirectory={search.directory}
-                    initialMachineId={search.machineId}
-                    formId={formId}
-                    onCancel={handleCancel}
-                    onSuccess={handleSuccess}
-                />
+                <Suspense fallback={null}>
+                    <NewSession
+                        api={api}
+                        machines={machines}
+                        isLoading={machinesLoading}
+                        initialDirectory={search.directory}
+                        initialMachineId={search.machineId}
+                        formId={formId}
+                        onCancel={handleCancel}
+                        onSuccess={handleSuccess}
+                    />
+                </Suspense>
             </div>
         </div>
     )
@@ -1007,42 +1098,36 @@ function GroupRow(props: {
     const badge = status && status !== 'active' ? status : null
 
     return (
-        <button
-            type="button"
+        <FeedRow
             {...longPressHandlers}
-            className={FEED_ROW_CLASS}
             style={{ WebkitTouchCallout: 'none' }}
             aria-current={props.selected ? 'page' : undefined}
-        >
-            {props.task?.run && (props.task.status === 'active' || props.task.status === 'done') ? (
+            avatar={props.task?.run && (props.task.status === 'active' || props.task.status === 'done') ? (
                 <ProgressOrb seed={item.group.id} size={44} progress={taskProgress(props.task)} tone={taskTone(props.task)} />
             ) : (
                 <GroupAvatar seed={item.group.id} members={members} size={44} />
             )}
-            <div className="flex min-w-0 flex-1 flex-col justify-center">
-                <div className="flex items-baseline gap-2">
-                    <span className="min-w-0 flex-1 truncate text-body leading-snug tracking-[-0.01em]">{item.group.name}</span>
+            title={item.group.name}
+            aside={(
+                <>
                     {badge ? <Badge variant={TASK_STATUS_BADGE[badge]} className="shrink-0 self-center">{t(`tasks.status.${badge}`)}</Badge> : null}
-                    <span className="shrink-0 text-caption text-[var(--social-fg-subtle)]">{formatRelativeTime(item.group.updatedAt, t)}</span>
-                </div>
-                <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-footnote leading-snug text-[var(--social-fg-muted)]">
+                    <span>{formatRelativeTime(item.group.updatedAt, t)}</span>
+                </>
+            )}
+            status={(
+                <>
                     {hasLiveMember ? (
                         <span className="shrink-0 font-semibold text-[var(--social-fg)]">{t('mobile.feed.thinking')} ·</span>
                     ) : null}
                     {status && item.group.status === 'guiding' && props.task?.guide.state === 'ready' ? (
                         <DotBadge className="shrink-0" />
                     ) : null}
-                    <span className="min-w-0 truncate">
-                        {status && (item.group.status === 'guiding' || item.group.goal || item.group.tag) ? taskRowSubtitle(item, props.task, t) : (
-                            <>
-                                {t('mobile.groups.members', { n: item.members.length })}
-                                {item.group.description?.trim() ? ` · ${item.group.description}` : ''}
-                            </>
-                        )}
-                    </span>
-                </div>
-            </div>
-        </button>
+                </>
+            )}
+            subtitle={status && (item.group.status === 'guiding' || item.group.goal || item.group.tag)
+                ? taskRowSubtitle(item, props.task, t)
+                : `${t('mobile.groups.members', { n: item.members.length })}${item.group.description?.trim() ? ` · ${item.group.description}` : ''}`}
+        />
     )
 }
 
@@ -1200,14 +1285,16 @@ function GroupsLayout() {
                         <DialogTitle>{t('tasks.new')}</DialogTitle>
                     </DialogHeader>
                     <div className="mt-4">
-                        <NewTaskForm
-                            api={api}
-                            onCreate={async (input) => {
-                                const task = await createTask(input)
-                                setShowCreateModal(false)
-                                navigate({ to: '/groups/$groupId', params: { groupId: task.id } })
-                            }}
-                        />
+                        <Suspense fallback={null}>
+                            <NewTaskForm
+                                api={api}
+                                onCreate={async (input) => {
+                                    const task = await createTask(input)
+                                    setShowCreateModal(false)
+                                    navigate({ to: '/groups/$groupId', params: { groupId: task.id } })
+                                }}
+                            />
+                        </Suspense>
                     </div>
                 </DialogContent>
             </Dialog>
@@ -1351,41 +1438,18 @@ function GroupsLayout() {
 
         return (
             <div className="flex h-full min-h-0 flex-col bg-[var(--social-surface)]">
-                <div className="social-bar relative z-20 shrink-0 border-b border-[var(--social-border)] pt-[env(safe-area-inset-top)]">
-                    <div className="flex h-[54px] items-center gap-0.5 pl-1 pr-1.5">
-                        <IconButton
-                            label={t('button.back')}
-                            onClick={() => navigate({ to: '/groups' })}
-                            className="text-[var(--social-fg)]"
-                        >
-                            <ChevronLeftIcon className="h-[26px] w-[26px]" />
-                        </IconButton>
-                        <button
-                            type="button"
-                            onClick={() => setGroupInfoOpen(true)}
-                            className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl py-1 pr-1 text-left [-webkit-tap-highlight-color:transparent]"
-                        >
-                            {selectedGroup ? (
-                                <GroupAvatar seed={selectedGroup.group.id} members={membersOf(selectedGroup)} size={38} />
-                            ) : null}
-                            <div className="min-w-0 flex-1">
-                                <div className="truncate text-body font-semibold leading-tight tracking-[-0.01em] text-[var(--social-fg)]">
-                                    {selectedGroup?.group.name ?? ''}
-                                </div>
-                                <div className="mt-[3px] truncate text-caption leading-tight text-[var(--social-fg-muted)]">
-                                    {groupSubtitle}
-                                </div>
-                            </div>
-                        </button>
-                        <IconButton
-                            label={groupInfoLabel}
-                            onClick={() => setGroupInfoOpen(true)}
-                            className="text-[var(--social-fg)]"
-                        >
+                <SubPageHeader
+                    onBack={() => navigate({ to: '/groups' })}
+                    avatar={selectedGroup ? <GroupAvatar seed={selectedGroup.group.id} members={membersOf(selectedGroup)} size={38} /> : null}
+                    title={selectedGroup?.group.name ?? ''}
+                    subtitle={groupSubtitle}
+                    onTitleClick={() => setGroupInfoOpen(true)}
+                    actions={(
+                        <IconButton label={groupInfoLabel} onClick={() => setGroupInfoOpen(true)} className="text-[var(--social-fg)]">
                             <MoreHorizontalIcon className="h-6 w-6" />
                         </IconButton>
-                    </div>
-                </div>
+                    )}
+                />
                 <div className="min-h-0 flex-1">
                     <GroupInfoPanelContext.Provider value={groupInfoPanel}>
                         <Outlet />
@@ -1495,6 +1559,33 @@ function ScheduledLayout() {
     )
 }
 
+/** Digital employees. Phone: the list page, or one employee's page. Desktop: the list column beside the selection. */
+function EmployeesLayout() {
+    const { t } = useTranslation()
+    const matchRoute = useMatchRoute()
+    const isMobileLayout = useIsMobileLayout()
+    const detailMatch = matchRoute({ to: '/employees/$employeeId', fuzzy: true })
+    const selectedId = detailMatch ? detailMatch.employeeId : null
+
+    if (isMobileLayout) {
+        return selectedId ? <Outlet /> : <EmployeesListPage />
+    }
+
+    return (
+        <DesktopSplitView
+            listVisible
+            list={<EmployeesListPage variant="panel" selectedId={selectedId} />}
+        >
+            {selectedId ? <Outlet /> : (
+                <DesktopEmptyState
+                    title={t('employees.desktop.pick')}
+                    subtitle={t('employees.desktop.pickHint')}
+                />
+            )}
+        </DesktopSplitView>
+    )
+}
+
 function ReviewLoopsLayout() {
     const { api } = useAppContext()
     const navigate = useNavigate()
@@ -1592,29 +1683,16 @@ function ReviewLoopsLayout() {
                 <EmptyState variant="page" title={t('mobile.loops.empty')} />
             ) : (
                 visibleLoops.map((item) => (
-                    <button
+                    <FeedRow
                         key={item.id}
-                        type="button"
                         onClick={() => navigate({ to: '/review-loops/$loopId', params: { loopId: item.id } })}
-                        className={FEED_ROW_CLASS}
                         aria-current={selectedLoopId === item.id ? 'page' : undefined}
-                    >
-                        {loopAvatar(item, 44)}
-                        <div className="flex min-w-0 flex-1 flex-col justify-center">
-                            <div className="flex items-baseline gap-2">
-                                <span className="min-w-0 flex-1 truncate text-body leading-snug tracking-[-0.01em]">
-                                    {item.requirement}
-                                </span>
-                                <span className="shrink-0 text-caption text-[var(--social-fg-subtle)]">
-                                    {formatRelativeTime(item.updatedAt, t)}
-                                </span>
-                            </div>
-                            <div className="mt-1 flex items-center gap-2 text-caption text-[var(--social-fg-muted)]">
-                                <ReviewLoopStatusBadge status={item.status} />
-                                <span>{t('mobile.loops.round', { n: item.currentRound, max: item.maxRounds })}</span>
-                            </div>
-                        </div>
-                    </button>
+                        avatar={loopAvatar(item, 44)}
+                        title={item.requirement}
+                        aside={formatRelativeTime(item.updatedAt, t)}
+                        status={<ReviewLoopStatusBadge status={item.status} />}
+                        subtitle={t('mobile.loops.round', { n: item.currentRound, max: item.maxRounds })}
+                    />
                 ))
             )}
         </div>
@@ -1645,28 +1723,12 @@ function ReviewLoopsLayout() {
 
         return (
             <div className="flex h-full min-h-0 flex-col bg-[var(--social-surface)]">
-                <div className="social-bar relative z-20 shrink-0 border-b border-[var(--social-border)] pt-[env(safe-area-inset-top)]">
-                    <div className="flex h-[54px] items-center gap-2.5 pl-1 pr-4">
-                        <IconButton
-                            label={t('button.back')}
-                            onClick={() => navigate({ to: '/review-loops' })}
-                            className="text-[var(--social-fg)]"
-                        >
-                            <ChevronLeftIcon className="h-[26px] w-[26px]" />
-                        </IconButton>
-                        {selectedLoop ? loopAvatar(selectedLoop, 38) : null}
-                        <div className="min-w-0 flex-1">
-                            <div className="truncate text-body font-semibold leading-tight tracking-[-0.01em] text-[var(--social-fg)]">
-                                {selectedLoop?.requirement ?? ''}
-                            </div>
-                            {loopSubtitle ? (
-                                <div className="mt-[3px] truncate text-caption leading-tight text-[var(--social-fg-muted)]">
-                                    {loopSubtitle}
-                                </div>
-                            ) : null}
-                        </div>
-                    </div>
-                </div>
+                <SubPageHeader
+                    onBack={() => navigate({ to: '/review-loops' })}
+                    avatar={selectedLoop ? loopAvatar(selectedLoop, 38) : null}
+                    title={selectedLoop?.requirement ?? ''}
+                    subtitle={loopSubtitle ?? undefined}
+                />
                 <div className="min-h-0 flex-1">
                     <Outlet />
                 </div>
@@ -1858,6 +1920,37 @@ const scheduledDetailRoute = createRoute({
     component: ScheduledDetailPage,
 })
 
+/** The report gallery. The page reads the picked report from the child route and shows it itself. */
+const galleryRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/gallery',
+    component: GalleryPage,
+})
+
+const galleryDetailRoute = createRoute({
+    getParentRoute: () => galleryRoute,
+    path: '$reportId',
+    component: () => null,
+})
+
+const employeesRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/employees',
+    component: EmployeesLayout,
+})
+
+const employeesIndexRoute = createRoute({
+    getParentRoute: () => employeesRoute,
+    path: '/',
+    component: () => null,
+})
+
+const employeeDetailRoute = createRoute({
+    getParentRoute: () => employeesRoute,
+    path: '$employeeId',
+    component: EmployeeDetailPage,
+})
+
 const debugDiffRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: '/debug/diff',
@@ -1925,6 +2018,13 @@ export const routeTree = rootRoute.addChildren([
     scheduledRoute.addChildren([
         scheduledIndexRoute,
         scheduledDetailRoute,
+    ]),
+    employeesRoute.addChildren([
+        employeesIndexRoute,
+        employeeDetailRoute,
+    ]),
+    galleryRoute.addChildren([
+        galleryDetailRoute,
     ]),
     settingsRoute,
 ])

@@ -117,6 +117,11 @@ export class ApiClient {
         this.onUnauthorized = options?.onUnauthorized ?? null
     }
 
+    /** A hub path as a full URL when the app talks to a hub on another origin (server URL setting). */
+    hubUrl(path: string): string {
+        return this.buildUrl(path)
+    }
+
     private buildUrl(path: string): string {
         if (!this.baseUrl) {
             return path
@@ -128,12 +133,17 @@ export class ApiClient {
         }
     }
 
-    private async request<T>(
+    private async request<T>(path: string, init?: RequestInit): Promise<T> {
+        const res = await this.fetchAuthorized(path, init)
+        return await res.json() as T
+    }
+
+    private async fetchAuthorized(
         path: string,
         init?: RequestInit,
         attempt: number = 0,
         overrideToken?: string | null
-    ): Promise<T> {
+    ): Promise<Response> {
         const headers = new Headers(init?.headers)
         const liveToken = this.getToken ? this.getToken() : null
         const authToken = overrideToken !== undefined
@@ -156,7 +166,7 @@ export class ApiClient {
                 const refreshed = await this.onUnauthorized()
                 if (refreshed) {
                     this.token = refreshed
-                    return await this.request<T>(path, init, attempt + 1, refreshed)
+                    return await this.fetchAuthorized(path, init, attempt + 1, refreshed)
                 }
             }
             throw new ApiError('Session expired. Please sign in again.', 401, 'unauthorized')
@@ -172,7 +182,7 @@ export class ApiClient {
             )
         }
 
-        return await res.json() as T
+        return res
     }
 
     async authenticate(auth: { initData: string } | { accessToken: string }): Promise<AuthResponse> {
@@ -420,8 +430,89 @@ export class ApiClient {
         return await this.request<MemoriesResponse>('/api/memories')
     }
 
-    async editMemoryItem(id: string, patch: { text?: string; level?: MemoryLevel; scope?: string }): Promise<{ memory: MemoryItem }> {
+    async editMemoryItem(id: string, patch: { text?: string; level?: MemoryLevel; scope?: string; pinned?: boolean }): Promise<{ memory: MemoryItem }> {
         return await this.request<{ memory: MemoryItem }>(`/api/memories/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) })
+    }
+
+    async getEmployees(): Promise<import('../types/api').EmployeesResponse> {
+        return await this.request<import('../types/api').EmployeesResponse>('/api/employees')
+    }
+
+    async getEmployee(id: string): Promise<import('../types/api').EmployeeDetailResponse> {
+        return await this.request<import('../types/api').EmployeeDetailResponse>(`/api/employees/${encodeURIComponent(id)}`)
+    }
+
+    async createEmployee(input: import('../types/api').EmployeeInput): Promise<{ employee: import('../types/api').Employee }> {
+        return await this.request<{ employee: import('../types/api').Employee }>('/api/employees', { method: 'POST', body: JSON.stringify(input) })
+    }
+
+    async updateEmployee(id: string, patch: import('../types/api').EmployeePatch): Promise<{ employee: import('../types/api').Employee }> {
+        return await this.request<{ employee: import('../types/api').Employee }>(`/api/employees/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) })
+    }
+
+    async deleteEmployee(id: string): Promise<{ ok: boolean }> {
+        return await this.request<{ ok: boolean }>(`/api/employees/${encodeURIComponent(id)}`, { method: 'DELETE' })
+    }
+
+    async wakeEmployee(id: string, text?: string): Promise<import('../types/api').EmployeeWakeResponse> {
+        return await this.request<import('../types/api').EmployeeWakeResponse>(`/api/employees/${encodeURIComponent(id)}/wake`, {
+            method: 'POST',
+            body: JSON.stringify({ source: 'web', ...(text ? { text } : {}) })
+        })
+    }
+
+    async spawnEmployeeClone(id: string, text: string, options: { model?: string; thinkEffort?: string; serviceTier?: string; yolo?: boolean; claudeAccountId?: string } = {}): Promise<import('../types/api').EmployeeCloneResponse> {
+        return await this.request<import('../types/api').EmployeeCloneResponse>(`/api/employees/${encodeURIComponent(id)}/clones`, {
+            method: 'POST',
+            body: JSON.stringify({ text, ...options })
+        })
+    }
+
+    async getEmployeeSessions(id: string): Promise<import('../types/api').EmployeeSessionsResponse> {
+        return await this.request<import('../types/api').EmployeeSessionsResponse>(`/api/employees/${encodeURIComponent(id)}/sessions`)
+    }
+
+    async generateEmployeeMemory(id: string): Promise<{ content: string; changed: boolean }> {
+        return await this.request<{ content: string; changed: boolean }>(`/api/employees/${encodeURIComponent(id)}/memory/generate`, { method: 'POST', body: JSON.stringify({}) })
+    }
+
+    async syncEmployeeMemory(id: string): Promise<{ state: string }> {
+        return await this.request<{ state: string }>(`/api/employees/${encodeURIComponent(id)}/memory/sync`, { method: 'POST', body: JSON.stringify({}) })
+    }
+
+    async maintainEmployee(id: string): Promise<{ changed: boolean }> {
+        return await this.request<{ changed: boolean }>(`/api/employees/${encodeURIComponent(id)}/maintain`, { method: 'POST', body: JSON.stringify({}) })
+    }
+
+    async getEmployeeIdentity(id: string): Promise<{ soul: string; agents: string }> {
+        return await this.request<{ soul: string; agents: string }>(`/api/employees/${encodeURIComponent(id)}/identity`)
+    }
+
+    async saveEmployeeIdentity(id: string, file: 'soul' | 'agents', content: string): Promise<{ ok: boolean }> {
+        return await this.request<{ ok: boolean }>(`/api/employees/${encodeURIComponent(id)}/identity`, { method: 'PUT', body: JSON.stringify({ file, content }) })
+    }
+
+    async getEmployeeMemory(id: string): Promise<import('../types/api').EmployeeMemoryResponse> {
+        return await this.request<import('../types/api').EmployeeMemoryResponse>(`/api/employees/${encodeURIComponent(id)}/memory`)
+    }
+
+    async getEmployeeMetrics(id: string): Promise<{ metrics: import('../types/api').EmployeeMetrics }> {
+        return await this.request<{ metrics: import('../types/api').EmployeeMetrics }>(`/api/employees/${encodeURIComponent(id)}/metrics`)
+    }
+
+    async getEmployeeReviews(id: string): Promise<{ reviews: import('../types/api').EmployeeReview[] }> {
+        return await this.request<{ reviews: import('../types/api').EmployeeReview[] }>(`/api/employees/${encodeURIComponent(id)}/reviews`)
+    }
+
+    async generateEmployeeReview(id: string): Promise<{ review: import('../types/api').EmployeeReview }> {
+        return await this.request<{ review: import('../types/api').EmployeeReview }>(`/api/employees/${encodeURIComponent(id)}/reviews`, { method: 'POST', body: JSON.stringify({}) })
+    }
+
+    async scoreEmployeeReview(id: string, reviewId: string, input: { score: number; comment?: string }): Promise<{ review: import('../types/api').EmployeeReview }> {
+        return await this.request<{ review: import('../types/api').EmployeeReview }>(
+            `/api/employees/${encodeURIComponent(id)}/reviews/${encodeURIComponent(reviewId)}/score`,
+            { method: 'POST', body: JSON.stringify(input) }
+        )
     }
 
     async confirmMemoryItem(id: string): Promise<{ memory: MemoryItem }> {
@@ -787,6 +878,15 @@ export class ApiClient {
         return await this.request<FileReadResponse>(`/api/sessions/${encodeURIComponent(sessionId)}/file?${params.toString()}`)
     }
 
+    /** Returns the encrypted envelope; see `@matemind/protocol/fileTransfer`. */
+    async downloadSessionFile(sessionId: string, path: string, publicKey: string): Promise<Uint8Array<ArrayBuffer>> {
+        const res = await this.fetchAuthorized(`/api/sessions/${encodeURIComponent(sessionId)}/file/download`, {
+            method: 'POST',
+            body: JSON.stringify({ path, publicKey })
+        })
+        return new Uint8Array(await res.arrayBuffer())
+    }
+
     async listSessionDirectory(sessionId: string, path?: string): Promise<ListDirectoryResponse> {
         const params = new URLSearchParams()
         if (path) {
@@ -952,8 +1052,18 @@ export class ApiClient {
         })
     }
 
-    async getMachines(): Promise<MachinesResponse> {
-        return await this.request<MachinesResponse>('/api/machines')
+    async getMachines(options?: { includeOffline?: boolean }): Promise<MachinesResponse> {
+        return await this.request<MachinesResponse>(options?.includeOffline ? '/api/machines?include=offline' : '/api/machines')
+    }
+
+    async updateMachine(
+        machineId: string,
+        patch: { displayName?: string | null; role?: import('@/types/api').MachineRole; env?: Record<string, string> }
+    ): Promise<{ machine: import('@/types/api').Machine }> {
+        return await this.request<{ machine: import('@/types/api').Machine }>(`/api/machines/${encodeURIComponent(machineId)}`, {
+            method: 'PATCH',
+            body: JSON.stringify(patch)
+        })
     }
 
     async checkMachinePathsExists(
@@ -1091,7 +1201,20 @@ export class ApiClient {
     }
 
     async getTasks(): Promise<TasksResponse> {
-        return await this.request<TasksResponse>('/api/tasks')
+        return await this.request<TasksResponse>('/api/tasks?view=summary')
+    }
+
+    async updateEventSubscription(payload: {
+        subscriptionId: string
+        all?: boolean
+        sessionId?: string | null
+        machineId?: string | null
+        groupId?: string | null
+    }): Promise<{ ok: boolean }> {
+        return await this.request<{ ok: boolean }>('/api/events/subscription', {
+            method: 'POST',
+            body: JSON.stringify(payload)
+        })
     }
 
     async getTask(taskId: string): Promise<TaskView> {
@@ -1316,6 +1439,52 @@ export class ApiClient {
 
     // ---- Scheduled task API ----
 
+    async getGallery(): Promise<import('../types/api').GalleryResponse> {
+        return await this.request('/api/gallery')
+    }
+
+    async getGalleryCandidates(
+        query: string,
+        range: { since?: number | null; until?: number | null; before?: { at: number; id: string } | null; limit?: number } = {}
+    ): Promise<import('../types/api').GalleryCandidatesResponse> {
+        const params = new URLSearchParams({ limit: String(range.limit ?? 40) })
+        if (query.trim()) params.set('q', query.trim())
+        if (range.since != null) params.set('since', String(range.since))
+        if (range.until != null) params.set('until', String(range.until))
+        if (range.before) {
+            params.set('beforeAt', String(range.before.at))
+            params.set('beforeId', range.before.id)
+        }
+        return await this.request(`/api/gallery/candidates?${params.toString()}`)
+    }
+
+    /** Reports not on the wall per quarter hour (bucket start in ms); the caller sums them into local days. */
+    async getGalleryCandidateBuckets(
+        query: string,
+        range: { since?: number | null; until?: number | null }
+    ): Promise<{ buckets: Array<{ at: number; count: number }> }> {
+        const params = new URLSearchParams()
+        if (query.trim()) params.set('q', query.trim())
+        if (range.since != null) params.set('since', String(range.since))
+        if (range.until != null) params.set('until', String(range.until))
+        return await this.request(`/api/gallery/candidates/buckets?${params.toString()}`)
+    }
+
+    async getGalleryByToken(token: string): Promise<{ reportId: string; inGallery: boolean; starred: boolean }> {
+        return await this.request(`/api/gallery/by-token/${encodeURIComponent(token)}`)
+    }
+
+    async putGalleryEntry(reportId: string, input: import('../types/api').GalleryEntryInput): Promise<{ item: import('../types/api').GalleryItem }> {
+        return await this.request(`/api/gallery/${encodeURIComponent(reportId)}`, {
+            method: 'PUT',
+            body: JSON.stringify(input)
+        })
+    }
+
+    async removeGalleryEntry(reportId: string): Promise<void> {
+        await this.request(`/api/gallery/${encodeURIComponent(reportId)}`, { method: 'DELETE' })
+    }
+
     async getSchedules(): Promise<import('../types/api').SchedulesResponse> {
         return await this.request('/api/schedules')
     }
@@ -1351,8 +1520,31 @@ export class ApiClient {
         })
     }
 
-    async getDictationStatus(): Promise<{ available: boolean; model?: string }> {
+    async getDictationStatus(): Promise<{ available: boolean; model?: string; segmentSeconds?: number }> {
         return await this.request('/api/voice/dictation')
+    }
+
+    /**
+     * One recorder chunk of a segmented dictation. The service turns the audio into text about
+     * every few seconds while recording; the final chunk returns the whole text.
+     * `stream: true` in the reply confirms the service took it as a segment.
+     */
+    async sendDictationChunk(
+        streamId: string,
+        seq: number,
+        chunk: Blob,
+        options?: { final?: boolean; cancel?: boolean; hotwords?: string[] }
+    ): Promise<{ stream?: boolean; text?: string }> {
+        const params = new URLSearchParams({ stream: streamId, seq: String(seq) })
+        if (options?.final) params.set('final', '1')
+        if (options?.cancel) params.set('cancel', '1')
+        const hotwords = options?.hotwords?.filter(Boolean) ?? []
+        if (seq === 0 && hotwords.length > 0) params.set('hotwords', hotwords.join(','))
+        return await this.request(`/api/voice/transcribe?${params.toString()}`, {
+            method: 'POST',
+            headers: { 'content-type': chunk.type || 'application/octet-stream' },
+            body: chunk
+        })
     }
 
     async transcribeAudio(audio: Blob, options?: { hotwords?: string[] }): Promise<{ text: string; audioSeconds?: number }> {

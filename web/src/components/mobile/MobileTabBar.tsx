@@ -1,22 +1,27 @@
-import type { ReactNode } from 'react'
+import { useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate } from '@tanstack/react-router'
 import { useSessions } from '@/hooks/queries/useSessions'
 import { usePlatform } from '@/hooks/usePlatform'
 import { CountBadge } from '@/components/ui/badge'
 import { IconButton } from '@/components/ui/IconButton'
-import { ChatsIcon, GroupsIcon, MeIcon, MemoryIcon, ScheduledIcon } from '@/components/mobile/icons'
+import { ChatsIcon, EmployeesIcon, GalleryIcon, GroupsIcon, MeIcon, MemoryIcon, ScheduledIcon } from '@/components/mobile/icons'
 import { useAppContext } from '@/lib/app-context'
+import { preloadTab } from '@/lib/route-preload'
 import { useTranslation } from '@/lib/use-translation'
 import { cn } from '@/lib/utils'
 import { MatemindMark } from '@/components/brand/MatemindMark'
+import { FitLine } from '@/components/ui/FitText'
 
-export type MobileTab = 'sessions' | 'groups' | 'memory' | 'scheduled' | 'settings'
+export type MobileTab = 'sessions' | 'groups' | 'employees' | 'memory' | 'scheduled' | 'gallery' | 'settings'
 
-const TAB_ROUTES: Record<MobileTab, '/sessions' | '/groups' | '/memory' | '/scheduled' | '/settings'> = {
+const TAB_ROUTES: Record<MobileTab, '/sessions' | '/groups' | '/employees' | '/memory' | '/scheduled' | '/gallery' | '/settings'> = {
     sessions: '/sessions',
     groups: '/groups',
+    employees: '/employees',
     memory: '/memory',
     scheduled: '/scheduled',
+    gallery: '/gallery',
     settings: '/settings'
 }
 
@@ -27,8 +32,10 @@ function useNavTabs(sessionsBadge?: number): NavTab[] {
     return [
         { key: 'sessions', label: t('mobile.tab.sessions'), icon: (filled) => <ChatsIcon filled={filled} />, badge: sessionsBadge },
         { key: 'groups', label: t('mobile.tab.groups'), icon: (filled) => <GroupsIcon filled={filled} /> },
+        { key: 'employees', label: t('mobile.tab.employees'), icon: (filled) => <EmployeesIcon filled={filled} /> },
         { key: 'memory', label: t('mobile.tab.memory'), icon: (filled) => <MemoryIcon filled={filled} /> },
         { key: 'scheduled', label: t('mobile.tab.scheduled'), icon: (filled) => <ScheduledIcon filled={filled} /> },
+        { key: 'gallery', label: t('mobile.tab.gallery'), icon: (filled) => <GalleryIcon filled={filled} /> },
         { key: 'settings', label: t('mobile.tab.me'), icon: (filled) => <MeIcon filled={filled} /> }
     ]
 }
@@ -40,6 +47,8 @@ function NavBadge(props: { count?: number }) {
 /** Instagram-style icon-only bottom tab bar for the mobile top-level pages. */
 export function MobileTabBar(props: { active: MobileTab; sessionsBadge?: number }) {
     const navigate = useNavigate()
+    const { api } = useAppContext()
+    const queryClient = useQueryClient()
     const { haptic } = usePlatform()
     const tabs = useNavTabs(props.sessionsBadge)
 
@@ -52,6 +61,9 @@ export function MobileTabBar(props: { active: MobileTab; sessionsBadge?: number 
                         <IconButton
                             key={tab.key}
                             label={tab.label}
+                            onPointerDown={() => {
+                                if (!isActive) preloadTab(tab.key, api, queryClient)
+                            }}
                             onClick={() => {
                                 if (isActive) return
                                 haptic.selection()
@@ -77,10 +89,12 @@ export function MobileTabBar(props: { active: MobileTab; sessionsBadge?: number 
 
 function getActiveTab(pathname: string): MobileTab {
     if (pathname.startsWith('/groups')) return 'groups'
-    // Review loops have no entry of their own any more; their pages light 我 (settings).
+    // Review loops have no entry of their own; their pages light 我 (settings).
     if (pathname.startsWith('/review-loops')) return 'settings'
+    if (pathname.startsWith('/employees')) return 'employees'
     if (pathname.startsWith('/scheduled')) return 'scheduled'
     if (pathname.startsWith('/memory')) return 'memory'
+    if (pathname.startsWith('/gallery')) return 'gallery'
     if (pathname.startsWith('/settings')) return 'settings'
     return 'sessions'
 }
@@ -90,17 +104,45 @@ export function DesktopNavRail() {
     const navigate = useNavigate()
     const pathname = useLocation({ select: (location) => location.pathname })
     const { api } = useAppContext()
+    const queryClient = useQueryClient()
     const { sessions } = useSessions(api)
-    const pendingSessions = sessions.filter((session) => session.active && session.pendingRequestsCount > 0).length
+    const pendingSessions = useMemo(
+        () => sessions.filter((session) => session.active && session.pendingRequestsCount > 0).length,
+        [sessions]
+    )
     const tabs = useNavTabs(pendingSessions)
     const active = getActiveTab(pathname)
+    const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const cancelHover = () => {
+        if (hoverTimerRef.current) {
+            clearTimeout(hoverTimerRef.current)
+            hoverTimerRef.current = null
+        }
+    }
+    useEffect(() => cancelHover, [])
 
     const renderTab = (tab: NavTab) => {
         const isActive = tab.key === active
+        const warmNow = () => {
+            cancelHover()
+            if (!isActive) preloadTab(tab.key, api, queryClient)
+        }
+        const warmOnHover = () => {
+            cancelHover()
+            if (isActive) return
+            hoverTimerRef.current = setTimeout(() => {
+                hoverTimerRef.current = null
+                preloadTab(tab.key, api, queryClient)
+            }, 80)
+        }
         return (
             <IconButton
                 key={tab.key}
                 label={tab.label}
+                onMouseEnter={warmOnHover}
+                onMouseLeave={cancelHover}
+                onFocus={warmNow}
+                onPointerDown={warmNow}
                 onClick={() => navigate({ to: TAB_ROUTES[tab.key] })}
                 aria-current={isActive ? 'page' : undefined}
                 className={cn(
@@ -137,7 +179,14 @@ export function DesktopNavRail() {
     )
 }
 
-/** Compact large-title page header of the top-level pages (phone pages, desktop list columns). */
+/** Title and summary line of a top-level page. Shared with the memory page, which scrolls its title with the list. */
+export const PAGE_TITLE_CLASS = 'text-title font-semibold leading-tight tracking-[-0.035em] text-[var(--social-fg)]'
+export const PAGE_SUBTITLE_CLASS = 'mt-0.5 text-caption leading-tight text-[var(--social-fg-muted)] lg:mt-1'
+
+/**
+ * Large-title page header of the top-level pages (phone pages, desktop list columns).
+ * Desktop: 72px tall, title 20px from the top, so it lines up with `DesktopPaneHeader` beside it.
+ */
 export function MobilePageHeader(props: {
     title: ReactNode
     subtitle?: ReactNode
@@ -147,15 +196,11 @@ export function MobilePageHeader(props: {
 }) {
     return (
         <header className="social-bar relative z-20 shrink-0 pt-[env(safe-area-inset-top)]">
-            <div className={cn('mx-auto flex h-[54px] items-center gap-2 pr-3 lg:h-[68px]', props.contentWidth ? 'max-w-content pl-3' : 'max-w-xl pl-5')}>
+            <div className={cn('mx-auto flex h-[54px] items-center gap-2 pr-3 lg:h-[72px]', props.contentWidth ? 'max-w-content pl-3 lg:pl-4' : 'max-w-xl pl-5')}>
                 <div className="min-w-0 flex-1">
-                    <div className="truncate text-title font-semibold leading-none tracking-[-0.035em] text-[var(--social-fg)]">
-                        {props.title}
-                    </div>
+                    <FitLine text={props.title} className={PAGE_TITLE_CLASS} />
                     {props.subtitle ? (
-                        <div className="mt-1 truncate text-caption leading-none text-[var(--social-fg-muted)]">
-                            {props.subtitle}
-                        </div>
+                        <FitLine text={props.subtitle} className={PAGE_SUBTITLE_CLASS} />
                     ) : null}
                 </div>
                 {props.actions ? (

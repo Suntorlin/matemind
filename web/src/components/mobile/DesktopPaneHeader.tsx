@@ -1,15 +1,19 @@
 import type { ReactNode } from 'react'
 import { IconButton } from '@/components/ui/IconButton'
+import { PaneTitle } from './PaneTitle'
 import { SidebarIcon } from '@/components/mobile/icons'
 import { useTranslation } from '@/lib/use-translation'
 
 /**
  * One-line header of a desktop content pane (chat, group, loop): list toggle, avatar,
- * title with a status line, then icon actions on the right.
+ * title with a status line, then icon actions on the right. 72px, the height of the list
+ * column's `MobilePageHeader`, so the two headers form one band.
  */
 export function DesktopPaneHeader(props: {
     avatar?: ReactNode
     title: ReactNode
+    /** Shorter forms of a string title, tried when it does not fit on the line. */
+    titleCandidates?: ReadonlyArray<string | null | undefined>
     subtitle?: ReactNode
     actions?: ReactNode
     listVisible?: boolean
@@ -20,23 +24,10 @@ export function DesktopPaneHeader(props: {
     const { t } = useTranslation()
     const toggleLabel = props.listVisible ? t('sessions.sidebar.hideDesktop') : t('sessions.sidebar.showDesktop')
     const identity = (
-        <>
-            {props.avatar}
-            <div className="min-w-0 flex-1">
-                <div className="truncate text-body font-semibold leading-tight tracking-[-0.01em] text-[var(--social-fg)]">
-                    {props.title}
-                </div>
-                {props.subtitle ? (
-                    <div className="mt-[3px] flex min-w-0 items-center gap-1.5 text-caption leading-tight text-[var(--social-fg-muted)]">
-                        {props.subtitle}
-                    </div>
-                ) : null}
-            </div>
-        </>
+        <PaneTitle avatar={props.avatar} title={props.title} titleCandidates={props.titleCandidates} subtitle={props.subtitle} />
     )
-
     return (
-        <header className="relative z-20 flex h-[60px] shrink-0 items-center gap-1.5 border-b border-[var(--social-border)] bg-[var(--social-surface)] pl-3 pr-4">
+        <header className="relative z-20 flex h-[72px] shrink-0 items-center gap-1.5 border-b border-[var(--social-border)] bg-[var(--social-surface)] pl-3 pr-4">
             {props.onToggleList ? (
                 <IconButton size="sm" label={toggleLabel} onClick={props.onToggleList}>
                     <SidebarIcon className="h-[19px] w-[19px]" />

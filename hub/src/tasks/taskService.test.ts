@@ -9,6 +9,7 @@ import { realUserText } from '../memory/userMessage'
 import { Store } from '../store'
 import { TaskTransitionError } from './kernel/stateMachine'
 import { TaskFiles } from './taskFiles'
+import type { MachinesOffered } from './plugins/context/machines'
 import { commonFolder, TaskError, TaskService, type TaskSession } from './taskService'
 
 const DRAFT = {
@@ -33,7 +34,7 @@ const noNetwork = (async (url: string | URL | Request, init?: RequestInit) => {
     return new Response('no network in tests', { status: 500 })
 }) as typeof fetch
 
-function setup(dir: string) {
+function setup(dir: string, offered: MachinesOffered | null = null) {
     const store = new Store(':memory:')
     const memory = new MemoryService(store, { paths: () => ({ dataDir: dir, settingsFile: join(dir, 'settings.json') }), onChange: () => {}, fetchFn: noNetwork })
     const sessions = new Map<string, TaskSession>()
@@ -58,7 +59,7 @@ function setup(dir: string) {
             spawnAndPrompt: async (input) => {
                 if (spawnError) return { error: spawnError }
                 spawned.push(input)
-                const session = addSession({ id: `planner-${nextId++}`, name: input.name, tags: input.tags })
+                const session = addSession({ id: `planner-${nextId++}`, machineId: input.machineId, name: input.name, tags: input.tags })
                 store.messages.addMessage(session.id, { role: 'user', content: { type: 'text', text: input.text }, meta: input.meta })
                 return { sessionId: session.id }
             },
@@ -71,6 +72,9 @@ function setup(dir: string) {
         session: (_namespace, id) => sessions.get(id) ?? null,
         sessions: () => [...sessions.values()],
         machineOnline: (_namespace, machineId) => machineId !== 'offline',
+        machinePortable: (_namespace, machineId) => machineId === 'laptop',
+        machineName: (_namespace, machineId) => machineId.toUpperCase(),
+        machines: async () => offered,
         changed: (_namespace, id) => changes.push(id),
         timeline: (_namespace, _id, text) => lines.push(text),
         stopSession: async (_namespace, id) => { stopped.push(id); sessions.get(id)!.active = false },
@@ -190,6 +194,14 @@ describe('TaskService guide step', () => {
         expect(t.spawned).toHaveLength(0)
     })
 
+    it('starts a task on an always-on machine even when the newest session is on a laptop', async () => {
+        const t = setup(dir)
+        t.addSession({ id: 'desk', machineId: 'm1', tags: ['matemind'], updatedAt: Date.now() - 60_000 })
+        t.addSession({ id: 'travel', machineId: 'laptop', tags: ['matemind'], updatedAt: Date.now() })
+        const task = await t.service.create('default', { text: '修一个 bug', tag: 'matemind' })
+        expect(task.machineId).toBe('m1')
+    })
+
     it('starts a new planner with the last draft when the old one stopped', async () => {
         const t = setup(dir)
         t.addSession({ id: 'work', tags: ['matemind'] })
@@ -225,6 +237,55 @@ describe('TaskService guide step', () => {
         expect([ready.tag, ready.repoPath]).toEqual(['web', '/repo/matemind'])
         expect(() => t.service.submitDraft('default', task.id, { ...DRAFT, repoPath: 'repo/matemind' })).toThrow(TaskError)
         expect(ready.draft?.questions[0]?.options[0]).toEqual({ id: 'a', label: 'Linear 工单', good: '有截图', cost: '多一步' })
+    })
+
+    it('an employee escalation lets the planner pick the repository and remembers the employee', async () => {
+        const t = setup(dir)
+        t.addSession({ id: 'emp-main', path: '/repo/员工-小鱼', employeeId: 'emp1', updatedAt: 2 })
+        t.addSession({ id: 'other', path: '/repo/matemind', updatedAt: 1 })
+        const task = await t.service.create('default', { text: '跨 cli 和 hub 两个仓库修日志格式', fromSessionId: 'emp-main' })
+        await t.settle()
+        // The employee's own folder is not the task's repository: the planner picks one (an escalation may span repos).
+        expect([task.repoPath, task.machineId]).toEqual([null, 'm1'])
+        expect(t.spawned[0]!.directory).toBe('/repo')
+        expect(t.spawned[0]!.text).toContain('可选的仓库')
+        expect(t.store.groups.getGroupByNamespace(task.id, 'default')!.employeeId).toBe('emp1')
+        // An ordinary session's task still starts in that session's repository.
+        const plain = await t.service.create('default', { text: '普通会话的任务', fromSessionId: 'other' })
+        expect(plain.repoPath).toBe('/repo/matemind')
+        expect(t.store.groups.getGroupByNamespace(plain.id, 'default')!.employeeId).toBeNull()
+    })
+
+    it('lets the planner pick the idler machine, and starts the lead there after the confirmation', async () => {
+        const t = setup(dir, {
+            machines: [
+                { id: 'm1', name: 'Desk', portable: false, loadPct: 70, memFreePct: 30, onBattery: false, sessions: 9 },
+                { id: 'laptop', name: 'Laptop', portable: true, loadPct: 10, memFreePct: 60, onBattery: false, sessions: 1 }
+            ],
+            repos: [{ name: 'matemind', places: [
+                { machineId: 'm1', path: '/repo/matemind', blocked: false, notes: [] },
+                { machineId: 'laptop', path: '/Users/me/matemind', blocked: false, notes: ['npm 依赖没装'] }
+            ] }]
+        })
+        t.addSession({ id: 'work', tags: ['matemind'] })
+        const task = await t.service.create('default', { text: '修一个 bug', tag: 'matemind' })
+        await t.settle()
+        const prompt = t.spawned[0]!.text
+        expect(prompt).toContain('- [machine:laptop] Laptop：负载 10%，内存空闲 60%，1 个活跃会话，笔记本')
+        expect(prompt).toContain('- matemind：Desk /repo/matemind；Laptop /Users/me/matemind（npm 依赖没装）。建议 Laptop')
+        expect(prompt).toContain('machine_id')
+
+        expect(() => t.service.submitDraft('default', task.id, { ...DRAFT, machineId: 'laptop', repoPath: '/repo/matemind' })).toThrow('not a repository path listed')
+        expect(() => t.service.submitDraft('default', task.id, { ...DRAFT, machineId: 'gone', repoPath: '/repo/matemind' })).toThrow('not in the machine list')
+        t.service.submitDraft('default', task.id, { ...DRAFT, machineId: 'laptop', machineReason: '负载最低', repoPath: '/Users/me/matemind' })
+        const ready = t.service.get('default', task.id)!
+        expect([ready.machineId, ready.machineName, ready.repoPath, ready.draft?.machineReason]).toEqual(['laptop', 'LAPTOP', '/Users/me/matemind', '负载最低'])
+        expect(t.lines.at(-1)).toContain('在 LAPTOP 上做（负载最低）')
+
+        // The planner ran on the other machine: it stops, so the lead starts on the picked one.
+        await t.service.confirm('default', task.id, { criteria: [], answers: {} })
+        expect(t.stopped).toEqual(['planner-1'])
+        expect(t.service.get('default', task.id)!.leadSessionId).toBeNull()
     })
 
     it('starts a task without the guide step as a plain discussion, and stops the planner when a task ends', async () => {

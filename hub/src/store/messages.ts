@@ -229,3 +229,15 @@ export function copySessionMessages(
         throw error
     }
 }
+
+/** Messages with seq in [fromSeq, toSeq] that may hold a report_create or report_update result. */
+export function getReportToolResults(
+    db: Database,
+    sessionId: string,
+    fromSeq: number,
+    toSeq: number
+): Array<{ seq: number; content: string }> {
+    return db.prepare(
+        "SELECT seq, content FROM messages WHERE session_id = ? AND seq >= ? AND seq <= ? AND (content LIKE '%Report created: %' OR content LIKE '%Report updated: %') ORDER BY seq ASC"
+    ).all(sessionId, fromSeq, toSeq) as Array<{ seq: number; content: string }>
+}

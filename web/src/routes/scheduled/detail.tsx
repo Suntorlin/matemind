@@ -7,15 +7,18 @@ import { getMachineTitle } from '@/components/NewSession/MachineSelector'
 import { ChevronRightIcon, ExternalLinkIcon } from '@/components/mobile/icons'
 import { useIsMobileLayout } from '@/hooks/useIsMobileLayout'
 import { DesktopPaneHeader } from '@/components/mobile/DesktopPaneHeader'
+import { Orb } from '@/components/mobile/SessionAvatar'
 import { SubPageHeader } from '@/components/mobile/SubPageHeader'
 import { RunStatusBadge, RunTriggerBadge } from '@/components/scheduled/RunBadges'
 import { ScheduleFormDialog } from '@/components/scheduled/ScheduleFormDialog'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { FitText } from '@/components/ui/FitText'
 import { ListGroup, ListRow } from '@/components/ui/ListRow'
 import { Switch } from '@/components/ui/Switch'
 import { useScheduleActions } from '@/hooks/mutations/useScheduleActions'
+import { useEmployees } from '@/hooks/queries/useEmployees'
 import { useMachines } from '@/hooks/queries/useMachines'
 import { useClaudeAccountPool, useSchedule } from '@/hooks/queries/useSchedules'
 import { useMinuteClock } from '@/hooks/useMinuteClock'
@@ -28,7 +31,10 @@ function InfoRow(props: { label: string; value: ReactNode; long?: boolean }) {
     if (props.long) {
         return <ListRow wrap title={props.label} subtitle={<span className="break-all">{props.value}</span>} />
     }
-    return <ListRow title={props.label} trailing={<span className="block max-w-[55vw] truncate text-right sm:max-w-sm">{props.value}</span>} />
+    const trailing = typeof props.value === 'string'
+        ? <FitText kind="value" text={props.value} className="max-w-[55vw] text-right sm:max-w-sm" />
+        : <span className="block max-w-[55vw] text-right sm:max-w-sm">{props.value}</span>
+    return <ListRow title={props.label} trailing={trailing} />
 }
 
 function linkLabel(url: string): string {
@@ -94,7 +100,7 @@ function RunRow(props: { run: ScheduledRun; accountEmail: string | null; onOpenS
                             className="inline-flex min-h-11 min-w-0 items-center gap-1.5 text-footnote text-[var(--social-fg)] underline-offset-2 hover:underline"
                         >
                             <ExternalLinkIcon className="h-4 w-4 shrink-0 text-[var(--social-fg-muted)]" />
-                            <span className="truncate">{linkLabel(link)}</span>
+                            <FitText kind="id" text={linkLabel(link)} />
                         </a>
                     ))}
                 </div>
@@ -118,6 +124,7 @@ export default function ScheduledDetailPage() {
     const { scheduleId } = useParams({ from: '/scheduled/$scheduleId' })
     const { schedule, runs, isLoading, error } = useSchedule(api, scheduleId)
     const { machines } = useMachines(api, true)
+    const { employees } = useEmployees(schedule?.employeeId ? api : null)
     const pool = useClaudeAccountPool(api, schedule?.machineId ?? null, schedule?.agent === 'claude')
     const { update, remove, runNow } = useScheduleActions(api)
     const [editOpen, setEditOpen] = useState(false)
@@ -153,6 +160,10 @@ export default function ScheduledDetailPage() {
     const machine = machines.find((item) => item.id === schedule.machineId)
     const machineName = machine ? getMachineTitle(machine) : t('scheduled.form.machineOffline', { id: schedule.machineId.slice(0, 8) })
     const emailOf = (accountId: string | null) => accountId ? pool?.profiles.find((profile) => profile.id === accountId)?.email ?? accountId : null
+    const employeeName = (employeeId: string) => {
+        const employee = employees.find((item) => item.id === employeeId)
+        return employee ? `${employee.emoji ? `${employee.emoji} ` : ''}${employee.name}` : t('scheduled.form.employeeMissing', { id: employeeId.slice(0, 8) })
+    }
     const permission = !schedule.permissionMode || schedule.permissionMode === 'default'
         ? t('permissionMode.default')
         : schedule.permissionMode === 'bypassPermissions' ? t('scheduled.permission.bypassPermissions') : t(`permissionMode.${schedule.permissionMode}`)
@@ -175,7 +186,7 @@ export default function ScheduledDetailPage() {
             {isMobile ? (
                 <SubPageHeader title={schedule.name} subtitle={label} onBack={goBack} />
             ) : (
-                <DesktopPaneHeader title={schedule.name} subtitle={label} />
+                <DesktopPaneHeader avatar={<Orb seed={schedule.id} size={36} muted={!schedule.enabled} />} title={schedule.name} subtitle={label} />
             )}
             <div className="min-h-0 flex-1 overflow-y-auto">
                 {/* Wide desktop panes put the run history beside the settings, so it shows without scrolling. */}
@@ -216,6 +227,12 @@ export default function ScheduledDetailPage() {
                                 <InfoRow label={t('scheduled.form.account')} value={emailOf(schedule.accountId) ?? t('scheduled.form.accountDefault')} />
                             ) : null}
                             <InfoRow label={t('misc.permissionMode')} value={permission} />
+                            {schedule.employeeId ? (
+                                <InfoRow
+                                    label={t('scheduled.form.employee')}
+                                    value={employeeName(schedule.employeeId)}
+                                />
+                            ) : null}
                             <InfoRow label={t('scheduled.detail.worktree')} value={schedule.worktree ? t('scheduled.detail.yes') : t('scheduled.detail.no')} />
                             <InfoRow label={t('scheduled.detail.timeout')} value={t('scheduled.time.minutes', { n: schedule.maxMinutes })} />
                         </ListGroup>
@@ -224,9 +241,13 @@ export default function ScheduledDetailPage() {
                             {schedule.promptFile ? <InfoRow label={t('scheduled.form.promptFile')} value={schedule.promptFile} long /> : null}
                             {schedule.prompt ? (
                                 <div className="flex flex-col gap-1 px-4 py-3">
-                                    <div className={promptOpen ? 'whitespace-pre-wrap break-words text-body text-[var(--social-fg)]' : 'line-clamp-3 whitespace-pre-wrap break-words text-body text-[var(--social-fg)]'}>
-                                        {schedule.prompt}
-                                    </div>
+                                    {promptOpen ? (
+                                        <div className="whitespace-pre-wrap break-words text-body text-[var(--social-fg)]">
+                                            {schedule.prompt}
+                                        </div>
+                                    ) : (
+                                        <FitText kind="preview" lines={3} text={schedule.prompt} className="whitespace-pre-wrap break-words text-body text-[var(--social-fg)]" />
+                                    )}
                                     <Button variant="ghost" size="xs" className="-ml-3 self-start" onClick={() => setPromptOpen((open) => !open)}>
                                         {promptOpen ? t('scheduled.detail.collapse') : t('scheduled.detail.expand')}
                                     </Button>

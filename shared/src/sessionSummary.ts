@@ -1,5 +1,5 @@
 import type { ModelMode } from './modes'
-import type { Session, WorktreeMetadata } from './schemas'
+import type { Session, SessionGuard, WorktreeMetadata } from './schemas'
 
 export type SessionSummaryMetadata = {
     name?: string
@@ -10,9 +10,11 @@ export type SessionSummaryMetadata = {
     thinkEffort?: string
     serviceTier?: string
     collaborationMode?: string
-    summary?: { text: string }
+    summary?: { text: string; short?: string }
     flavor?: string | null
     worktree?: WorktreeMetadata
+    /** The digital employee this session belongs to; the web filters a session list per employee with it. */
+    employeeId?: string
 }
 
 export type SessionSummary = {
@@ -26,6 +28,7 @@ export type SessionSummary = {
     todoProgress: { completed: number; total: number } | null
     pendingRequestsCount: number
     modelMode?: ModelMode
+    guard?: SessionGuard
 }
 
 export function toSessionSummary(session: Session): SessionSummary {
@@ -40,9 +43,12 @@ export function toSessionSummary(session: Session): SessionSummary {
         thinkEffort: session.metadata.thinkEffort,
         serviceTier: session.metadata.serviceTier,
         collaborationMode: session.metadata.collaborationMode,
-        summary: session.metadata.summary ? { text: session.metadata.summary.text } : undefined,
+        summary: session.metadata.summary
+            ? { text: session.metadata.summary.text, ...(session.metadata.summary.short ? { short: session.metadata.summary.short } : {}) }
+            : undefined,
         flavor: session.metadata.flavor ?? null,
-        worktree: session.metadata.worktree
+        worktree: session.metadata.worktree,
+        employeeId: session.metadata.employeeId
     } : null
 
     const todoProgress = session.todos?.length ? {
@@ -60,6 +66,7 @@ export function toSessionSummary(session: Session): SessionSummary {
         metadata,
         todoProgress,
         pendingRequestsCount,
-        modelMode: session.modelMode
+        modelMode: session.modelMode,
+        guard: session.guard
     }
 }

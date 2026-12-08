@@ -6,6 +6,9 @@ import { Chip } from '@/components/ui/Chip'
 import { Badge, CountBadge, DotBadge } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/Switch'
 import { ListGroup, ListRow } from '@/components/ui/ListRow'
+import { FitText } from '@/components/ui/FitText'
+import { FeedRow } from '@/components/ui/FeedRow'
+import { Orb } from '@/components/mobile/SessionAvatar'
 import { CheckRow } from '@/components/ui/CheckRow'
 import { SegmentedControl } from '@/components/ui/FormControls'
 import { SwitchChip } from '@/components/ui/SettingChip'
@@ -107,7 +110,7 @@ export function DesignShowcase() {
                             <div className={`h-14 ${cls}`} />
                             <div className="px-3 py-2">
                                 <div className="text-footnote font-semibold">{label}</div>
-                                <div className="truncate text-caption text-[var(--social-fg-muted)]">{name}</div>
+                                <FitText kind="id" text={name} className="text-caption text-[var(--social-fg-muted)]" />
                             </div>
                         </div>
                     ))}
@@ -123,7 +126,7 @@ export function DesignShowcase() {
                                     <div className={`h-11 w-16 shrink-0 border border-[var(--social-fg-subtle)] bg-[var(--social-muted)] ${cls}`} />
                                     <div className="min-w-0">
                                         <div className="text-footnote font-semibold">{name} <span className="font-normal text-[var(--social-fg-muted)]">{px}px</span></div>
-                                        <div className="truncate text-caption text-[var(--social-fg-muted)]">{use}</div>
+                                        <FitText kind="title" text={use} className="text-caption text-[var(--social-fg-muted)]" />
                                     </div>
                                 </div>
                             ))}
@@ -297,6 +300,33 @@ export function DesignShowcase() {
                 </div>
             </Section>
 
+            <Section title="6b · 放不下的文字 FitText" note="按文字是什么来适配，不默认截尾：键值换行、标题两行、窄标签挑放得下的最长写法、标识符省略中间、预览才截断。截了的悬停能看全文。">
+                <div className="grid gap-4 sm:grid-cols-2">
+                    <ListGroup>
+                        <ListRow title="账号" trailing={<span className="block w-40"><FitText kind="value" text="机器默认登录 · test@example.com" className="text-right" /></span>} />
+                        <ListRow title="目录" trailing={<span className="block w-32"><FitText kind="id" text="/Users/me/dev/projects/app" /></span>} />
+                        <ListRow title="一个很长的会话标题，会在两行之内显示完，而不是只剩半句话然后省略号" />
+                    </ListGroup>
+                    <div className="sm:col-span-2">
+                        <FeedRow
+                            avatar={<Orb seed="feed-demo" size={44} />}
+                            title="一个很长的会话标题，在列表里最多两行，不会只剩半句话"
+                            aside="3 分钟前"
+                            status={<span className="shrink-0 font-semibold text-[var(--social-fg)]">正在思考 ·</span>}
+                            subtitle="app · opus-5-5 · #agent · #infra"
+                            end={<span className="shrink-0 text-caption tabular-nums text-[var(--social-fg-subtle)]">2/5</span>}
+                        />
+                    </div>
+                    <div className="flex gap-4">
+                        {['规划 · Implement this design from Figma', '形象创建与新风格 Figma 改版实现（Web+API）'].map((text) => (
+                            <span key={text} className="w-14">
+                                <FitText kind="label" text={text} candidates={[text.replace(/^[^·]{1,8}\s+·\s+/, ''), text.length > 20 ? '形象改版' : 'Figma 设计']} className="text-center text-caption" />
+                            </span>
+                        ))}
+                    </div>
+                </div>
+            </Section>
+
             <Section title="7 · 浮层 · 一键切换 · 停靠面板" note="浮层只有两种：菜单（CONTEXT_MENU_SURFACE，下拉与右键菜单）和浮层卡片（.social-float-card，会话信息）。二选一的设置用 SwitchChip，点一下就切换。终端 / 预览在桌面端停靠在聊天左右，默认右侧。">
                 <div className="grid gap-6 md:grid-cols-3">
                     <Spec label="SwitchChip · 点一下切换">
@@ -367,7 +397,7 @@ export function DesignShowcase() {
                             return (
                                 <div key={name} className="flex flex-col items-center gap-1.5 rounded-xl border border-[var(--social-border)] px-1 py-3">
                                     <Glyph className="h-5 w-5" />
-                                    <span className="w-full truncate text-center text-caption text-[var(--social-fg-muted)]">{name.replace(/Icon$/, '')}</span>
+                                    <FitText kind="id" text={name.replace(/Icon$/, '')} className="w-full text-center text-caption text-[var(--social-fg-muted)]" />
                                 </div>
                             )
                         })}

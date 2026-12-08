@@ -9,6 +9,7 @@ import { useAppGoBack } from '@/hooks/useAppGoBack'
 import { useGitStatusFiles } from '@/hooks/queries/useGitStatusFiles'
 import { useSession } from '@/hooks/queries/useSession'
 import { useSessionFileSearch } from '@/hooks/queries/useSessionFileSearch'
+import { useSessionFileDownload } from '@/hooks/useSessionFileDownload'
 import { encodeBase64 } from '@/lib/utils'
 import { queryKeys } from '@/lib/query-keys'
 import { useQueryClient } from '@tanstack/react-query'
@@ -18,6 +19,7 @@ import { Badge } from '@/components/ui/badge'
 import { TextField } from '@/components/ui/TextField'
 import { SegmentedControl } from '@/components/ui/FormControls'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { FitText } from '@/components/ui/FitText'
 import { ListRow } from '@/components/ui/ListRow'
 import { cn } from '@/lib/utils'
 
@@ -80,7 +82,7 @@ function GitFileRow(props: {
                     {props.file.repo ? (
                         <Badge className="shrink-0">{props.file.repo}</Badge>
                     ) : null}
-                    <span className="truncate">{subtitle}</span>
+                    <FitText kind="id" text={subtitle} />
                 </span>
             )}
             trailing={(
@@ -187,6 +189,7 @@ export default function FilesPage() {
     const { sessionId } = useParams({ from: '/sessions/$sessionId/files' })
     const search = useSearch({ from: '/sessions/$sessionId/files' })
     const { session } = useSession(api, sessionId)
+    const fileDownload = useSessionFileDownload(api, sessionId)
     const [searchQuery, setSearchQuery] = useState('')
 
     const initialTab = search.tab === 'directories' ? 'directories' : 'changes'
@@ -279,6 +282,7 @@ export default function FilesPage() {
             <SubPageHeader
                 title={t('files.title')}
                 subtitle={subtitle}
+                subtitleKind="id"
                 onBack={goBack}
                 actions={(
                     <SubPageHeaderButton label={t('files.refresh')} onClick={handleRefresh}>
@@ -367,6 +371,8 @@ export default function FilesPage() {
                             sessionId={sessionId}
                             rootLabel={rootLabel}
                             onOpenFile={(path) => handleOpenFile(path)}
+                            onDownloadFile={(path) => void fileDownload.download(path)}
+                            isDownloading={fileDownload.isDownloading}
                         />
                     ) : gitLoading ? (
                         <FileListSkeleton label={t('files.loadingGit')} />

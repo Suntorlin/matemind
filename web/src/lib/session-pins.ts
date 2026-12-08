@@ -8,6 +8,13 @@ export const PINNED_TAG = 'pinned'
 export const SNOOZE_TAG_PREFIX = 'snooze:'
 /** `task:<task id>`: how older builds stored task membership. Still a system tag, so it stays hidden. */
 export const TASK_TAG_PREFIX = 'task:'
+/**
+ * Tags that features put on their own sessions: `scheduled` (scheduled task runs), `employee-clone`,
+ * `employee:<id>` and `employee:<id>:<key>` (digital employees). Each feature has its own page that lists
+ * these sessions, so the tag bar and tag pickers leave them out. The hub still reads them.
+ */
+const FEATURE_TAGS = new Set(['scheduled', 'employee-clone'])
+const EMPLOYEE_TAG_PREFIX = 'employee:'
 /** Wake time of a snooze with no end. */
 export const SNOOZE_FOREVER = Number.POSITIVE_INFINITY
 const SNOOZE_FOREVER_VALUE = 'forever'
@@ -21,7 +28,11 @@ type TaggedSession = {
 }
 
 function isSystemTag(tag: string): boolean {
-    return tag === PINNED_TAG || tag.startsWith(SNOOZE_TAG_PREFIX) || tag.startsWith(TASK_TAG_PREFIX)
+    return tag === PINNED_TAG
+        || tag.startsWith(SNOOZE_TAG_PREFIX)
+        || tag.startsWith(TASK_TAG_PREFIX)
+        || FEATURE_TAGS.has(tag)
+        || tag.startsWith(EMPLOYEE_TAG_PREFIX)
 }
 
 export function isSessionPinned(session: TaggedSession): boolean {

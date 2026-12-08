@@ -2,8 +2,14 @@ import type { AttachmentMetadata, DecryptedMessage } from '@matemind/protocol/ty
 import type { Server } from 'socket.io'
 import type { Store } from '../store'
 import { EventPublisher } from './eventPublisher'
+import { ownReportTokens } from './turnReports'
+
+/** Closed turns whose own reports are known; about 40 bytes of key and a few tokens each. */
+const OWN_REPORT_CACHE_LIMIT = 5000
 
 export class MessageService {
+    private readonly ownReportCache = new Map<string, string[]>()
+
     constructor(
         private readonly store: Store,
         private readonly io: Server,
@@ -78,6 +84,8 @@ export class MessageService {
             assistantPreview: string | null
             createdAt: number
             updatedAt: number
+            /** The reports this turn created or updated among the links its reply names. */
+            reportTokens: string[]
         }>
         page: {
             limit: number
@@ -87,6 +95,26 @@ export class MessageService {
         }
     } {
         const stored = this.store.turns.getTurns(sessionId, options.limit, options.beforeTurnIndex ?? undefined)
+        // A closed turn's own reports do not change, so they are worked out once; only new turns read messages.
+        const cacheKey = (turn: { id: string; updatedAt: number }) => `${turn.id}:${turn.updatedAt}`
+        const pending = stored.filter((turn) => turn.status !== 'closed' || !this.ownReportCache.has(cacheKey(turn)))
+        const fresh = ownReportTokens(stored, {
+            toolResults: (fromSeq, toSeq) => this.store.messages.getReportToolResults(sessionId, fromSeq, toSeq),
+            reportOfToken: (token) => {
+                const share = this.store.reports.getShareByToken(token)
+                const report = share ? this.store.reports.getReport(share.reportId) : null
+                return report ? { id: report.id, createdAt: report.createdAt } : null
+            }
+        }, new Set(pending.map((turn) => turn.id)))
+        for (const turn of pending) {
+            if (turn.status !== 'closed') continue
+            this.ownReportCache.set(cacheKey(turn), fresh.get(turn.id) ?? [])
+            if (this.ownReportCache.size > OWN_REPORT_CACHE_LIMIT) {
+                const oldest = this.ownReportCache.keys().next().value
+                if (oldest !== undefined) this.ownReportCache.delete(oldest)
+            }
+        }
+        const own = (turn: { id: string; updatedAt: number }) => fresh.get(turn.id) ?? this.ownReportCache.get(cacheKey(turn)) ?? []
         const turns = stored.map((turn) => ({
             id: turn.id,
             sessionId: turn.sessionId,
@@ -100,7 +128,8 @@ export class MessageService {
             userPreview: turn.userPreview,
             assistantPreview: turn.assistantPreview,
             createdAt: turn.createdAt,
-            updatedAt: turn.updatedAt
+            updatedAt: turn.updatedAt,
+            reportTokens: own(turn)
         }))
 
         let oldestTurnIndex: number | null = null

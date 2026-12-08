@@ -7,6 +7,7 @@ import type {
     TaskView,
     WorktreeMetadata
 } from '@matemind/protocol/types'
+import type { MachineLoad } from '@matemind/protocol/schemas'
 
 export type {
     AgentState,
@@ -89,6 +90,8 @@ export type RunnerState = {
     } | null
 }
 
+export type MachineRole = 'always-on' | 'portable'
+
 export type Machine = {
     id: string
     active: boolean
@@ -97,8 +100,14 @@ export type Machine = {
         platform: string
         happyCliVersion: string
         displayName?: string
+        /** Unset means always-on. */
+        role?: MachineRole
+        /** Extra env for the sessions this machine starts. */
+        env?: Record<string, string>
     } | null
     runnerState?: RunnerState | null
+    /** From the latest heartbeat (every 20 s); null until the runner sends one. */
+    load?: MachineLoad | null
 }
 
 export type AuthResponse = {
@@ -144,6 +153,8 @@ export type ConversationTurn = {
     assistantPreview: string | null
     createdAt: number
     updatedAt: number
+    /** The reports this turn created or updated among the links its reply names. Missing from an older hub. */
+    reportTokens?: string[]
 }
 
 export type ConversationTurnsResponse = {
@@ -397,6 +408,76 @@ export type ScheduleDetailResponse = {
     runs: import('@matemind/protocol/schedules').ScheduledRun[]
 }
 
+// ---- Digital employee types ----
+
+export type {
+    Employee,
+    EmployeeInput,
+    EmployeePatch,
+    EmployeeIssue,
+    EmployeeSessionView
+} from '@matemind/protocol/schemas'
+
+export type EmployeesResponse = { employees: import('@matemind/protocol/schemas').Employee[] }
+
+export type EmployeeDetailResponse = {
+    employee: import('@matemind/protocol/schemas').Employee
+    openIssues: import('@matemind/protocol/schemas').EmployeeIssue[]
+}
+
+export type EmployeeWakeResponse = {
+    sessionId: string
+    /** sent = into the live session; resumed = woke it; created = a fresh main session with the state package. */
+    outcome: 'sent' | 'resumed' | 'created'
+}
+
+export type EmployeeCloneResponse = {
+    sessionId: string
+    /** created = a new clone; sent = the live clone with the same key got the job. */
+    outcome: 'created' | 'sent'
+}
+
+/** The sessions tab: every session of the employee with its role, plus the work group once one exists. */
+export type EmployeeSessionsResponse = {
+    sessions: import('@matemind/protocol/schemas').EmployeeSessionView[]
+    groupId: string | null
+}
+
+/** The memory tab of one employee: the MEMORY.md snapshot and the employee's own memory rows. */
+export type EmployeeMemoryResponse = {
+    view: { content: string; generatedAt: number } | null
+    memories: MemoryItem[]
+}
+
+/** The automatic numbers of one employee over one period; mirrors the hub's EmployeeMetrics. */
+export type EmployeeMetrics = {
+    periodStart: number
+    periodEnd: number
+    scheduledRuns: { total: number; succeeded: number; failed: number; completionRate: number | null; failures: Record<string, number> }
+    reviews: { loops: number; accepted: number; closed: number; passRate: number | null; avgRounds: number | null }
+    decisions: { answered: number; byPrecedent: number; byUser: number; autonomyRate: number | null }
+    guard: { sessions: number; warnings: number; alerts: number }
+    issues: { opened: number; closed: number; open: number; avgResolutionDays: number | null }
+    corrections: { count: number }
+}
+
+/** One weekly review row; score stays null until the user reviews it. */
+export type EmployeeReview = {
+    id: string
+    employeeId: string
+    periodStart: number
+    periodEnd: number
+    reportPath: string | null
+    /** The metrics snapshot, as JSON. */
+    metrics: string
+    score: number | null
+    comment: string | null
+    lesson: string | null
+    skillPath: string | null
+    createdAt: number
+    reviewedAt: number | null
+}
+
 // ---- ReviewLoop types ----
 
 export type ReviewLoopStatus = 'executing' | 'reviewing' | 'waiting_user' | 'paused' | 'accepted' | 'aborted' | 'canceled'
@@ -521,6 +602,10 @@ export type MemoryItem = {
     jev: MemoryJevVerdict | null
     overridden: { level?: MemoryLevel; scope?: string } | null
     replaces: string | null
+    /** Owning employee; null = shared memory, visible to everyone. */
+    employeeId: string | null
+    /** Pinned memories are never merged, retired or rewritten by maintenance. */
+    pinned: boolean
     /** Tags of the session or task the memory came from. */
     tags: string[]
     version: number
@@ -910,3 +995,49 @@ export type VisibilityPayload = {
 }
 
 export type SyncEvent = ProtocolSyncEvent
+
+/** A report on show in the gallery (GET /api/gallery). Paths are on the hub; the share link opens while on show. */
+export type GalleryItem = {
+    reportId: string
+    sessionId: string | null
+    title: string
+    status: string
+    createdAt: number
+    updatedAt: number
+    hasPage: boolean
+    /** The report's first paragraph: its conclusion. */
+    lead: string | null
+    /** The key number of its first stats block. */
+    keyStat: { value: string; label: string } | null
+    /** The tiles of the report's first stats block (up to four): the work's attributes. */
+    stats: Array<{ value: string; label: string; note: string; key: boolean }>
+    assetCount: number
+    /** The report's first image, when it has one. */
+    coverPath: string | null
+    sharePath: string
+    shareUrl: string
+    addedAt: number
+    /** null = on show until removed. */
+    expiresAt: number | null
+    /** Set = starred: on show whatever the period says. */
+    starredAt: number | null
+}
+
+export type GalleryResponse = { items: GalleryItem[] }
+
+/** A recent report that can go into the gallery. */
+export type GalleryCandidate = {
+    reportId: string
+    title: string
+    status: string
+    createdAt: number
+    updatedAt: number
+    lead: string | null
+    keyStat: { value: string; label: string } | null
+    inGallery: boolean
+}
+
+export type GalleryCandidatesResponse = { candidates: GalleryCandidate[] }
+
+/** Change a gallery entry. expiresInDays: null = until removed; left out = keep. */
+export type GalleryEntryInput = { expiresInDays?: number | null; starred?: boolean }

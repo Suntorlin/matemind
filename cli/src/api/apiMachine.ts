@@ -5,10 +5,11 @@
 import { io, type Socket } from 'socket.io-client'
 import { stat } from 'node:fs/promises'
 import { readPool, savePool, checkPoolAccount } from '@/claude/accounts/registry'
-import { ClaudeAccountSelectionSchema } from '@matemind/protocol/schemas'
+import { ClaudeAccountSelectionSchema, MachineProbeRequestSchema } from '@matemind/protocol/schemas'
 import { logger } from '@/ui/logger'
 import { configuration } from '@/configuration'
 import type { Update, UpdateMachineBody } from '@matemind/protocol'
+import type { MachineLoad } from '@matemind/protocol/schemas'
 import {
     activateCodexCredential,
     deleteCodexCredential,
@@ -25,6 +26,9 @@ import { registerCommonHandlers } from '../modules/common/registerCommonHandlers
 import type { SpawnSessionOptions, SpawnSessionResult } from '../modules/common/rpcTypes'
 import { applyVersionedAck } from './versionedUpdate'
 import { maybeAutoStartServer } from '@/utils/autoStartServer'
+import { readMachineLoad } from './machineLoad'
+import { probeMachine } from '@/modules/machineProbe/probe'
+import { registerEmployeeFsHandlers } from '@/modules/employees/employeeFsHandlers'
 
 const LOCAL_HUB_RECOVERY_MIN_INTERVAL_MS = 10_000
 
@@ -35,7 +39,7 @@ interface ServerToRunnerEvents {
 }
 
 interface RunnerToServerEvents {
-    'machine-alive': (data: { machineId: string; time: number }) => void
+    'machine-alive': (data: { machineId: string; time: number; load?: MachineLoad }) => void
     'machine-update-metadata': (data: { machineId: string; metadata: unknown; expectedVersion: number }, cb: (answer: {
         result: 'error'
     } | {
@@ -93,6 +97,7 @@ export class ApiMachineClient {
         })
 
         registerCommonHandlers(this.rpcHandlerManager, process.cwd())
+        registerEmployeeFsHandlers(this.rpcHandlerManager)
         this.rpcHandlerManager.registerHandler('claude-accounts-get', () => readPool(configuration.happyHomeDir))
         this.rpcHandlerManager.registerHandler('claude-accounts-save', (input: unknown) => savePool(configuration.happyHomeDir, input))
         this.rpcHandlerManager.registerHandler('claude-accounts-check', (input: unknown) => checkPoolAccount(configuration.happyHomeDir, input))
@@ -114,6 +119,12 @@ export class ApiMachineClient {
             }))
 
             return { exists }
+        })
+
+        this.rpcHandlerManager.registerHandler('machine-probe', async (params: unknown) => {
+            const request = MachineProbeRequestSchema.safeParse(params)
+            if (!request.success) throw new Error('Invalid machine-probe request')
+            return await probeMachine(request.data)
         })
 
         this.rpcHandlerManager.registerHandler('codex-credentials-status', async () => {
@@ -166,7 +177,8 @@ export class ApiMachineClient {
                 yolo,
                 token,
                 sessionType,
-                worktreeName
+                worktreeName,
+                employee
             } = params || {}
 
             if (!directory) {
@@ -189,7 +201,8 @@ export class ApiMachineClient {
                 yolo,
                 token,
                 sessionType,
-                worktreeName
+                worktreeName,
+                employee
             })
 
             switch (result.type) {
@@ -297,6 +310,7 @@ export class ApiMachineClient {
                 machineId: this.machine.id
             },
             path: '/socket.io/',
+            extraHeaders: configuration.hubAccessHeaders,
             reconnection: true,
             reconnectionDelay: 1000,
             reconnectionDelayMax: 5000
@@ -399,12 +413,12 @@ export class ApiMachineClient {
 
     private startKeepAlive(): void {
         this.stopKeepAlive()
-        this.keepAliveInterval = setInterval(() => {
-            this.socket.emit('machine-alive', {
-                machineId: this.machine.id,
-                time: Date.now()
-            })
-        }, 20_000)
+        const beat = () => void readMachineLoad()
+            .catch(() => undefined)
+            .then((load) => this.socket.emit('machine-alive', { machineId: this.machine.id, time: Date.now(), ...(load ? { load } : {}) }))
+        // The first beat goes out now, so the web sees the load as soon as the runner connects.
+        beat()
+        this.keepAliveInterval = setInterval(beat, 20_000)
     }
 
     private stopKeepAlive(): void {

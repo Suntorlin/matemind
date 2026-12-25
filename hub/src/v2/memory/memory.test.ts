@@ -670,7 +670,7 @@ describe('without a model that judges', () => {
     test('only words that say it holds from now on become a rule; a task and a one-time choice do not', async () => {
         const db = migratedDb(), memory = createMemoryModule({ apiKey: null }), app = await bootV2({ db, modules: [memory] }), now = Date.now()
         db.query("INSERT INTO work_lines (id, namespace, kind, root_id, status, created_at, updated_at) VALUES ('ln5', 'default', 'main', 'ln5', 'running', ?, ?)").run(now, now)
-        db.query("INSERT INTO line_specs (line_id, namespace, employee_id, title, coordinates) VALUES ('ln5', 'default', 'haqi', '主线', '{}')").run()
+        db.query("INSERT INTO line_specs (line_id, namespace, employee_id, title, coordinates) VALUES ('ln5', 'default', 'matemind', '主线', '{}')").run()
         const said = ['把这个按钮改成蓝色，然后提交。', 'Draw a winter poster for the shop window', '这个以后再说，先把首页做完。', '点了保存以后页面白屏，修一下。', '两周以后提醒我续费域名', '这个接口每次都报 500，查一下原因。', '页面永远在转圈，看一下', 'Never mind, keep it as it was', '以后端返回的数据为准，改一下这个页面。', '按钮没反应，以后台日志为准查一下。', 'Always shows a blank page after login, please fix', '《报告》我定了：以后封面都用竖版吗？ → 不用', 'The menu is always open on phones, please fix it', 'Always ask me before you spend money', '以后花钱之前都要先问我。', 'Good work. From now on, put the pictures in the text']
         const handler = app.kernel.outboxHandlers.get('memory.ingest')
         for (const [i, text] of said.entries()) {

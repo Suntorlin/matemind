@@ -87,6 +87,7 @@ export const en: Record<string, string> = {
     "，": ", ",
     "（{0}）": " ({0})",
     "选一个": "Pick one",
+    "推荐的": "The recommended one",
     "推荐": "Recommended",
     "现在": "Now",
     "没有": "None",

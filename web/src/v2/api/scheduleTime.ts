@@ -109,24 +109,24 @@ export function scheduleWhen(cron: string, timezone = localZone()): string {
 
 /* ------------------------------------------------------------- words → time */
 const DIGIT: Record<string, number> = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 }
-const number = (n: string) => { const [a, b] = n.split('十'); return b === undefined ? DIGIT[n]! : (a ? DIGIT[a]! : 1) * 10 + (b ? DIGIT[b]! : 0) }
+const number = (n: string) => { const [a, b] = n.split('十'); return b === undefined ? DIGIT[n]! : (a ? DIGIT[a]! : 1) * 10 + (b ? DIGIT[b]! : 0) } // i18n: raw
 /** 「九点」「十一点半」「二十点」「三个小时」 → 「9点」「11点半」「20点」「3个小时」. 「每周二十点」 is Tuesday, 10. */
 export const digits = (t: string) => t
     .replace(/[０-９]/g, (c) => String(c.charCodeAt(0) - 0xff10)).replace(/：/g, ':')
     .replace(/(?:(?<![周期拜])二)?十[一二三四五六七八九]?(?=\s*(?:点|个?小时|分钟|号|日|月))|(?<![周期拜]|[周期拜]天)[零一二两三四五六七八九](?=\s*(?:点|个?小时|分钟|号|月))/g, (n) => String(number(n)))
     .replace(/(点\s*)([二三四五]?十[一二三四五六七八九]?)(?=\s*分)/g, (_, a: string, n: string) => a + number(n))
 
-const PART = '(?:凌晨|早上|早晨|清晨|上午|中午|下午|傍晚|晚上|夜里|半夜|每晚|每早|(?<![今明昨每])[早晚](?=\\s*\\d))'
+const PART = '(?:凌晨|早上|早晨|清晨|上午|中午|下午|傍晚|晚上|夜里|半夜|每晚|每早|(?<![今明昨每])[早晚](?=\\s*\\d))' // i18n: raw
 /** One clock time. 「9 点 3 个」 is nine o'clock and three of something. */
-const MARK = `(?::\\s*(\\d{2})(?!\\d)|点(?:\\s*(半|一刻|三刻|\\d{1,2}(?:\\s*分)?(?!\\d|\\s*[个条篇份次件张位家点]))|整)?)`
+const MARK = `(?::\\s*(\\d{2})(?!\\d)|点(?:\\s*(半|一刻|三刻|\\d{1,2}(?:\\s*分)?(?!\\d|\\s*[个条篇份次件张位家点]))|整)?)` // i18n: raw
 const CLOCK = `(?:(${PART})\\s*)?(\\d{1,2})\\s*${MARK}`
 const CLOCKS = new RegExp(`${CLOCK}(?:\\s*(?:[、,，和及]|还有)\\s*${CLOCK})*`)
 /** 「9 点到 18 点」「9-18 点」「9:00 到 17:30」. */
-const RANGE = `(?:从\\s*)?(?:(${PART})\\s*)?(\\d{1,2})\\s*${MARK}?\\s*(?:到|至|-|~|—)\\s*${CLOCK}`
-const DAYS = `(?:(?:周|星期|礼拜)?[一二三四五六日天](?!点))`
+const RANGE = `(?:从\\s*)?(?:(${PART})\\s*)?(\\d{1,2})\\s*${MARK}?\\s*(?:到|至|-|~|—)\\s*${CLOCK}` // i18n: raw
+const DAYS = `(?:(?:周|星期|礼拜)?[一二三四五六日天](?!点))` // i18n: raw
 const WEEKLY = new RegExp(`每个?(?:周|星期|礼拜)\\s*(${DAYS}(?:\\s*(?:[、,，和及]|到|至|-)?\\s*${DAYS})*)`, 'g')
 /** 「1、15」「1 到 7」, not the hour that comes next. */
-const NUMS = '\\d{1,2}(?:\\s*[号日])?(?:\\s*(?:[、,，和]|到|至|-)\\s*\\d{1,2}(?:\\s*[号日])?)*(?!\\s*[点:]|\\d)'
+const NUMS = '\\d{1,2}(?:\\s*[号日])?(?:\\s*(?:[、,，和]|到|至|-)\\s*\\d{1,2}(?:\\s*[号日])?)*(?!\\s*[点:]|\\d)' // i18n: raw
 const MONTHLY = new RegExp(`每个?月\\s*(${NUMS})`, 'g')
 const YEARLY = new RegExp(`每年\\s*(\\d{1,2}(?:\\s*(?:[、,，和]|到|至|-)\\s*\\d{1,2})*)\\s*月\\s*(?:(${NUMS})|的?(?=\\s*(?:每|工作日|周末)))`, 'g')
 const DATE = /(?:(\d{4})\s*[-/年]\s*)?(\d{1,2})\s*(?:月\s*(\d{1,2})\s*[号日]?|[-/]\s*(\d{1,2})(?!\d))/
@@ -142,8 +142,8 @@ type Span = { from: number; to: number }
 
 const KNOWN = '现在只认每天、工作日、每周几、每月几号、每年几月几号、每几小时，或者一个日期'
 
-const hourOf = (part: string, h: number) => ((/下午|傍晚|晚|夜/.test(part) && h < 12 && !(/夜/.test(part) && h < 6)) || (part === '中午' && h < 3) ? h + 12 : h)
-const minuteOf = (colon?: string, word?: string) => (colon ? Number(colon) : word === '半' ? 30 : word === '一刻' ? 15 : word === '三刻' ? 45 : word ? parseInt(word, 10) : 0)
+const hourOf = (part: string, h: number) => ((/下午|傍晚|晚|夜/.test(part) && h < 12 && !(/夜/.test(part) && h < 6)) || (part === '中午' && h < 3) ? h + 12 : h) // i18n: raw
+const minuteOf = (colon?: string, word?: string) => (colon ? Number(colon) : word === '半' ? 30 : word === '一刻' ? 15 : word === '三刻' ? 45 : word ? parseInt(word, 10) : 0) // i18n: raw
 /** 「1、15」「1 到 7」 → the numbers. Null = 「7 到 1」. */
 function numbers(text: string): number[] | null {
     const set = new Set<number>()
@@ -163,7 +163,7 @@ function dayMatches(t: string): Day[] {
         ...all(/每个?工作日|工作日|(?:每?周|每?星期)一\s*(?:到|至|-)\s*(?:周|星期)?五/g, 'week', () => '* * 1-5'),
         ...all(/每?个?周末/g, 'week', () => '* * 0,6'),
         ...all(WEEKLY, 'week', (m) => {
-            const said = m[1]!.replace(/周|星期|礼拜|\s/g, ''), set = new Set<number>(), at = (c: string) => (c === '天' ? 0 : WEEK.indexOf(c))
+            const said = m[1]!.replace(/周|星期|礼拜|\s/g, ''), set = new Set<number>(), at = (c: string) => (c === '天' ? 0 : WEEK.indexOf(c)) // i18n: raw
             for (let i = 0; i < said.length; i++) {
                 if (/[到至-]/.test(said[i]!)) { for (let d = at(said[i - 1]!) + 1, end = at(said[i + 1]!) || 7; d <= end; d++) set.add(d % 7) } else if (at(said[i]!) >= 0) set.add(at(said[i]!))
             }
@@ -181,7 +181,7 @@ function dayMatches(t: string): Day[] {
 /** Words that stand between the parts of a time and change nothing. */
 const FILL = new RegExp(`只做一次|只一次|一次|准时|整点|的时候|之间|期间|[\\s，,、。；;（）()和及的在从内里整都做请钟]`, 'g')
 const without = (t: string, spans: Span[], a = 0, b = t.length) => [...t].map((c, i) => (i < a || i >= b || spans.some((s) => i >= s.from && i < s.to) ? ' ' : c)).join('').replace(FILL, '')
-const ZONED = new RegExp(`(${[...Object.values(ZONE).map((z) => z.slice(0, -2)), '美西', '美东', '太平洋', '当地', '本地'].join('|')})时间`, 'g')
+const ZONED = new RegExp(`(${[...Object.values(ZONE).map((z) => z.slice(0, -2)), '美西', '美东', '太平洋', '当地', '本地'].join('|')})时间`, 'g') // i18n: raw
 
 /** The time in a sentence, and where it stands in it. What it would get wrong it refuses: a wrong time is worse than none. */
 function find(t: string, timezone: string, now: number): Found {
@@ -205,7 +205,7 @@ function find(t: string, timezone: string, now: number): Found {
         for (const r of t.matchAll(new RegExp(RANGE, 'g'))) {
             const at = { from: r.index!, to: r.index! + r[0].length }
             if (gap(at, core)) continue
-            const p1 = r[1] ?? '', h1 = hourOf(p1, Number(r[2])), h2 = hourOf(r[5] ?? (p1 === '中午' ? '下午' : p1), Number(r[6])), m1 = minuteOf(r[3], r[4]), m2 = minuteOf(r[7], r[8])
+            const p1 = r[1] ?? '', h1 = hourOf(p1, Number(r[2])), h2 = hourOf(r[5] ?? (p1 === '中午' ? '下午' : p1), Number(r[6])), m1 = minuteOf(r[3], r[4]), m2 = minuteOf(r[7], r[8]) // i18n: raw
             if (h1 > 23 || h2 > 23 || m1 > 59 || m2 > 59) return { error: '没有这个钟点' }
             if (h1 * 60 + m1 >= h2 * 60 + m2) return { error: '开始要比结束早，还不能跨过半夜' }
             range = { a: h1 * 60 + m1, b: h2 * 60 + m2, ...at }
@@ -218,7 +218,7 @@ function find(t: string, timezone: string, now: number): Found {
 
     // Which of the words says the days: the ones that touch the time, 每天 last (「工作日每天 9 点」). Else the ones before it, with 每 first.
     const near = all.filter((d) => !gap(d, core)), said = near.filter((d) => d.kind !== 'daily'), kinds = new Set(said.map((d) => d.kind))
-    const dist = (d: Day) => (d.to <= core.from ? core.from - d.to : 10_000 + d.from), far = all.filter((d) => !near.includes(d)).sort((a, b) => Number(t[b.from] === '每') - Number(t[a.from] === '每') || dist(a) - dist(b))
+    const dist = (d: Day) => (d.to <= core.from ? core.from - d.to : 10_000 + d.from), far = all.filter((d) => !near.includes(d)).sort((a, b) => Number(t[b.from] === '每') - Number(t[a.from] === '每') || dist(a) - dist(b)) // i18n: raw
     const year = said.find((d) => d.kind === 'year' && typeof d.days === 'string' && d.days.startsWith('* '))
     if (kinds.size > (year ? 2 : 1) || (kinds.size === 1 && said.some((d) => said.some((e) => e.from >= d.to)))) return { error: '一个定时只能写一种日子，别的另建一个' }
     // 「明天 9 点看每天的数据」: a word after the time that does not touch it is part of what to do.
@@ -262,8 +262,8 @@ function find(t: string, timezone: string, now: number): Found {
             const mins = hourly[1] ? numbers(hourly[1]) : [start]
             return !mins || mins.some((x) => x > 59) ? { error: '一小时只有 60 分' } : put(mins, mins.join(','))
         }
-        const half = step![1] === '半', n = half ? 30 : Number(step![1]), min = Number(step![4] ?? start)
-        if (half || step![2] === '分钟') {
+        const half = step![1] === '半', n = half ? 30 : Number(step![1]), min = Number(step![4] ?? start) // i18n: raw
+        if (half || step![2] === '分钟') { // i18n: raw
             if (n === 60) return put([start], `${start}`)
             return n < 5 ? { error: '最短隔 5 分钟' } : 60 % n ? { error: '分钟只能写 5、10、15、20、30' } : put(Array.from({ length: 60 / n }, (_, i) => i * n), `*/${n}`)
         }
@@ -275,7 +275,7 @@ function find(t: string, timezone: string, now: number): Found {
 
     if (/^\s*(?:到|至|-|~)\s*\d/.test(t.slice(core.to))) return { error: '要写几个钟点，不能写一段时间' }
     const clocks: [number, number][] = [], before = t.slice(0, core.from)
-    let part = lead?.[1] ?? (/每晚/.test(before) ? '晚上' : '')
+    let part = lead?.[1] ?? (/每晚/.test(before) ? '晚上' : '') // i18n: raw
     for (const c of m![0].matchAll(new RegExp(CLOCK, 'g'))) {
         part = c[1] ?? part
         if (/晚|夜|凌晨/.test(part) && Number(c[2]) === 12) return { error: '半夜 12 点请写成 0 点' }

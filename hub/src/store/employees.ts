@@ -1,7 +1,7 @@
 import type { Database } from 'bun:sqlite'
 import { randomUUID } from 'node:crypto'
 
-import type { StoredEmployee, StoredEmployeeInboxItem, StoredEmployeeIssue, StoredEmployeeMemoryView, StoredEmployeeReview, StoredEmployeeSession } from './types'
+import type { StoredEmployee, StoredEmployeeIssue, StoredEmployeeMemoryView, StoredEmployeeReview, StoredEmployeeSession } from './types'
 
 /**
  * Digital employees, their open loose ends (issues live apart from memories: an issue opens, repeats and closes,
@@ -29,7 +29,8 @@ export const EMPLOYEE_SCHEMA_SQL = `
         compact_threshold REAL NOT NULL DEFAULT 0.75,
         webhook_slug TEXT UNIQUE,
         created_at INTEGER NOT NULL,
-        updated_at INTEGER NOT NULL
+        updated_at INTEGER NOT NULL,
+        last_log_at INTEGER
     );
     CREATE INDEX IF NOT EXISTS idx_employees_namespace ON employees(namespace, status);
 
@@ -94,21 +95,30 @@ export const EMPLOYEE_SCHEMA_SQL = `
     CREATE INDEX IF NOT EXISTS idx_employee_sessions_employee
         ON employee_sessions(employee_id, created_at);
 
-    CREATE TABLE IF NOT EXISTS employee_inbox (
-        id TEXT PRIMARY KEY,
+
+    CREATE TABLE IF NOT EXISTS employee_busy_spans (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
         namespace TEXT NOT NULL DEFAULT 'default',
         employee_id TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        text TEXT NOT NULL,
-        session_id TEXT,
-        status TEXT NOT NULL DEFAULT 'new',
-        created_at INTEGER NOT NULL,
-        done_at INTEGER,
+        session_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        started_at INTEGER NOT NULL,
+        duration_ms INTEGER NOT NULL,
         FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE
     );
-    CREATE INDEX IF NOT EXISTS idx_employee_inbox_new
-        ON employee_inbox(employee_id, status, created_at);
+    CREATE INDEX IF NOT EXISTS idx_employee_busy_spans_employee
+        ON employee_busy_spans(employee_id, role, started_at);
 `
+
+/** Columns added after the employee tables first shipped; added in place, so an older hub still opens the database. */
+export const EMPLOYEE_ADDED_COLUMNS: Array<{ table: string; column: string; type: string }> = [
+    { table: 'employees', column: 'last_log_at', type: 'INTEGER' },
+    // The user's order of the staff list; null (never ordered) sorts after the ordered ones, oldest first.
+    { table: 'employees', column: 'sort_order', type: 'INTEGER' },
+    // Pinned to the top of the staff list (1), and snoozed into its 挂起 section until a time (epoch ms).
+    { table: 'employees', column: 'pinned', type: 'INTEGER' },
+    { table: 'employees', column: 'snooze_until', type: 'INTEGER' }
+]
 
 type DbEmployeeRow = {
     id: string
@@ -130,6 +140,8 @@ type DbEmployeeRow = {
     daily_reset_hour: number
     compact_threshold: number
     webhook_slug: string | null
+    pinned?: number | null
+    snooze_until?: number | null
     created_at: number
     updated_at: number
 }
@@ -169,6 +181,8 @@ function toStoredEmployee(row: DbEmployeeRow): StoredEmployee {
         dailyResetHour: row.daily_reset_hour,
         compactThreshold: row.compact_threshold,
         webhookSlug: row.webhook_slug,
+        pinned: row.pinned === 1,
+        snoozeUntil: row.snooze_until ?? null,
         createdAt: row.created_at,
         updatedAt: row.updated_at
     }
@@ -190,7 +204,7 @@ function toStoredIssue(row: DbIssueRow): StoredEmployeeIssue {
     }
 }
 
-export type NewEmployee = Omit<StoredEmployee, 'id' | 'mainSessionId' | 'mainSessionStartedAt' | 'mainSessionCompactions' | 'createdAt' | 'updatedAt'> & { id?: string }
+export type NewEmployee = Omit<StoredEmployee, 'id' | 'mainSessionId' | 'mainSessionStartedAt' | 'mainSessionCompactions' | 'createdAt' | 'updatedAt' | 'pinned' | 'snoozeUntil'> & { id?: string }
 
 export function insertEmployee(db: Database, input: NewEmployee): StoredEmployee {
     const now = Date.now()
@@ -229,6 +243,12 @@ export function getEmployee(db: Database, id: string, namespace: string): Stored
     return row ? toStoredEmployee(row) : null
 }
 
+/** The employee whose main session this is; finds the owner when the session lost employeeId from its metadata. */
+export function getEmployeeByMainSession(db: Database, sessionId: string, namespace: string): StoredEmployee | null {
+    const row = db.prepare('SELECT * FROM employees WHERE main_session_id = ? AND namespace = ?').get(sessionId, namespace) as DbEmployeeRow | null
+    return row ? toStoredEmployee(row) : null
+}
+
 /** The employee behind an inbound webhook token; the slug is the secret, so it looks across namespaces. */
 export function getEmployeeBySlug(db: Database, slug: string): StoredEmployee | null {
     const row = db.prepare('SELECT * FROM employees WHERE webhook_slug = ? LIMIT 1').get(slug) as DbEmployeeRow | null
@@ -241,8 +261,18 @@ export function getEmployeeByName(db: Database, name: string, namespace: string)
 }
 
 export function listEmployees(db: Database, namespace: string): StoredEmployee[] {
-    const rows = db.prepare('SELECT * FROM employees WHERE namespace = ? ORDER BY created_at').all(namespace) as DbEmployeeRow[]
+    const rows = db.prepare('SELECT * FROM employees WHERE namespace = ? ORDER BY sort_order IS NULL, sort_order, created_at').all(namespace) as DbEmployeeRow[]
     return rows.map(toStoredEmployee)
+}
+
+/** The user's order of the staff list: position i for ids[i]. Ids of another account are left alone. No ids: nobody has a position any more. */
+export function setEmployeeOrder(db: Database, namespace: string, ids: string[]): void {
+    if (ids.length === 0) {
+        db.prepare('UPDATE employees SET sort_order = NULL WHERE namespace = ?').run(namespace)
+        return
+    }
+    const update = db.prepare('UPDATE employees SET sort_order = ? WHERE id = ? AND namespace = ?')
+    db.transaction(() => { ids.forEach((id, index) => update.run(index, id, namespace)) })()
 }
 
 /** Every employee in every namespace, for the background sweeps. */
@@ -270,7 +300,9 @@ const EMPLOYEE_PATCH_COLUMNS: Record<string, string> = {
     mainSessionCompactions: 'main_session_compactions',
     dailyResetHour: 'daily_reset_hour',
     compactThreshold: 'compact_threshold',
-    webhookSlug: 'webhook_slug'
+    webhookSlug: 'webhook_slug',
+    pinned: 'pinned',
+    snoozeUntil: 'snooze_until'
 }
 
 export function updateEmployee(db: Database, id: string, namespace: string, patch: EmployeeDbPatch): StoredEmployee | null {
@@ -279,11 +311,88 @@ export function updateEmployee(db: Database, id: string, namespace: string, patc
     for (const [key, column] of Object.entries(EMPLOYEE_PATCH_COLUMNS)) {
         if (!(key in patch)) continue
         sets.push(`${column} = @${column}`)
-        params[column] = (patch as Record<string, unknown>)[key]
+        const value = (patch as Record<string, unknown>)[key]
+        params[column] = typeof value === 'boolean' ? (value ? 1 : 0) : value
     }
     if (sets.length === 0) return getEmployee(db, id, namespace)
     db.prepare(`UPDATE employees SET ${sets.join(', ')}, updated_at = @now WHERE id = @id AND namespace = @namespace`).run(params as never)
     return getEmployee(db, id, namespace)
+}
+
+/** The run log got a line; the overview reads this instead of listing log files on the employee's machine. */
+export function touchEmployeeLog(db: Database, id: string, namespace: string, at: number): void {
+    db.prepare('UPDATE employees SET last_log_at = MAX(COALESCE(last_log_at, 0), ?) WHERE id = ? AND namespace = ?').run(at, id, namespace)
+}
+
+export type EmployeeOverviewDbRow = {
+    employeeId: string
+    name: string
+    status: StoredEmployee['status']
+    lastLogAt: number | null
+    inboxCount: number
+    openIssueCount: number
+    memoryCount: number
+    memoryNewToday: number
+    recentMemories: Array<{ id: string; text: string; createdAt: number }>
+}
+
+const RECENT_MEMORY_CHARS = 120
+
+/**
+ * Every employee of a namespace with its counts, in four queries whatever the number of employees.
+ * `todayStart` gives each employee's local 00:00 (its own timezone); the memory query joins it through json_each.
+ */
+export function employeeOverview(db: Database, namespace: string, todayStart: (timezone: string) => number): EmployeeOverviewDbRow[] {
+    const employees = db.prepare('SELECT id, name, status, timezone, last_log_at FROM employees WHERE namespace = ? ORDER BY created_at')
+        .all(namespace) as Array<{ id: string; name: string; status: string; timezone: string; last_log_at: number | null }>
+    if (employees.length === 0) return []
+    const starts: Record<string, number> = {}
+    for (const employee of employees) starts[employee.id] = todayStart(employee.timezone)
+
+    const countBy = (sql: string): Map<string, number> => new Map(
+        (db.prepare(sql).all(namespace) as Array<{ employee_id: string; n: number }>).map((row) => [row.employee_id, row.n])
+    )
+    const issues = countBy("SELECT employee_id, COUNT(*) AS n FROM employee_issues WHERE namespace = ? AND status = 'open' GROUP BY employee_id")
+
+    const memoryRows = db.prepare(`
+        SELECT m.id, m.employee_id, m.text, m.created_at,
+               COUNT(*) OVER (PARTITION BY m.employee_id) AS total,
+               SUM(CASE WHEN m.created_at >= s.value THEN 1 ELSE 0 END) OVER (PARTITION BY m.employee_id) AS today,
+               ROW_NUMBER() OVER (PARTITION BY m.employee_id ORDER BY m.created_at DESC, m.id) AS rank
+        FROM memories m
+        JOIN json_each(?) s ON s.key = m.employee_id
+        WHERE m.namespace = ? AND m.status = 'active'
+    `).all(JSON.stringify(starts), namespace) as Array<{ id: string; employee_id: string; text: string; created_at: number; total: number; today: number; rank: number }>
+    const memories = new Map<string, { total: number; today: number; recent: EmployeeOverviewDbRow['recentMemories'] }>()
+    for (const row of memoryRows) {
+        let entry = memories.get(row.employee_id)
+        if (!entry) {
+            entry = { total: row.total, today: row.today, recent: [] }
+            memories.set(row.employee_id, entry)
+        }
+        if (row.rank <= 3) entry.recent[row.rank - 1] = { id: row.id, text: cutChars(row.text, RECENT_MEMORY_CHARS), createdAt: row.created_at }
+    }
+
+    return employees.map((employee) => {
+        const memory = memories.get(employee.id)
+        return {
+            employeeId: employee.id,
+            name: employee.name,
+            status: employee.status as StoredEmployee['status'],
+            lastLogAt: employee.last_log_at,
+            inboxCount: 0, // the employee inbox is gone; the field stays for the v1 web until the web no longer reads it
+            openIssueCount: issues.get(employee.id) ?? 0,
+            memoryCount: memory?.total ?? 0,
+            memoryNewToday: memory?.today ?? 0,
+            recentMemories: memory ? memory.recent.filter(Boolean) : []
+        }
+    })
+}
+
+/** The first `max` characters, counted as code points so an emoji is never split. */
+function cutChars(text: string, max: number): string {
+    const chars = Array.from(text)
+    return chars.length <= max ? text : chars.slice(0, max).join('')
 }
 
 export function deleteEmployee(db: Database, id: string, namespace: string): boolean {
@@ -412,62 +521,6 @@ export function expireStaleEmployeeIssues(db: Database, ttlMs: number, now = Dat
 export function countOpenEmployeeIssues(db: Database, namespace: string, employeeId: string): number {
     const row = db.prepare("SELECT COUNT(*) AS n FROM employee_issues WHERE namespace = ? AND employee_id = ? AND status = 'open'").get(namespace, employeeId) as { n: number }
     return row.n
-}
-
-// ─── Inbox ───────────────────────────────────────────────────────────────────────
-
-type DbInboxRow = {
-    id: string
-    namespace: string
-    employee_id: string
-    kind: string
-    text: string
-    session_id: string | null
-    status: string
-    created_at: number
-    done_at: number | null
-}
-
-function toStoredInbox(row: DbInboxRow): StoredEmployeeInboxItem {
-    return {
-        id: row.id,
-        namespace: row.namespace,
-        employeeId: row.employee_id,
-        kind: row.kind as StoredEmployeeInboxItem['kind'],
-        text: row.text,
-        sessionId: row.session_id,
-        status: row.status as StoredEmployeeInboxItem['status'],
-        createdAt: row.created_at,
-        doneAt: row.done_at
-    }
-}
-
-/** A loose end or a lesson a task session or a clone handed in; the main session decides what becomes memory. */
-export function insertEmployeeInboxItem(db: Database, input: { namespace: string; employeeId: string; kind: StoredEmployeeInboxItem['kind']; text: string; sessionId: string | null }, now = Date.now()): StoredEmployeeInboxItem {
-    const id = randomUUID()
-    db.prepare(`
-        INSERT INTO employee_inbox (id, namespace, employee_id, kind, text, session_id, status, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, 'new', ?)
-    `).run(id, input.namespace, input.employeeId, input.kind, input.text, input.sessionId, now)
-    return toStoredInbox(db.prepare('SELECT * FROM employee_inbox WHERE id = ?').get(id) as DbInboxRow)
-}
-
-export function listEmployeeInbox(db: Database, namespace: string, employeeId: string, status: StoredEmployeeInboxItem['status'] = 'new'): StoredEmployeeInboxItem[] {
-    const rows = db.prepare('SELECT * FROM employee_inbox WHERE namespace = ? AND employee_id = ? AND status = ? ORDER BY created_at')
-        .all(namespace, employeeId, status) as DbInboxRow[]
-    return rows.map(toStoredInbox)
-}
-
-/** Marks inbox items handled, by id or id prefix; returns how many changed. */
-export function markEmployeeInboxDone(db: Database, namespace: string, employeeId: string, idPrefixes: string[], now = Date.now()): number {
-    let changed = 0
-    const update = db.prepare("UPDATE employee_inbox SET status = 'done', done_at = ? WHERE namespace = ? AND employee_id = ? AND status = 'new' AND id LIKE ?")
-    for (const prefix of idPrefixes) {
-        const clean = prefix.trim().toLowerCase()
-        if (!/^[0-9a-f-]{4,36}$/.test(clean)) continue
-        changed += update.run(now, namespace, employeeId, `${clean}%`).changes
-    }
-    return changed
 }
 
 export function markEmployeeIssueEscalated(db: Database, id: string, namespace: string, now = Date.now()): void {
@@ -625,4 +678,23 @@ export function setEmployeeSessionResult(db: Database, sessionId: string, namesp
 /** A resume that came back under a new session id keeps the row: same job, same sender. */
 export function moveEmployeeSession(db: Database, fromSessionId: string, toSessionId: string, namespace: string): void {
     db.prepare('UPDATE employee_sessions SET session_id = ? WHERE session_id = ? AND namespace = ?').run(toSessionId, fromSessionId, namespace)
+}
+
+/** One stretch in which a session of an employee was busy without a break: what the user waits for. */
+export type EmployeeBusySpan = { sessionId: string; role: string; startedAt: number; durationMs: number }
+
+export function insertEmployeeBusySpan(db: Database, input: EmployeeBusySpan & { namespace: string; employeeId: string }): void {
+    db.prepare(`
+        INSERT INTO employee_busy_spans (namespace, employee_id, session_id, role, started_at, duration_ms)
+        VALUES (?, ?, ?, ?, ?, ?)
+    `).run(input.namespace, input.employeeId, input.sessionId, input.role, input.startedAt, input.durationMs)
+}
+
+export function listEmployeeBusySpans(db: Database, namespace: string, employeeId: string, role: string, since: number, until: number): EmployeeBusySpan[] {
+    const rows = db.prepare(`
+        SELECT session_id, role, started_at, duration_ms FROM employee_busy_spans
+        WHERE namespace = ? AND employee_id = ? AND role = ? AND started_at >= ? AND started_at <= ?
+        ORDER BY started_at
+    `).all(namespace, employeeId, role, since, until) as Array<{ session_id: string; role: string; started_at: number; duration_ms: number }>
+    return rows.map((row) => ({ sessionId: row.session_id, role: row.role, startedAt: row.started_at, durationMs: row.duration_ms }))
 }

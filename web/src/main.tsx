@@ -5,25 +5,18 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools'
 import { RouterProvider, createMemoryHistory } from '@tanstack/react-router'
 import './index.css'
+import './v2/styles/index.css'
 import { registerSW } from 'virtual:pwa-register'
 import { initializeFontScale } from '@/hooks/useFontScale'
 import { getTelegramWebApp, isTelegramEnvironment, loadTelegramSdk } from './hooks/useTelegram'
 import { queryClient } from './lib/query-client'
+import { watchTyping, whenNothingIsLost } from './lib/app-update'
+import { installRecovery } from './lib/recover'
 import { createAppRouter } from './router'
 import { I18nProvider } from './lib/i18n-context'
 import { installIOSViewportFit } from './lib/ios-viewport'
 import { hydratePersistedQueries, installQueryPersistence } from './lib/query-cache-persist'
-import { readBootCachedToken } from './hooks/useAuth'
-import { ApiClient } from './api/client'
-import { queryKeys } from './lib/query-keys'
-import {
-    loadEmployeeDetailPage,
-    loadGroupDetailPage,
-    loadMemoryPage,
-    loadScheduledDetailPage,
-    loadSessionChat,
-    loadSettingsPage
-} from './lib/route-preload'
+import { oldSession } from './v2/oldAddresses'
 
 function isSafariEngine(): boolean {
     const ua = window.navigator.userAgent
@@ -82,7 +75,7 @@ function getDeepLinkedSessionId(): string | null {
 
 function getInitialPath(): string {
     const sessionId = getDeepLinkedSessionId()
-    return sessionId ? `/sessions/${sessionId}` : '/sessions'
+    return sessionId ? oldSession(sessionId) : '/'
 }
 
 // A tab left open across a deploy still asks for chunk files the new build no longer has. Reload once
@@ -111,24 +104,24 @@ function resolveBootBaseUrl(): string {
     return window.location.origin
 }
 
-function kickOffBootPrefetch(baseUrl: string): void {
-    const token = readBootCachedToken(baseUrl)
-    if (!token) return
-    const api = new ApiClient(token, { baseUrl })
-    void queryClient.prefetchQuery({ queryKey: queryKeys.sessions, queryFn: () => api.getSessions() })
-    void queryClient.prefetchQuery({ queryKey: queryKeys.employees, queryFn: () => api.getEmployees() })
-    void queryClient.prefetchQuery({ queryKey: queryKeys.tasks, queryFn: () => api.getTasks() })
-
-    const path = window.location.pathname
-    if (path.startsWith('/groups')) {
-        void queryClient.prefetchQuery({ queryKey: queryKeys.groups, queryFn: () => api.getGroups() })
-    } else if (path.startsWith('/memory')) {
-        void queryClient.prefetchQuery({ queryKey: queryKeys.memories, queryFn: () => api.getMemories() })
-    } else if (path.startsWith('/scheduled')) {
-        void queryClient.prefetchQuery({ queryKey: queryKeys.schedules, queryFn: () => api.getSchedules() })
-    } else if (path.startsWith('/gallery')) {
-        void queryClient.prefetchQuery({ queryKey: queryKeys.gallery, queryFn: () => api.getGallery() })
-    }
+/**
+ * The service worker of a new version takes over at once (sw.ts), and then the page loads again to match it: a tab that
+ * stays on old files breaks at the next lazy part. While the user writes, the page waits with that.
+ */
+function keepAppNew() {
+    if (!('serviceWorker' in navigator)) return
+    // The dev server has its own worker file, which only the plugin knows.
+    if (import.meta.env.DEV) { registerSW(); return }
+    // The first worker of a new device also takes over. Nothing is old then.
+    let had = !!navigator.serviceWorker.controller, waits = false
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (had && !waits) { waits = true; whenNothingIsLost(queryClient, () => window.location.reload()) }
+        had = true
+    })
+    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL }).then((registration) => {
+        void registration.update()
+        setInterval(() => void registration.update().catch(() => undefined), 5 * 60_000)
+    }).catch((error) => console.error('SW registration error:', error))
 }
 
 async function bootstrap() {
@@ -141,10 +134,12 @@ async function bootstrap() {
     }
 
     // Hydrate cached snapshots synchronously so frame 0 renders real content without a loading spinner.
-    const bootBaseUrl = resolveBootBaseUrl()
-    hydratePersistedQueries(queryClient, bootBaseUrl)
-    installQueryPersistence(queryClient, resolveBootBaseUrl)
-    kickOffBootPrefetch(bootBaseUrl)
+    const companionOnly = window.location.pathname.replace(/\/$/, '') === '/companion'
+    if (!companionOnly) {
+        const bootBaseUrl = resolveBootBaseUrl()
+        hydratePersistedQueries(queryClient, bootBaseUrl)
+        installQueryPersistence(queryClient, resolveBootBaseUrl)
+    }
 
     // Only load Telegram SDK in Telegram environment (with 3s timeout)
     const isTelegram = isTelegramEnvironment()
@@ -152,41 +147,14 @@ async function bootstrap() {
         await loadTelegramSdk()
     }
 
-    if (isSafariEngine()) {
+    if (!companionOnly && isSafariEngine()) {
         // Hard disable SW on Safari/WebKit in background so it never blocks first render.
         void disableServiceWorkerForSafari()
-    } else {
-        const updateSW = registerSW({
-            onNeedRefresh() {
-                // Auto-apply updates to avoid users being stuck on stale hashed bundles.
-                try {
-                    const key = 'matemind:pwa-updating'
-                    if (sessionStorage.getItem(key) === '1') {
-                        return
-                    }
-                    sessionStorage.setItem(key, '1')
-                } catch {
-                    // If storage is blocked, skip auto-reload to avoid potential refresh loops.
-                    return
-                }
-                updateSW(true)
-            },
-            onOfflineReady() {
-                console.log('App ready for offline use')
-            },
-            onRegistered(registration) {
-                if (registration) {
-                    void registration.update()
-                    setInterval(() => {
-                        registration.update()
-                    }, 5 * 60 * 1000)
-                }
-            },
-            onRegisterError(error) {
-                console.error('SW registration error:', error)
-            }
-        })
+    } else if (!companionOnly) {
+        keepAppNew()
     }
+    watchTyping()
+    installRecovery(queryClient)
 
     const history = isTelegram
         ? createMemoryHistory({ initialEntries: [getInitialPath()] })
@@ -198,21 +166,12 @@ async function bootstrap() {
             <I18nProvider>
                 <QueryClientProvider client={queryClient}>
                     <RouterProvider router={router} />
-                    {import.meta.env.DEV ? <ReactQueryDevtools initialIsOpen={false} /> : null}
+                    {/* Dev only, and only on request (localStorage v2.devtools=1): its floating button covered page content in review shots. */}
+                    {import.meta.env.DEV && localStorage.getItem('v2.devtools') === '1' ? <ReactQueryDevtools initialIsOpen={false} /> : null}
                 </QueryClientProvider>
             </I18nProvider>
         </React.StrictMode>
     )
-
-    // Warm primary lazy route chunks right after first paint so clicking any tab or session never suspends.
-    setTimeout(() => {
-        void loadSessionChat()
-        void loadGroupDetailPage()
-        void loadEmployeeDetailPage()
-        void loadMemoryPage()
-        void loadScheduledDetailPage()
-        void loadSettingsPage()
-    }, 200)
 }
 
 bootstrap()

@@ -6,9 +6,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { existsSync, statSync } from "node:fs";
-import { join } from "node:path";
-import { homedir } from "node:os";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { AddressInfo } from "node:net";
 import { logger } from "@/ui/logger";
@@ -16,69 +13,24 @@ import { ApiSessionClient } from "@/api/apiSession";
 import { randomUUID } from "node:crypto";
 import { isLowSignalTitle, normalizeTitleCandidate } from "@/utils/titlePolicy";
 import { configuration } from "@/configuration";
-import { requestHubJson } from "@/api/hubHttp";
-import { localMediaLinks, replaceMarkdownSection } from "@/mcp/reportMarkdown";
+import { HubProtocolError, requestHubJson } from "@/api/hubHttp";
+import { MATEMIND_TOOL_NAMES, matemindCapability, matemindServerInstructions } from "@matemind/protocol/matemindProtocol";
+import { replaceMarkdownSection } from "@/mcp/reportMarkdown";
+import { formatUploadFailures, readAssetFile, resolveLocalPath, uploadLocalMedia as uploadLocalMediaFiles, type PostAsset } from "@/mcp/reportAssets";
 import { checkAiTone, formatAiToneNotice } from "@/agent/utils/aiTone";
 import { isWritingRulesEnabled } from "@/agent/utils/matemindAgentInstructions";
-import {
-    changeTitleInputSchema,
-    scheduledRunDoneInputSchema,
-    scheduleCreateInputSchema,
-    scheduleListInputSchema,
-    scheduleUpdateInputSchema,
-    SCHEDULE_TOOL_DESCRIPTIONS,
-    MEMORY_PROPOSE_DESCRIPTION,
-    MEMORY_SEARCH_DESCRIPTION,
-    memoryProposeInputSchema,
-    memorySearchInputSchema,
-    EMPLOYEE_WHOAMI_DESCRIPTION,
-    EMPLOYEE_LOG_DESCRIPTION,
-    employeeWhoamiInputSchema,
-    employeeLogInputSchema,
-    EMPLOYEE_SPAWN_DESCRIPTION,
-    EMPLOYEE_SESSIONS_DESCRIPTION,
-    EMPLOYEE_SEND_DESCRIPTION,
-    employeeSpawnInputSchema,
-    employeeSessionsInputSchema,
-    employeeSendInputSchema,
-    reportAddAssetInputSchema,
-    reportCreateInputSchema,
-    handoffFoldersInputSchema,
-    HANDOFF_FOLDERS_DESCRIPTION,
-    REPORT_ADD_ASSET_DESCRIPTION,
-    REPORT_CREATE_DESCRIPTION,
-    reportKitWarning,
-    reportLayoutHints,
-    reportCreateShareInputSchema,
-    reportGetInputSchema,
-    reportListInputSchema,
-    reportUpdateInputSchema,
-    reviewLoopWorkerSubmitInputSchema,
-    taskDraftSubmitInputSchema,
-    taskEscalateInputSchema,
-    TASK_ESCALATE_DESCRIPTION,
-    taskPlanSubmitInputSchema,
-    subtaskDoneInputSchema,
-    taskDecisionAskInputSchema,
-    taskDecisionAnswerInputSchema,
-    taskIntegratedInputSchema,
-    taskReviewSubmitInputSchema,
-    TASK_RUN_TOOL_DESCRIPTIONS,
-    TASK_DRAFT_SUBMIT_DESCRIPTION,
-    reviewLoopReviewerSubmitInputSchema
-} from "@/mcp/matemindMcpTools";
+import { MATEMIND_TOOL_TEXT, reportKitWarning, reportLayoutHints } from "@/mcp/matemindMcpTools";
+import type { RegisteredTool } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { MCP_V2_TOOLS } from "@matemind/protocol/v2";
+import { V2_LINE_TOOLS, askUserV2Body, autoRequestId, cliInputSchema, describeAskUser, describeV2Result, shapeLineUpdate } from "@/mcp/v2LineTools";
 
 type JsonObject = Record<string, unknown>;
 
-const MEDIA_TYPES: Record<string, string> = {
-    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
-    mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4'
-}
+/** v1 tool names removed in v2 (ARCHITECTURE §6). */
+const V1_TOOLS_GONE = new Set(['log', 'find', 'get', 'stats', 'spawn', 'clone_end', 'task_escalate', 'scheduled_run_done', 'schedule_create', 'schedule_update', 'task_draft_submit', 'review_loop_worker_submit', 'review_loop_reviewer_submit', 'task_plan_submit', 'subtask_done', 'task_decision_answer', 'task_integrated', 'task_review_submit']);
 
-/** The media type of a local file by its extension, so a video plays in the report instead of being a download. */
-export function mediaTypeOf(path: string): string | undefined {
-    return MEDIA_TYPES[path.split('.').pop()?.toLowerCase() ?? '']
-}
+export { mediaTypeOf } from "@/mcp/reportAssets";
+import { NO_PUBLIC_SHARES, reportLine, shareLine } from "@/mcp/reportSummary";
 
 function summarizeJson(payload: unknown): string {
     return JSON.stringify(payload, null, 2);
@@ -96,33 +48,15 @@ export async function startHappyServer(client: ApiSessionClient) {
     // Report tools answer in a few lines: echoing the whole report (markdown, every asset, every share) back
     // into the agent's context cost tokens on every call and carried nothing the agent needs.
     const buildReportResult = (summary: string) => ({ content: [{ type: 'text' as const, text: summary }], isError: false })
-    const reportLine = (payload: JsonObject): string => {
-        const report = payload.report as JsonObject | undefined
-        const assets = Array.isArray(report?.assets) ? report.assets.length : 0
-        const url = typeof report?.publicShareUrl === 'string' ? report.publicShareUrl : null
-        return `${url ? `Public share: ${url}` : ''}${assets ? `\nAssets: ${assets}` : ''}`
-    }
-    // ![caption](/abs/path.png) or (file:///...) or (~/...): upload the file and put asset://<id> in its place.
-    const uploadLocalMedia = async (reportId: string, markdown: string | undefined): Promise<{ markdown: string | undefined; uploaded: number }> => {
-        if (!markdown) return { markdown, uploaded: 0 }
-        let next = markdown
-        let uploaded = 0
-        for (const { whole, caption, path: rawPath } of localMediaLinks(markdown)) {
-            const sourcePath = rawPath.startsWith('file://') ? decodeURIComponent(rawPath.slice(7)) : rawPath.startsWith('~/') ? join(homedir(), rawPath.slice(2)) : rawPath
-            if (!existsSync(sourcePath) || !statSync(sourcePath).isFile()) continue
-            try {
-                const payload = await requestHubJson(`/api/reports/${encodeURIComponent(reportId)}/assets`, {
-                    method: 'POST',
-                    body: JSON.stringify({ sourcePath, caption: caption || undefined, mimeType: mediaTypeOf(sourcePath) })
-                })
-                const ref = (payload.asset as JsonObject | undefined)?.markdownRef
-                if (typeof ref === 'string') { next = next.replace(whole, () => `![${caption}](${ref})`); uploaded += 1 }
-            } catch (error) {
-                // A file the hub refuses stays a plain path; the report itself is already saved.
-                logger.debug('[report] local file not uploaded', sourcePath, error)
-            }
-        }
-        return { markdown: next, uploaded }
+    const postAsset: PostAsset = async (reportId, body) => await requestHubJson(`/api/reports/${encodeURIComponent(reportId)}/assets`, {
+        method: 'POST',
+        body: JSON.stringify(body)
+    })
+    // ![caption](/abs/path.png): the file is read here and sent as content, because the hub may run on another machine.
+    const uploadLocalMedia = async (reportId: string, markdown: string | undefined) => {
+        const result = await uploadLocalMediaFiles(reportId, markdown, postAsset)
+        if (result.failed.length > 0) logger.debug('[report] local files not uploaded', result.failed)
+        return result
     }
     /** Scans what the reader gets for AI tone; empty when clean or when the writing rules are off. */
     const aiToneNotice = (texts: Array<string | undefined>, reportId?: string): string => {
@@ -163,15 +97,20 @@ export async function startHappyServer(client: ApiSessionClient) {
         ? { folder: handoff.folder, summary: handoff.summary, shortTitle: handoff.short_title }
         : undefined;
 
+    // A refused Matemind protocol call carries its code and the next step; the agent reads both.
     const buildToolError = (label: string, error: unknown) => ({
         content: [
             {
                 type: "text" as const,
-                text: `${label}: ${error instanceof Error ? error.message : String(error)}`
+                text: error instanceof HubProtocolError
+                    ? `${label}: ${error.message}\nCode: ${error.code}\nNext: ${error.next}`
+                    : `${label}: ${error instanceof Error ? error.message : String(error)}`
             }
         ],
         isError: true
     });
+
+    const textResult = (text: string) => ({ content: [{ type: 'text' as const, text }], isError: false });
 
     // Handler that sends title updates via the client
     const handler = async (title: string, shortTitle?: string) => {
@@ -218,16 +157,81 @@ export async function startHappyServer(client: ApiSessionClient) {
     // Create the MCP server
     //
 
+    // The instructions go into the agent's system prompt when it connects, also when the tool schemas load later.
     const mcp = new McpServer({
         name: "Matemind MCP",
         version: "1.0.0",
-    });
+    }, { instructions: matemindServerInstructions() });
 
-    mcp.registerTool<any, any>('change_title', {
-        description: 'Change the title of the current chat session',
-        title: 'Change Chat Title',
-        inputSchema: changeTitleInputSchema,
-    }, async (args: { title: string; short_title?: string }) => {
+    type ToolResult = { content: Array<{ type: 'text'; text: string }>; isError: boolean };
+    const registered = new Map<string, RegisteredTool>();
+
+    /**
+     * A write that 小哈 must not do on a voice request. The hub decides (it reads the session's own messages), so a
+     * prompt cannot talk the session past it. An older hub without the protocol routes lets the call through.
+     */
+    const confirmed = async (name: string): Promise<ToolResult | null> => {
+        try {
+            await requestHubJson('/api/protocol/guard', { method: 'POST', body: JSON.stringify({ sessionId: client.sessionId, tool: name }) });
+            return null;
+        } catch (error) {
+            return error instanceof HubProtocolError ? buildToolError(`${name} not done`, error) : null;
+        }
+    };
+
+    /** Registers one tool of the Matemind protocol registry: the title and the audience from the registry, the text here. */
+    const tool = <A,>(name: string, handler: (args: A) => Promise<ToolResult>) => {
+        const capability = matemindCapability(name);
+        const text = MATEMIND_TOOL_TEXT[name];
+        if (!capability || !text) throw new Error(`Matemind tool ${name} is not in the protocol registry`);
+        const run = capability.risk === 'confirm'
+            ? async (args: A) => (await confirmed(name)) ?? await handler(args)
+            : handler;
+        registered.set(name, mcp.registerTool<any, any>(name, { title: capability.title, description: text.description, inputSchema: text.inputSchema }, run as any));
+    };
+
+    /**
+     * Shows only the tools of this session's role. It runs when the agent lists the tools (it connects after the first
+     * message, when the hub knows the session's task or schedule). When the hub cannot tell, every tool stays.
+     */
+    const applyRole = async (): Promise<void> => {
+        let allowed: Set<string> | null = null;
+        try {
+            const payload = await requestHubJson(`/api/protocol/whoami?brief=1&sessionId=${encodeURIComponent(client.sessionId)}`, { signal: AbortSignal.timeout(3000) });
+            if (Array.isArray(payload.tools)) allowed = new Set(payload.tools.map(String));
+        } catch (error) {
+            logger.debug('[matemindMCP] role unknown, keeping every tool', error);
+        }
+        for (const [name, registeredTool] of registered) {
+            // v2 line tools are not in the v1 role registry the hub answers with: they stay, the hub checks the line (task B).
+            const show = !allowed || allowed.has(name) || (V2_LINE_TOOLS as readonly string[]).includes(name);
+            if (show !== registeredTool.enabled) {
+                if (show) registeredTool.enable();
+                else registeredTool.disable();
+            }
+        }
+    };
+
+    // v2 line tools: forwarded to POST /api/v2/mcp/:tool with the line identity of this session.
+    for (const name of V2_LINE_TOOLS) {
+        registered.set(name, mcp.registerTool<any, any>(name, { title: name, description: MCP_V2_TOOLS[name].description, inputSchema: cliInputSchema(name) }, (async (args: Record<string, unknown>) => {
+            const identity = client.lineIdentity();
+            const withId = { ...(args ?? {}), request_id: (args?.request_id as string | undefined) ?? autoRequestId(name, args ?? {}, identity.roundId) };
+            const body = name === 'whoami' ? {} : name === 'line_update' ? shapeLineUpdate(withId) : withId;
+            if (!identity.lineId) {
+                return { content: [{ type: 'text' as const, text: `${name} refused (forbidden): this session holds no work line yet.\nNext: wait for Matemind to bind it, or ask the user to open it as an item.` }], isError: true };
+            }
+            try {
+                const res = await client.callV2Tool(name, body);
+                const refused = res.status >= 400 || res.body.ok === false;
+                return { content: [{ type: 'text' as const, text: describeV2Result(name, refused && res.body.ok !== false ? { ok: false, code: String(res.body.code ?? res.status), message: String(res.body.message ?? res.body.error ?? 'request failed') } : res.body) }], isError: refused };
+            } catch (error) {
+                return buildToolError(`${name} failed`, error);
+            }
+        }) as any));
+    }
+
+    tool('change_title', async (args: { title: string; short_title?: string }) => {
         const response = await handler(args.title, args.short_title);
         logger.debug('[matemindMCP] Response:', response);
         
@@ -257,11 +261,7 @@ export async function startHappyServer(client: ApiSessionClient) {
         }
     });
 
-    mcp.registerTool<any, any>('report_create', {
-        description: REPORT_CREATE_DESCRIPTION,
-        title: 'Create Report',
-        inputSchema: reportCreateInputSchema
-    }, async (args: {
+    tool('report_create', async (args: {
         session_id?: string
         task_id?: string
         title?: string
@@ -291,11 +291,11 @@ export async function startHappyServer(client: ApiSessionClient) {
             });
             const report = payload.report as JsonObject | undefined;
             const reportId = typeof report?.id === 'string' ? report.id : null;
-            const media = reportId ? await uploadLocalMedia(reportId, args.markdown) : { markdown: args.markdown, uploaded: 0 };
+            const media = reportId ? await uploadLocalMedia(reportId, args.markdown) : { markdown: args.markdown, uploaded: 0, failed: [] };
             if (reportId && media.uploaded > 0) {
                 await requestHubJson(`/api/reports/${encodeURIComponent(reportId)}`, { method: 'PATCH', body: JSON.stringify({ markdown: media.markdown }) });
             }
-            const summary = `Report created: ${reportId ?? ''}\n${reportLine(payload)}${media.uploaded ? `\nUploaded ${media.uploaded} local file(s) into the text.` : ''}`
+            const summary = `Report created: ${reportId ?? ''}\n${reportLine(payload)}${media.uploaded ? `\nUploaded ${media.uploaded} local file(s) into the text.` : ''}${formatUploadFailures(media.failed)}`
                 + handoffLine(payload) + reportKitWarning(pageHtml) + (pageHtml ? '' : reportLayoutHints(media.markdown))
                 + aiToneNotice([args.title, args.markdown, pageHtml], reportId ?? undefined);
             return buildReportResult(summary);
@@ -304,11 +304,7 @@ export async function startHappyServer(client: ApiSessionClient) {
         }
     });
 
-    mcp.registerTool<any, any>('memory_propose', {
-        description: MEMORY_PROPOSE_DESCRIPTION,
-        title: 'Propose Memory',
-        inputSchema: memoryProposeInputSchema
-    }, async (args: { text: string; said_by_user?: boolean }) => {
+    tool('memory_propose', async (args: { text: string; said_by_user?: boolean }) => {
         try {
             const payload = await requestHubJson('/api/memories/propose', {
                 method: 'POST',
@@ -322,11 +318,7 @@ export async function startHappyServer(client: ApiSessionClient) {
         }
     });
 
-    mcp.registerTool<any, any>('memory_search', {
-        description: MEMORY_SEARCH_DESCRIPTION,
-        title: 'Search Memory',
-        inputSchema: memorySearchInputSchema
-    }, async (args: { query: string; limit?: number; tag?: string }) => {
+    tool('memory_search', async (args: { query: string; limit?: number; tag?: string }) => {
         try {
             // The session id scopes the search: an employee session sees the shared pool plus its own memories only.
             const query = new URLSearchParams({ q: args.query, limit: String(args.limit ?? 8), sessionId: client.sessionId });
@@ -340,99 +332,33 @@ export async function startHappyServer(client: ApiSessionClient) {
         }
     });
 
-    mcp.registerTool<any, any>('employee_whoami', {
-        description: EMPLOYEE_WHOAMI_DESCRIPTION,
-        title: 'Employee Identity',
-        inputSchema: employeeWhoamiInputSchema
-    }, async () => {
+    tool('ask_user', async (args: { task_id?: string; question: string; context?: string; options: Array<{ label: string; good?: string; cost?: string }>; recommended?: string; force?: boolean; force_reason?: string }) => {
         try {
-            const payload = await requestHubJson(`/api/employees/whoami?sessionId=${encodeURIComponent(client.sessionId)}`);
-            return { content: [{ type: 'text' as const, text: summarizeJson(payload) }], isError: false };
-        } catch (error) {
-            return buildToolError('Failed to resolve employee identity', error);
-        }
-    });
-
-    mcp.registerTool<any, any>('employee_log', {
-        description: EMPLOYEE_LOG_DESCRIPTION,
-        title: 'Employee Run Log',
-        inputSchema: employeeLogInputSchema
-    }, async (args: { kind: string; text: string; ref?: string }) => {
-        try {
-            const payload = await requestHubJson('/api/employees/log', {
+            const identity = client.lineIdentity();
+            if (identity.lineId) {
+                const res = await client.callV2Tool('ask_user', askUserV2Body(args, identity.roundId));
+                // An answer without the user is not an error: the agent goes on with what it says.
+                return { content: [{ type: 'text' as const, text: describeAskUser(res.body) }], isError: res.status >= 400 && res.body.code !== 'conflict' };
+            }
+            if (args.task_id) {
+                const payload = await requestHubJson(`/api/tasks/${encodeURIComponent(args.task_id)}/decisions`, {
+                    method: 'POST',
+                    body: JSON.stringify({ question: args.question, context: args.context, options: args.options, recommended: args.recommended, sessionId: client.sessionId })
+                });
+                return textResult(typeof payload.message === 'string' ? payload.message : 'Asked.');
+            }
+            const options = args.options.map((option) => [option.label, option.good && `+ ${option.good}`, option.cost && `- ${option.cost}`].filter(Boolean).join(' '));
+            await requestHubJson('/api/protocol/ask_user', {
                 method: 'POST',
-                body: JSON.stringify({ sessionId: client.sessionId, kind: args.kind, text: args.text, ref: args.ref })
+                body: JSON.stringify({ sessionId: client.sessionId, question: args.question, options, recommended: args.recommended })
             });
-            const message = typeof payload.message === 'string' ? payload.message : 'Logged.';
-            return { content: [{ type: 'text' as const, text: message }], isError: false };
+            return textResult('The user got a notification. Now end your turn with the question and the options. The answer comes as the next user message.');
         } catch (error) {
-            return buildToolError('Failed to write employee log', error);
+            return buildToolError('Failed to ask the user', error);
         }
     });
 
-    mcp.registerTool<any, any>('employee_spawn', {
-        description: EMPLOYEE_SPAWN_DESCRIPTION,
-        title: 'Start a Clone',
-        inputSchema: employeeSpawnInputSchema
-    }, async (args: { task: string; title?: string; key?: string }) => {
-        try {
-            const payload = await requestHubJson('/api/employees/clones', {
-                method: 'POST',
-                body: JSON.stringify({ sessionId: client.sessionId, text: args.task, title: args.title, key: args.key })
-            });
-            const summary = payload.outcome === 'sent'
-                ? `The live clone ${String(payload.sessionId)} got the job.`
-                : `Clone started: ${String(payload.sessionId)}. It reports back to you with employee_send; go on with your other work.`;
-            return buildToolResult(payload, summary);
-        } catch (error) {
-            return buildToolError('Failed to start the clone', error);
-        }
-    });
-
-    mcp.registerTool<any, any>('employee_sessions', {
-        description: EMPLOYEE_SESSIONS_DESCRIPTION,
-        title: 'List My Sessions',
-        inputSchema: employeeSessionsInputSchema
-    }, async () => {
-        try {
-            const payload = await requestHubJson(`/api/employees/sessions?sessionId=${encodeURIComponent(client.sessionId)}`);
-            const sessions = Array.isArray(payload.sessions) ? payload.sessions as JsonObject[] : [];
-            const lines = sessions.slice(0, 30).map((view) => {
-                const self = view.sessionId === client.sessionId ? ' (you)' : '';
-                const state = view.active ? (view.busy ? 'busy' : 'online') : 'offline';
-                const job = typeof view.task === 'string' ? ` · job: ${view.task.replace(/\s+/g, ' ').slice(0, 160)}` : '';
-                const result = typeof view.result === 'string' ? ` · result: ${view.result.replace(/\s+/g, ' ').slice(0, 200)}` : '';
-                return `- ${String(view.sessionId)}${self} · ${String(view.role)} · ${state} · ${String(view.title)}${job}${result}`;
-            });
-            return { content: [{ type: 'text' as const, text: lines.length > 0 ? lines.join('\n') : 'No sessions.' }], isError: false };
-        } catch (error) {
-            return buildToolError('Failed to list the sessions', error);
-        }
-    });
-
-    mcp.registerTool<any, any>('employee_send', {
-        description: EMPLOYEE_SEND_DESCRIPTION,
-        title: 'Message My Sessions',
-        inputSchema: employeeSendInputSchema
-    }, async (args: { to: string; text: string }) => {
-        try {
-            const payload = await requestHubJson('/api/employees/send', {
-                method: 'POST',
-                body: JSON.stringify({ sessionId: client.sessionId, to: args.to, text: args.text })
-            });
-            const failed = Array.isArray(payload.failed) ? payload.failed : [];
-            const message = typeof payload.message === 'string' ? payload.message : 'Sent.';
-            return { content: [{ type: 'text' as const, text: message }], isError: failed.length > 0 && !(Array.isArray(payload.delivered) && payload.delivered.length > 0) };
-        } catch (error) {
-            return buildToolError('Failed to send the message', error);
-        }
-    });
-
-    mcp.registerTool<any, any>('report_update', {
-        description: 'Update a report. To change one part, give section (its "## " heading) and markdown for that part only; do not send the whole report again. Local image paths in markdown are uploaded as in report_create. The result is a short line, not the report.',
-        title: 'Update Report',
-        inputSchema: reportUpdateInputSchema
-    }, async (args: {
+    tool('report_update', async (args: {
         report_id: string
         task_id?: string
         title?: string
@@ -461,7 +387,7 @@ export async function startHappyServer(client: ApiSessionClient) {
                     handoff: toHandoffBody(args.handoff)
                 })
             });
-            return buildReportResult(`Report updated: ${args.report_id}${args.section ? ` (part "${args.section}")` : ''}\n${reportLine(payload)}${media.uploaded ? `\nUploaded ${media.uploaded} local file(s) into the text.` : ''}${handoffLine(payload)}${reportKitWarning(pageHtml)}${pageHtml ? '' : reportLayoutHints(markdown)}`
+            return buildReportResult(`Report updated: ${args.report_id}${args.section ? ` (part "${args.section}")` : ''}\n${reportLine(payload)}${media.uploaded ? `\nUploaded ${media.uploaded} local file(s) into the text.` : ''}${formatUploadFailures(media.failed)}${handoffLine(payload)}${reportKitWarning(pageHtml)}${pageHtml ? '' : reportLayoutHints(markdown)}`
                 // Only what this call wrote: with section, the one part, not the whole stored report.
                 + aiToneNotice([args.title, args.markdown, pageHtml || undefined], args.report_id));
         } catch (error) {
@@ -469,11 +395,7 @@ export async function startHappyServer(client: ApiSessionClient) {
         }
     });
 
-    mcp.registerTool<any, any>('handoff_folders', {
-        description: HANDOFF_FOLDERS_DESCRIPTION,
-        title: 'Handoff Folders',
-        inputSchema: handoffFoldersInputSchema
-    }, async () => {
+    tool('handoff_folders', async () => {
         try {
             const payload = await requestHubJson(`/api/handoff/folders?sessionId=${encodeURIComponent(client.sessionId)}`);
             if (payload.enabled === false) {
@@ -489,45 +411,7 @@ export async function startHappyServer(client: ApiSessionClient) {
         }
     });
 
-    mcp.registerTool<any, any>('report_get', {
-        description: 'Get full report details by report_id',
-        title: 'Get Report',
-        inputSchema: reportGetInputSchema
-    }, async (args: { report_id: string }) => {
-        try {
-            const payload = await requestHubJson(`/api/reports/${encodeURIComponent(args.report_id)}`);
-            return buildToolResult(payload, `Report loaded: ${args.report_id}`);
-        } catch (error) {
-            return buildToolError(`Failed to load report ${args.report_id}`, error);
-        }
-    });
-
-    mcp.registerTool<any, any>('report_list', {
-        description: 'List reports in current namespace',
-        title: 'List Reports',
-        inputSchema: reportListInputSchema
-    }, async (args: { limit?: number; session_id?: string }) => {
-        try {
-            const query = new URLSearchParams();
-            if (typeof args.limit === 'number') {
-                query.set('limit', `${args.limit}`);
-            }
-            if (typeof args.session_id === 'string' && args.session_id.trim().length > 0) {
-                query.set('sessionId', args.session_id.trim());
-            }
-            const suffix = query.size > 0 ? `?${query.toString()}` : '';
-            const payload = await requestHubJson(`/api/reports${suffix}`);
-            return buildToolResult(payload, 'Reports loaded.');
-        } catch (error) {
-            return buildToolError('Failed to list reports', error);
-        }
-    });
-
-    mcp.registerTool<any, any>('report_add_asset', {
-        description: REPORT_ADD_ASSET_DESCRIPTION,
-        title: 'Add Report Asset',
-        inputSchema: reportAddAssetInputSchema
-    }, async (args: {
+    tool('report_add_asset', async (args: {
         report_id: string
         filename?: string
         mime_type?: string
@@ -537,16 +421,13 @@ export async function startHappyServer(client: ApiSessionClient) {
         caption?: string
     }) => {
         try {
-            const content = args.content_data_url ?? args.content_base64;
-            const payload = await requestHubJson(`/api/reports/${encodeURIComponent(args.report_id)}/assets`, {
-                method: 'POST',
-                body: JSON.stringify({
-                    filename: args.filename,
-                    mimeType: args.mime_type,
-                    content,
-                    sourcePath: args.source_path,
-                    caption: args.caption
-                })
+            // source_path is read here and sent as content: the hub may run on another machine.
+            const file = args.source_path ? await readAssetFile(resolveLocalPath(args.source_path), args.mime_type) : undefined;
+            const payload = await postAsset(args.report_id, {
+                filename: args.filename ?? file?.filename,
+                mimeType: args.mime_type ?? file?.mimeType,
+                content: file?.content ?? args.content_data_url ?? args.content_base64,
+                caption: args.caption
             });
             const asset = payload.asset as JsonObject | undefined;
             return buildReportResult(`Asset added: ${String(asset?.markdownRef ?? '')} (${String(asset?.mimeType ?? '')})`);
@@ -555,11 +436,7 @@ export async function startHappyServer(client: ApiSessionClient) {
         }
     });
 
-    mcp.registerTool<any, any>('report_create_share', {
-        description: 'Create a public share link for a report. Public links use /share/r/<token> (for example <report-public-base-url>/share/r/FrG7h-uOFtuKw0Ay1S8NNWhuBB9uNgDq).',
-        title: 'Create Report Share',
-        inputSchema: reportCreateShareInputSchema
-    }, async (args: { report_id: string; expires_in_hours?: number; created_by?: string }) => {
+    tool('report_create_share', async (args: { report_id: string; expires_in_hours?: number; created_by?: string }) => {
         try {
             const payload = await requestHubJson(`/api/reports/${encodeURIComponent(args.report_id)}/shares`, {
                 method: 'POST',
@@ -568,301 +445,19 @@ export async function startHappyServer(client: ApiSessionClient) {
                     createdBy: args.created_by
                 })
             });
-            const share = payload.share as JsonObject | undefined;
-            const shareUrl = typeof share?.shareUrl === 'string' ? share.shareUrl : null;
-            const summary = shareUrl
-                ? `Report share created: ${shareUrl}`
-                : `Report share created for ${args.report_id}`;
+            // No public links on this instance: say so, and give no address (the agent would only curl a 404).
+            const summary = shareLine(payload, args.report_id);
+            if (summary === null) return buildReportResult(NO_PUBLIC_SHARES);
             return buildToolResult(payload, summary);
         } catch (error) {
             return buildToolError(`Failed to create share for report ${args.report_id}`, error);
         }
     });
 
-    mcp.registerTool<any, any>('task_escalate', {
-        description: TASK_ESCALATE_DESCRIPTION,
-        title: 'Escalate Into a Task',
-        inputSchema: taskEscalateInputSchema
-    }, async (args: { text: string; files?: string[] }) => {
-        try {
-            // The files are read here, on the session's machine, like report_create's html_path.
-            const files = await Promise.all((args.files ?? []).map(async (path) => ({
-                filename: path.split('/').pop() || 'file',
-                mimeType: 'application/octet-stream',
-                content: Buffer.from(await readFile(path)).toString('base64')
-            })))
-            const payload = await requestHubJson('/api/tasks', {
-                method: 'POST',
-                body: JSON.stringify({ text: args.text, fromSessionId: client.sessionId, ...(files.length > 0 ? { files } : {}) })
-            })
-            const task = payload.task as JsonObject | undefined
-            const summary = `Task created: ${String(task?.id ?? '?')}. Matemind drafts the acceptance criteria now; the user confirms them before work starts. The delivery summary will arrive in this session — go on with your other work.`
-            return buildToolResult({ task: { id: task?.id, name: task?.name, status: task?.status } }, summary)
-        } catch (error) {
-            return buildToolError('Failed to escalate into a task', error)
-        }
-    });
-
-    const taskRunTool = (name: keyof typeof TASK_RUN_TOOL_DESCRIPTIONS, title: string, inputSchema: unknown, path: (args: any) => string, body: (args: any) => unknown) => {
-        mcp.registerTool<any, any>(name, { description: TASK_RUN_TOOL_DESCRIPTIONS[name], title, inputSchema: inputSchema as any }, async (args: any) => {
-            try {
-                const payload = await requestHubJson(path(args), { method: 'POST', body: JSON.stringify(body(args)) });
-                const message = typeof payload.message === 'string' ? payload.message : 'Done.';
-                return { content: [{ type: 'text' as const, text: message }], isError: false };
-            } catch (error) {
-                return buildToolError(`Failed: ${title}`, error);
-            }
-        });
-    };
-    const taskPath = (args: { task_id: string }, rest: string) => `/api/tasks/${encodeURIComponent(args.task_id)}/${rest}`;
-    taskRunTool('task_plan_submit', 'Submit Task Plan', taskPlanSubmitInputSchema, (a) => taskPath(a, 'plan'), (a) => ({
-        subtasks: a.subtasks.map((s: any) => ({ id: s.id, title: s.title, brief: s.brief, criteria: s.criteria ?? [], dependsOn: s.depends_on ?? [] }))
-    }));
-    taskRunTool('subtask_done', 'Subtask Done', subtaskDoneInputSchema, (a) => taskPath(a, 'subtasks/done'), (a) => ({
-        subtaskId: a.subtask_id, summary: a.summary, evidence: a.evidence ?? []
-    }));
-    taskRunTool('task_decision_ask', 'Ask the User to Decide', taskDecisionAskInputSchema, (a) => taskPath(a, 'decisions'), (a) => ({
-        question: a.question, context: a.context, options: a.options, recommended: a.recommended, sessionId: client.sessionId
-    }));
-    taskRunTool('task_decision_answer', 'Decide for the Employee', taskDecisionAnswerInputSchema, (a) => taskPath(a, `decisions/${encodeURIComponent(a.decision_id)}/employee`), (a) => ({
-        label: a.label, reason: a.reason, sessionId: client.sessionId
-    }));
-    taskRunTool('task_integrated', 'Branches Merged', taskIntegratedInputSchema, (a) => taskPath(a, 'integrated'), (a) => ({
-        branch: a.branch, worktreePath: a.worktree_path, summary: a.summary
-    }));
-    taskRunTool('task_review_submit', 'Submit Task Review', taskReviewSubmitInputSchema, (a) => taskPath(a, 'review'), (a) => ({
-        results: a.results.map((r: any) => ({ criterionId: r.criterion_id, status: r.status, evidence: r.evidence })), suggestions: a.suggestions ?? []
-    }));
-
-    type ScheduleArgs = {
-        id?: string; name?: string; prompt?: string; prompt_file?: string; cron?: string; run_at?: string; timezone?: string
-        directory?: string; model?: string; permission_mode?: string; max_minutes?: number; enabled?: boolean; manual?: boolean
-        session_target?: string
-    };
-    const scheduleBody = (args: ScheduleArgs, creating: boolean): JsonObject => {
-        const body: JsonObject = {};
-        if (args.name !== undefined) body.name = args.name;
-        if (args.prompt !== undefined) body.prompt = args.prompt;
-        if (args.prompt_file !== undefined) body.promptFile = args.prompt_file;
-        if (args.directory !== undefined) body.directory = args.directory;
-        if (args.model !== undefined) body.model = args.model;
-        if (args.permission_mode !== undefined) body.permissionMode = args.permission_mode;
-        if (args.max_minutes !== undefined) body.maxMinutes = args.max_minutes;
-        if (args.enabled !== undefined) body.enabled = args.enabled;
-        if (args.session_target !== undefined) body.sessionTarget = args.session_target;
-        if (args.run_at) {
-            const at = Date.parse(args.run_at);
-            if (!Number.isFinite(at)) throw new Error(`run_at is not an ISO 8601 time: ${args.run_at}`);
-            body.spec = { kind: 'once', at };
-        } else if (args.cron) {
-            body.spec = { kind: 'cron', expr: args.cron.trim() };
-        } else if (creating || args.manual) {
-            body.spec = { kind: 'manual' };
-        }
-        if (args.timezone !== undefined || creating) body.timezone = args.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-        return body;
-    };
-    const describeSchedule = (schedule: JsonObject): string => {
-        const next = typeof schedule.nextRunAt === 'number' ? new Date(schedule.nextRunAt).toISOString() : 'none';
-        const last = schedule.lastRun as JsonObject | null | undefined;
-        const lastText = last ? `${String(last.status)}${last.summary ? ` (${String(last.summary)})` : ''}` : 'never ran';
-        return `- ${String(schedule.id)} · ${String(schedule.name)} · ${JSON.stringify(schedule.spec)} ${String(schedule.timezone)} · ${schedule.enabled ? 'active' : 'paused'} · next ${next} · last ${lastText}`;
-    };
-
-    mcp.registerTool<any, any>('scheduled_run_done', {
-        description: SCHEDULE_TOOL_DESCRIPTIONS.scheduled_run_done,
-        title: 'Scheduled Run Done',
-        inputSchema: scheduledRunDoneInputSchema
-    }, async (args: { status: string; summary: string; links?: string[] }) => {
-        try {
-            await requestHubJson('/api/schedules/runs/done', {
-                method: 'POST',
-                body: JSON.stringify({ sessionId: client.sessionId, status: args.status, summary: args.summary, links: args.links ?? [] })
-            });
-            return { content: [{ type: 'text' as const, text: `Run recorded as ${args.status}.` }], isError: false };
-        } catch (error) {
-            return buildToolError('Failed to record the scheduled run', error);
-        }
-    });
-
-    mcp.registerTool<any, any>('schedule_create', {
-        description: SCHEDULE_TOOL_DESCRIPTIONS.schedule_create,
-        title: 'Create Scheduled Task',
-        inputSchema: scheduleCreateInputSchema
-    }, async (args: ScheduleArgs) => {
-        try {
-            const payload = await requestHubJson('/api/schedules', {
-                method: 'POST',
-                body: JSON.stringify({ ...scheduleBody(args, true), fromSessionId: client.sessionId })
-            });
-            const schedule = payload.schedule as JsonObject;
-            return { content: [{ type: 'text' as const, text: `Scheduled task created.\n${describeSchedule(schedule)}` }], isError: false };
-        } catch (error) {
-            return buildToolError('Failed to create the scheduled task', error);
-        }
-    });
-
-    mcp.registerTool<any, any>('schedule_list', {
-        description: SCHEDULE_TOOL_DESCRIPTIONS.schedule_list,
-        title: 'List Scheduled Tasks',
-        inputSchema: scheduleListInputSchema
-    }, async () => {
-        try {
-            const payload = await requestHubJson('/api/schedules');
-            const schedules = Array.isArray(payload.schedules) ? payload.schedules as JsonObject[] : [];
-            return { content: [{ type: 'text' as const, text: schedules.length > 0 ? schedules.map(describeSchedule).join('\n') : 'No scheduled tasks.' }], isError: false };
-        } catch (error) {
-            return buildToolError('Failed to list scheduled tasks', error);
-        }
-    });
-
-    mcp.registerTool<any, any>('schedule_update', {
-        description: SCHEDULE_TOOL_DESCRIPTIONS.schedule_update,
-        title: 'Update Scheduled Task',
-        inputSchema: scheduleUpdateInputSchema
-    }, async (args: ScheduleArgs & { id: string }) => {
-        try {
-            const payload = await requestHubJson(`/api/schedules/${encodeURIComponent(args.id)}`, {
-                method: 'PATCH',
-                body: JSON.stringify(scheduleBody(args, false))
-            });
-            return { content: [{ type: 'text' as const, text: `Scheduled task updated.\n${describeSchedule(payload.schedule as JsonObject)}` }], isError: false };
-        } catch (error) {
-            return buildToolError(`Failed to update scheduled task ${args.id}`, error);
-        }
-    });
-
-    mcp.registerTool<any, any>('task_draft_submit', {
-        description: TASK_DRAFT_SUBMIT_DESCRIPTION,
-        title: 'Submit Task Draft',
-        inputSchema: taskDraftSubmitInputSchema
-    }, async (args: {
-        task_id: string
-        tag?: string
-        repo_path?: string
-        machine_id?: string
-        machine_reason?: string
-        goal: string
-        non_goals?: string[]
-        criteria: Array<{ text: string; source: 'principle' | 'repo' | 'inferred'; source_ref?: string; verify: string }>
-        questions?: Array<{ id: string; text: string; options: Array<{ id: string; label: string; good?: string; cost?: string }>; default: string; precedent_ref?: string }>
-    }) => {
-        try {
-            const payload = await requestHubJson(`/api/tasks/${encodeURIComponent(args.task_id)}/draft`, {
-                method: 'POST',
-                body: JSON.stringify({
-                    tag: args.tag,
-                    repoPath: args.repo_path,
-                    machineId: args.machine_id,
-                    machineReason: args.machine_reason,
-                    goal: args.goal,
-                    nonGoals: args.non_goals ?? [],
-                    criteria: args.criteria.map((criterion) => ({
-                        text: criterion.text,
-                        source: criterion.source,
-                        sourceRef: criterion.source_ref,
-                        verify: criterion.verify
-                    })),
-                    questions: (args.questions ?? []).map((question) => ({
-                        id: question.id,
-                        text: question.text,
-                        options: question.options,
-                        default: question.default,
-                        precedentRef: question.precedent_ref
-                    }))
-                })
-            });
-            const message = typeof payload.message === 'string' ? payload.message : 'Draft submitted.';
-            return { content: [{ type: 'text' as const, text: message }], isError: false };
-        } catch (error) {
-            return buildToolError('Failed to submit the task draft', error);
-        }
-    });
-
-    mcp.registerTool<any, any>('review_loop_worker_submit', {
-        description: 'Submit your execution results for the current ReviewLoop round',
-        title: 'Submit Review Loop Worker Output',
-        inputSchema: reviewLoopWorkerSubmitInputSchema
-    }, async (args: {
-        loop_id: string
-        round_id: string
-        raw_response: string
-        summary?: string
-        diff: string
-        files_changed: string[]
-        commands: { command: string; exit_code: number; stdout: string; stderr: string }[]
-        exit_status: 'success' | 'error'
-    }) => {
-        try {
-            const payload = await requestHubJson(
-                `/api/review-loops/${encodeURIComponent(args.loop_id)}/rounds/${encodeURIComponent(args.round_id)}/worker-output`,
-                {
-                    method: 'POST',
-                    body: JSON.stringify({
-                        workerOutput: {
-                            rawResponse: args.raw_response,
-                            summary: args.summary,
-                            diff: args.diff,
-                            filesChanged: args.files_changed,
-                            commands: args.commands.map((c: any) => ({
-                                command: c.command,
-                                exitCode: c.exit_code,
-                                stdout: c.stdout,
-                                stderr: c.stderr
-                            })),
-                            exitStatus: args.exit_status
-                        }
-                    })
-                }
-            );
-            return buildToolResult(payload, 'Worker output submitted successfully.');
-        } catch (error) {
-            return buildToolError('Failed to submit worker output', error);
-        }
-    });
-
-    mcp.registerTool<any, any>('review_loop_reviewer_submit', {
-        description: 'Submit your review verdict for the current ReviewLoop round',
-        title: 'Submit Review Loop Verdict',
-        inputSchema: reviewLoopReviewerSubmitInputSchema
-    }, async (args: {
-        loop_id: string
-        round_id: string
-        action: 'continue' | 'pass' | 'abort' | 'notify_user'
-        feedback: string
-        user_message?: string
-        progress: number
-        criteria_status: { criteria: string; status: 'met' | 'not_met' | 'unclear'; note?: string }[]
-    }) => {
-        try {
-            const payload = await requestHubJson(
-                `/api/review-loops/${encodeURIComponent(args.loop_id)}/rounds/${encodeURIComponent(args.round_id)}/verdict`,
-                {
-                    method: 'POST',
-                    body: JSON.stringify({
-                        verdict: {
-                            action: args.action,
-                            feedback: args.feedback,
-                            userMessage: args.user_message,
-                            progress: args.progress,
-                            criteriaStatus: args.criteria_status.map((c: any) => ({
-                                criteria: c.criteria,
-                                status: c.status,
-                                note: c.note
-                            }))
-                        }
-                    })
-                }
-            );
-            const nextAction = (payload as any)?.nextAction;
-            const summary = nextAction
-                ? `Verdict submitted. Next action: ${nextAction}`
-                : `Verdict submitted: ${args.action}`;
-            return buildToolResult(payload, summary);
-        } catch (error) {
-            return buildToolError('Failed to submit verdict', error);
-        }
-    });
+    // v1 coordination tools (spawn, task_*, schedule_*, log, find, get, stats …) do not exist in v2; their
+    // registry entries stay in the shared v1 protocol file until v1 is removed.
+    const missing = MATEMIND_TOOL_NAMES.filter((name) => !registered.has(name) && !V1_TOOLS_GONE.has(name));
+    if (missing.length > 0) logger.warn(`[matemindMCP] tools in the Matemind registry without a handler: ${missing.join(', ')}`);
 
     const transport = new StreamableHTTPServerTransport({
         // NOTE: Returning session id here will result in claude
@@ -877,6 +472,23 @@ export async function startHappyServer(client: ApiSessionClient) {
 
     const server = createServer(async (req, res) => {
         try {
+            // Read the body here to see a tools/list; the transport takes the parsed body instead of the stream.
+            if (req.method === 'POST') {
+                const chunks: Buffer[] = [];
+                for await (const chunk of req) chunks.push(chunk as Buffer);
+                const raw = Buffer.concat(chunks).toString('utf8');
+                let body: unknown;
+                try {
+                    body = raw ? JSON.parse(raw) as unknown : undefined;
+                } catch {
+                    res.writeHead(400, { 'Content-Type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32700, message: 'Parse error' }, id: null }));
+                    return;
+                }
+                const messages = Array.isArray(body) ? body : [body];
+                if (messages.some((message) => (message as { method?: unknown } | undefined)?.method === 'tools/list')) await applyRole();
+                await transport.handleRequest(req, res, body);
+                return;
+            }
             await transport.handleRequest(req, res);
         } catch (error) {
             logger.debug("Error handling request:", error);
@@ -895,37 +507,7 @@ export async function startHappyServer(client: ApiSessionClient) {
 
     return {
         url: baseUrl.toString(),
-        toolNames: [
-            'change_title',
-            'memory_propose',
-            'memory_search',
-            'employee_whoami',
-            'employee_log',
-            'employee_spawn',
-            'employee_sessions',
-            'employee_send',
-            'report_create',
-            'report_update',
-            'report_get',
-            'report_list',
-            'report_add_asset',
-            'report_create_share',
-            'handoff_folders',
-            'task_draft_submit',
-            'task_escalate',
-            'task_plan_submit',
-            'subtask_done',
-            'task_decision_ask',
-            'task_decision_answer',
-            'task_integrated',
-            'task_review_submit',
-            'review_loop_worker_submit',
-            'review_loop_reviewer_submit',
-            'scheduled_run_done',
-            'schedule_create',
-            'schedule_list',
-            'schedule_update'
-        ],
+        toolNames: [...registered.keys()],
         stop: () => {
             logger.debug('[matemindMCP] Stopping server');
             mcp.close();

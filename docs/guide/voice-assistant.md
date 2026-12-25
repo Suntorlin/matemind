@@ -1,128 +1,62 @@
 # Voice Assistant
 
-Control your AI coding agent with voice using the built-in voice assistant powered by ElevenLabs Conversational AI.
+Talk to Xiaoha, your overseer, in the browser. It listens, answers in Chinese, and asks your employees' records for facts. Voice is optional.
 
-## Overview
+## How it works
 
-The voice assistant lets you:
+```
+Browser ── audio ──► Gemini Live (listens and speaks)
+                          │ one question
+                          ▼
+                     Matemind hub ──► the Xiaoha employee session (reads the work, writes the answer)
+```
 
-- **Talk to your agent** - Ask questions, give instructions, and request code changes hands-free
-- **Approve permissions by voice** - Say "yes" or "no" to approve or deny permission requests
-- **Monitor progress** - Receive spoken updates when tasks complete or errors occur
+- Gemini Live hears your voice. Google gets your audio and the one sentence that Xiaoha says.
+- The work records stay in Matemind. The answer on the screen can be longer than the spoken one.
 
-The assistant bridges voice communication with your active coding agent (Claude Code, Codex, Gemini, or OpenCode), relaying your requests and summarizing responses in natural speech.
+## Before you start
 
-## Prerequisites
-
-An [ElevenLabs](https://elevenlabs.io) account with API access
+- A [Gemini API key](https://ai.google.dev/gemini-api/docs/api-key). Google can charge you for it.
+- A working hub, a machine that is online, and a Claude account in Settings → Account.
+- HTTPS or `localhost`. Browsers do not open the microphone on other addresses.
 
 ## Setup
 
-### 1. Get an API Key
+1. Write the key to a private file. Keep the file outside the repository.
 
-1. Sign up or log in at [elevenlabs.io](https://elevenlabs.io)
-2. Go to [API Keys](https://elevenlabs.io/app/settings/api-keys) in your account settings
-3. Create a new API key and copy it
+   ```bash
+   printf '{"key":"%s"}' "your-gemini-api-key" > ~/.matemind/gemini.json
+   chmod 600 ~/.matemind/gemini.json
+   ```
 
-### 2. Configure the Hub
+2. Find the ID of Xiaoha. Open Employees → Xiaoha. The ID is the last part of the address: `/staff/<id>`.
 
-Set the environment variable before starting the hub:
+3. Start the hub with both settings.
 
-```bash
-export ELEVENLABS_API_KEY="your-api-key"
-matemind hub --relay
-```
+   ```bash
+   export MATEMIND_VOICE_GEMINI_KEY_FILE="$HOME/.matemind/gemini.json"
+   export MATEMIND_VOICE_BRAIN_EMPLOYEE="<id>"
+   matemind hub
+   ```
 
-The hub automatically creates a "Matemind Voice Assistant" agent in your ElevenLabs account on first use.
+Without a key or an ID, the voice room stays closed.
 
-### 3. (Optional) Custom Agent
+## Use it
 
-If you want to use your own ElevenLabs agent instead of the auto-created one:
+1. Open `/companion` and allow the microphone.
+2. Ask, for example, 「现在有什么事等我处理」.
+3. Press 「结束对话」 to stop. The microphone closes. It also closes after 30 minutes of silence.
 
-```bash
-export ELEVENLABS_AGENT_ID="your-agent-id"
-```
-
-## Usage
-
-### Starting a Voice Session
-
-1. Open a session in the web app
-2. Click the **microphone button** in the composer (or the send button when empty)
-3. Grant microphone permission when prompted
-4. Start speaking
-
-### Voice Commands
-
-| Say this | What happens |
-|----------|--------------|
-| "Ask Claude to..." / "Have it..." | Sends your request to the coding agent |
-| "Refactor the auth module" | Coding requests are forwarded automatically |
-| "Yes" / "Allow" / "Go ahead" | Approves pending permission requests |
-| "No" / "Deny" / "Cancel" | Denies pending permission requests |
-| Direct questions | The voice assistant answers itself if it can |
-
-## How It Works
-
-### Context Synchronization
-
-The voice assistant automatically receives updates when:
-
-- You focus on a session (full history is loaded)
-- The agent sends messages or uses tools
-- Permission requests arrive
-- Tasks complete
-
-You don't need to ask for status updates - the assistant proactively summarizes relevant changes.
-
-### Tools
-
-The voice assistant has two tools to interact with your coding agent:
-
-1. **messageCodingAgent** - Forwards your requests to the active agent
-2. **processPermissionRequest** - Handles permission approvals and denials
-
-### Architecture
-
-```
-Browser → WebRTC → ElevenLabs ConvAI → Voice Assistant → Matemind Hub → Coding Agent
-```
-
-The voice connection uses WebRTC for low-latency audio streaming. The Matemind hub provides conversation tokens and handles authentication.
-
-## Tips
-
-- **Be specific** - Clear, complete requests get better results
-- **Wait for completion** - The assistant stays silent while the agent works, then summarizes results
-- **Use natural language** - No special command syntax needed
-- **Keep sessions focused** - One active session at a time for clearest context
+The button 「看着我」 opens the camera. The picture stays in your browser. It is not uploaded or stored.
 
 ## Troubleshooting
 
-### "ElevenLabs API key not configured"
+| Problem | What to check |
+|---|---|
+| The room says it is not open | The key file and the employee ID. The hub reads the key file once, so restart the hub after a change. |
+| No microphone | The browser permission, and HTTPS. |
+| Slow answers | Xiaoha reads the real records. One question can take up to 150 seconds. |
 
-Set `ELEVENLABS_API_KEY` in your environment and restart the hub.
+## For developers
 
-### "Failed to get microphone permission"
-
-- Check browser permissions for microphone access
-- Ensure no other app is using the microphone
-- Try refreshing the page
-
-### Voice not responding
-
-- Verify the session is connected (green dot in status bar)
-- Check that voice status shows "connecting" or connected state
-- Ensure you have a stable internet connection
-
-### "Failed to create ElevenLabs agent automatically"
-
-- Verify your API key is valid
-- Check your ElevenLabs account has available quota
-- Try setting a custom `ELEVENLABS_AGENT_ID`
-
-### Poor audio quality
-
-- Use a headset to avoid echo
-- Reduce background noise
-- Check your internet connection stability
+The code and its rules are in [`web/src/companion/README.md`](https://github.com/Suntorlin/matemind/blob/main/web/src/companion/README.md) (in Chinese).

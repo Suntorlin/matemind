@@ -26,7 +26,7 @@
  */
 
 import { spawn, SpawnOptions, type ChildProcess } from 'child_process';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { isBunCompiled, projectPath } from '@/projectPath';
 import { logger } from '@/ui/logger';
 import { existsSync } from 'node:fs';
@@ -46,6 +46,17 @@ function resolveEntrypoint(projectRoot: string): string {
 export interface HappyCliCommand {
   command: string;
   args: string[];
+}
+
+/**
+ * The same command for a program that somebody else starts, in a folder of its own choice (a hook of Claude Code, the tool
+ * bridge that Codex and Gemini start). Bun reads the path aliases of the source from the folder it starts in, so that is said.
+ */
+export function getHappyCliCommandAnywhere(args: string[]): HappyCliCommand {
+  const { command, args: all } = getHappyCliCommand(args);
+  const entry = all.findIndex((a) => /[\\/]src[\\/]index\.ts$/.test(a));
+  const bun = Boolean((process.versions as Record<string, string | undefined>).bun) && !isBunCompiled();
+  return bun && entry >= 0 ? { command, args: ['--cwd', dirname(dirname(all[entry]!)), ...all] } : { command, args: all };
 }
 
 export function getHappyCliCommand(args: string[]): HappyCliCommand {

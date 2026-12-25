@@ -1,0 +1,108 @@
+/* 交代和交班: the compose box on the phone, 小哈's card, the plan, ⌘K. Tokens only; the terminal colors are 小哈's own. */
+.m-prompt textarea { overflow: auto; }
+.m-prompt__waits { display: flex; align-items: center; gap: 12px; order: 1; flex: 1 0 100%; margin-block: -8px; color: var(--fg-strong); }
+.m-prompt__waits .m-link { font-size: 13px; text-decoration: underline; text-underline-offset: 4px; }
+textarea.m-inline { display: block; padding-block: 12px; margin-block: -12px; resize: none; overflow: hidden; line-height: 24px; field-sizing: content; box-shadow: none; }
+.m-inline:focus { background: var(--bg-surface); box-shadow: 0 0 0 1.5px var(--fg-primary); }
+
+.m-search .m-iconbtn { margin-inline-end: -12px; color: var(--fg-secondary); }
+.m-search .m-iconbtn svg { width: 16px; height: 16px; }
+.m-swap { margin-top: 24px; } .m-swap > .m-search + * { margin-top: 8px; }
+
+.m-askentry { display: none; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; background: none; cursor: pointer; }
+
+/* 小哈's strip. A light card: the one dark thing of a screen is its main button. */
+.m-brief { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 16px; border-radius: var(--radius-control); corner-shape: var(--corner); background: var(--bg-surface); box-shadow: inset 0 0 0 1px var(--border-hairline); }
+.m-brief:hover { background: var(--bg-fill); }
+.m-brief .m-stats1 { margin-inline-start: auto; gap: 16px; } .m-brief .m-stat { color: var(--fg-primary); font-size: 15px; } .m-brief .m-stat svg { width: 16px; height: 16px; color: var(--fg-secondary); }
+.m-brief__t { flex: none; font-weight: 500; } .m-brief__p { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--fg-secondary); }
+.m-brief + .m-section { margin-top: 16px; }
+/* One column: the night comes first, one line above the list. Below the list nobody finds it. */
+@media (max-width: 1100px) { .m-cols > aside:has(> .m-brief) { display: contents; } .m-cols > aside > .m-brief { order: -1; } .m-cols > aside:has(> .m-brief) > .m-section { margin-top: 0; } }
+.m-kept { display: inline-flex; align-items: center; gap: 12px; padding-inline-start: 36px; }
+
+/* The question at hand: one line with its options. */
+.m-now { display: flex; align-items: center; gap: 12px; min-height: 60px; margin-inline: -8px; padding: 8px; border-radius: var(--radius-chip); corner-shape: var(--corner); background: var(--bg-canvas); }
+.m-now + li { border-top-color: transparent; }
+.m-now__b { flex: 1 1 200px; min-width: 0; } .m-now__f { flex: 1 0 100%; }
+.m-now .m-opts { display: flex; flex: none; gap: 8px; } .m-now .m-opt { width: auto; min-width: 72px; justify-content: center; background: var(--bg-surface); white-space: nowrap; }
+.m-now:has(.m-now__f) { flex-wrap: wrap; } .m-now__more { display: flex; flex: none; margin-inline: -8px; } .m-now__more .m-iconbtn svg { width: 16px; height: 16px; color: var(--fg-secondary); }
+.m-ago { min-width: 52px; text-align: end; font-variant-numeric: tabular-nums; }
+.m-chip { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: var(--radius-full); corner-shape: round; background: var(--bg-fill); color: var(--fg-primary); font-size: 13px; font-weight: 500; }
+a.m-row:hover .m-chip { background: var(--bg-fill-hover); }
+
+.m-plan { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.m-plan__h { display: inline-flex; align-items: center; gap: 12px; color: var(--fg-primary); }
+.m-plan__c { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 32px; align-items: start; }
+.m-said { padding-top: 8px; font-size: 15px; line-height: 28px; color: var(--fg-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.m-said span { padding: 4px; border-radius: 6px; -webkit-box-decoration-break: clone; box-decoration-break: clone; transition: background .16s, color .16s; }
+.m-said [role="button"] { cursor: pointer; }
+.m-said [role="button"]:hover { background: var(--bg-fill); color: var(--fg-primary); }
+.m-said [aria-pressed="true"], .m-said [aria-pressed="true"]:hover { background: var(--fg-primary); color: var(--bg-reading); }
+.m-heard { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; min-height: var(--row-h); padding: 0 0 0 8px; border-radius: var(--radius-chip); corner-shape: var(--corner); transition: background .16s; }
+.m-heard[data-on] { background: var(--bg-fill); }
+.m-heard__t { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 300px); }
+.m-heard__t .m-inline { width: auto; max-width: calc(100% + 8px); margin-inline: -8px 0; margin-block: 0; padding-block: 12px; line-height: 20px; }
+@supports not (field-sizing: content) { .m-heard__t { flex: 1 1 60%; } .m-heard__t .m-inline { width: 100%; } }
+.m-heard__n { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-heard__p { display: inline-flex; align-items: center; gap: 4px; min-width: 44px; min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--fg-secondary); font-size: 13px; font-variant-numeric: tabular-nums; cursor: pointer; }
+.m-heard__p:hover { color: var(--fg-primary); } .m-heard__p svg { width: 14px; height: 14px; } .m-heard__p svg:last-child { width: 10px; height: 10px; } .m-heard__p[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+.m-heard__e { margin-inline-start: auto; } .m-heard__n ~ .m-heard__e { margin-inline-start: 0; }
+.m-heard > .m-iconbtn { margin-inline-start: auto; color: var(--fg-secondary); } .m-heard__n ~ .m-iconbtn, .m-heard__e ~ .m-iconbtn { margin-inline-start: 0 !important; } .m-heard > .m-iconbtn svg { width: 14px; height: 14px; }
+.m-heard__m { flex: 1 0 100%; padding: 0 44px 12px 36px; color: var(--fg-strong); font-size: 14px; line-height: 24px; }
+ul.m-heard__m { padding-inline-start: 52px; list-style: disc; } .m-heard__m li::marker { color: var(--fg-tertiary); }
+.m-heard__x { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; padding-bottom: 0; }
+.m-heard__x .m-link { color: var(--fg-primary); text-decoration: underline; text-underline-offset: 4px; }
+.m-heard .m-inline:hover { background: var(--bg-fill-hover); } .m-heard .m-inline:focus { background: var(--bg-surface); }
+
+.m-report > p { margin-bottom: 8px; color: var(--fg-strong); }
+
+.m-sheet--search:has(.m-palette) { display: flex; flex-direction: column; overflow: hidden; }
+.m-palette { display: flex; flex-direction: column; min-height: 0; }
+.m-palette > .m-search { flex: none; }
+.m-palette__l { min-height: 0; overflow: auto; margin-top: 8px; }
+.m-palette__g { padding: 12px 12px 4px; }
+.m-hitrow { width: 100%; height: 44px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 0 12px; border: 0; border-radius: var(--radius-chip); corner-shape: var(--corner); background: none; text-align: start; cursor: pointer; }
+.m-hitrow--plain { grid-template-columns: minmax(0, 1fr) auto; }
+.m-hitrow[aria-selected="true"] { background: var(--bg-fill); }
+.m-hitrow > svg { width: 14px; height: 14px; color: var(--fg-secondary); }
+
+@media (max-width: 760px) {
+  .m-main:has(> .m-askentry) { position: relative; }
+  .m-askentry { display: grid; position: absolute; z-index: 1; top: 8px; inset-inline-end: 8px; }
+  .m-askentry + .m-page .m-head::after, .m-askentry + .m-page .m-barhead::after { content: ""; flex: none; width: 28px; }
+  /* One line above the tab bar, in reach of the thumb. It opens when it is touched or holds something. */
+  .m-app .m-prompt { position: fixed; z-index: 20; inset-inline: 8px; bottom: calc(60px + env(safe-area-inset-bottom)); }
+  /* Nothing of the list shows in the gap under the box. */
+  .m-app:has(.m-prompt) .m-tabs { position: relative; } .m-app:has(.m-prompt) .m-tabs::before { content: ""; position: absolute; inset: auto 0 100%; height: 34px; background: var(--bg-reading); }
+  .m-app .m-prompt textarea { max-height: 34dvh; }
+  .m-app .m-prompt:not([data-open]) textarea { min-width: 0; white-space: nowrap; overflow: hidden; } .m-prompt:not([data-open]) .m-pill { display: none; }
+  .m-app .m-prompt[data-open] textarea, .m-app .m-prompt[data-open] .m-prompt__bar { flex: 1 0 100%; } .m-app .m-prompt[data-open] .m-prompt__bar { margin-inline-start: -12px; }
+  .m-app .m-prompt + .m-cols { margin-top: 0; }
+  .m-app .m-page:has(> .m-prompt) { padding-bottom: 88px; }
+  body:has(.m-prompt) .m-toast { bottom: calc(120px + env(safe-area-inset-bottom)); }
+  /* The open box can be tall: the toast goes to the top then, so it never covers the words. */
+  body:has(.m-prompt[data-open]):not(:has(.m-over)) .m-toast { top: calc(12px + env(safe-area-inset-top)); bottom: auto; }
+  body:has(.m-over) .m-toast { bottom: calc(72px + env(safe-area-inset-bottom)); }
+  /* The night shares the first line with 问小哈, so the title under it needs no free place for the icon. */
+  .m-askentry + .m-page .m-cols > aside > .m-brief { margin-inline-end: 40px; padding-inline: 12px; } .m-main:has(.m-cols > aside > .m-brief) > .m-askentry { top: 18px; }
+  .m-askentry + .m-page .m-cols:has(> aside > .m-brief) .m-barhead::after { content: none; }
+  /* Options that do not fit side by side take another line; no label is cut. */
+  .m-now { flex-wrap: wrap; gap: 8px 12px; } .m-now .m-opts { order: 1; flex: 1 0 100%; flex-wrap: wrap; } .m-now .m-opt { flex: 1 0 auto; min-width: 0; max-width: 100%; }
+  .m-row--tall .m-chip { display: none; } .m-ago { min-width: 36px; } .m-row__end:has(.m-ago) { gap: 8px; }
+  .m-plan__c { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .m-said { padding-top: 0; }
+  .m-over:has(.m-plan) .m-over__bar { grid-template-columns: auto minmax(0, 1fr) auto; } .m-plan__h { padding-inline-start: 12px; } .m-plan__h .m-title { font-size: 15px; line-height: 20px; }
+  /* The start button is in reach of the thumb. */
+  .m-over:has(.m-plan) .m-over__bar .s-btn { position: fixed; z-index: 1; inset-inline: 16px; bottom: calc(8px + env(safe-area-inset-bottom)); --h: 44px; }
+  .m-over:has(.m-plan)::after { content: ""; position: fixed; inset: auto 0 0; height: calc(60px + env(safe-area-inset-bottom)); background: var(--bg-reading); box-shadow: 0 -1px 0 var(--border-hairline); }
+  .m-plan .m-page { padding-bottom: 76px; }
+  .m-heard { display: grid; grid-template-columns: 24px auto auto minmax(0, 1fr) 44px; column-gap: 12px; margin-inline: -8px; }
+  .m-heard__t { grid-area: 1 / 2 / 2 / 5; max-width: none; } .m-heard > .m-iconbtn { grid-area: 1 / 5; } .m-heard__e { grid-area: 2 / 2; margin: -8px 0 0; } .m-heard__p { grid-area: 2 / 3; margin-top: -8px; }
+  .m-heard__n { grid-area: 2 / 4 / 3 / 6; padding-inline-end: 12px; margin-top: -8px; } .m-heard:not(:has(.m-heard__e)) .m-heard__n { grid-column-start: 2; margin-top: -8px; padding-bottom: 8px; }
+  .m-heard__n[data-whole] { grid-area: 3 / 2 / 4 / 6; margin-top: -8px; padding-bottom: 8px; white-space: normal; }
+  .m-heard__m { grid-column: 2 / 6; padding: 0 12px 8px 0; } ul.m-heard__m { padding-inline-start: 16px; }
+  .m-layer .m-sheet--search { padding: 8px; }
+}
+/* The box of 都不是，我说…… takes the whole line under the question. */
+.m-now:has(.m-sayown) { flex-wrap: wrap; } .m-now:has(.m-sayown) .m-opts { order: 1; flex: 1 0 100%; flex-wrap: wrap; }

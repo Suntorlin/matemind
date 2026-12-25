@@ -76,7 +76,7 @@ const lockup = readFileSync(A + 'matemind-lockup-dark.svg', 'utf8')
 await page.setContent(`<html><body style="margin:0;background:#0e0e10;font-family:Geist,-apple-system,system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;height:640px;color:#a1a1aa">
 <div style="width:720px;height:134px">${lockup.replace('<svg ', '<svg width="100%" height="100%" ')}</div>
 <div style="margin-top:56px;font-size:31px;line-height:1.5;text-align:center">Say what you want. Matemind splits it up,<br/>keeps watch, and gives you the bottom line.</div>
-<div style="position:absolute;bottom:40px;font-size:21px;color:#71717a">github.com/matemind/matemind</div></body></html>`)
+<div style="position:absolute;bottom:40px;font-size:21px;color:#71717a">github.com/Suntorlin/matemind</div></body></html>`)
 await page.screenshot({ path: A + 'matemind-social.png' })
 await browser.close()
 console.log('rendered; now build favicon.ico from /tmp/mm-fav-{16,32,48}.png')

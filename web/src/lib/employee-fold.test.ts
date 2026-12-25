@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Employee, SessionSummary, TaskView } from '@/types/api'
-import { attentionFirst, canExpandFamily, familyOnline, familyRows, foldEmployeeSessions, isEmployeeStub, isFamilyExpanded } from './employee-fold'
+import { attentionFirst, canExpandFamily, familyOnline, familyRows, foldEmployeeSessions, isEmployeeStub, isFamilyExpanded, sessionOrbSeed } from './employee-fold'
 
 function employee(overrides: Partial<Employee> = {}): Employee {
     return {
@@ -80,6 +80,19 @@ function task(id: string, status: TaskView['status'], members: string[], subtask
 }
 
 describe('foldEmployeeSessions', () => {
+    it('says 在跑 only for a child that is thinking; an open idle child is online, not running', () => {
+        const sessions = [
+            session('busy', { name: '🧭 Loafy · 忙', tags: ['employee:e1', 'employee-clone'], active: true, thinking: true }),
+            session('idle', { name: '🧭 Loafy · 闲', tags: ['employee:e1', 'employee-clone'], active: true }),
+            session('main', { name: 'Loafy', active: true })
+        ]
+        const family = foldEmployeeSessions(sessions, [employee()], []).families.get('main')!
+        expect(family.online).toBe(2)
+        expect(family.running).toBe(1)
+        const states = Object.fromEntries(family.sections.flatMap((section) => section.children).map((child) => [child.session.id, child.state]))
+        expect(states).toEqual({ busy: 'running', idle: 'idle' })
+    })
+
     it('keeps the main session as the parent; online children are sections by task, offline ones are history', () => {
         const sessions = [
             session('mine', { employeeId: null, name: '我自己的会话' }),
@@ -95,7 +108,9 @@ describe('foldEmployeeSessions', () => {
         expect(fold.sessions.map((s) => s.id)).toEqual(['mine', 'main'])
         const family = fold.families.get('main')!
         expect(family.stub).toBe(false)
-        expect(family.running).toBe(2)
+        // exec and clone are open but not thinking: online, not running.
+        expect(family.online).toBe(2)
+        expect(family.running).toBe(0)
         expect(family.sections.map((section) => [section.kind, section.children.map((child) => child.session.id), section.defaultOpen])).toEqual([
             ['task', ['exec'], true],
             ['clones', ['clone'], true]
@@ -192,5 +207,16 @@ describe('familyRows', () => {
         expect(familyOnline(family.parent, family)).toBe(true)
         const other = session('other', { employeeId: null })
         expect(attentionFirst([other, family.parent], fold.families).map((s) => s.id)).toEqual(['main', 'other'])
+    })
+})
+
+describe('sessionOrbSeed', () => {
+    const staff = [{ id: 'emp-1', mainSessionId: 'main-1' }, { id: 'emp-2', mainSessionId: null }]
+    it('gives an employee main session the employee id, so the employee has one colour everywhere', () => {
+        expect(sessionOrbSeed('main-1', staff)).toBe('emp-1')
+    })
+    it('keeps the session id for other sessions', () => {
+        expect(sessionOrbSeed('clone-9', staff)).toBe('clone-9')
+        expect(sessionOrbSeed('main-1', [])).toBe('main-1')
     })
 })

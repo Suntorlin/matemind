@@ -16,6 +16,8 @@ const BASE_SYSTEM_PROMPT = (() => trimIdent(`
     This title is needed to easily find the chat in the future. Help human.
 
     When the user states a lasting preference or rule, or you learn a durable lesson about this project (a pitfall, a build / deploy / test step that matters), call "mcp__matemind__memory_propose" with one short sentence; set said_by_user when the user said it. Do not propose task progress, temporary details, secrets, or anything the code or git history already shows. A few per session at most.
+
+    claude.ai connectors (tools named mcp__claude_ai_*) belong to the Claude account of this session, and Matemind moves sessions between accounts. When Claude Code says a connector "requires authentication", do not stop for it and do not ask the user to authorize it. This rule replaces the instruction to tell the user to authorize it. Use the local way to get the same data: a script, an API or a CLI named in your memory or in the project instructions. If no local way works, continue the work, write "not checked (connector not authorized)" next to the value, and use an estimate if you have one.
 `))();
 
 /**
@@ -45,9 +47,9 @@ export const systemPrompt = (() => {
   }
 })();
 
-export function buildClaudeSystemPrompt(startDir: string): string {
+export function buildClaudeSystemPrompt(startDir: string, opts: { rulesFromHub?: boolean } = {}): string {
   if (isPureContextModeEnabled()) {
     return '';
   }
-  return buildPromptWithMatemindAgentInstructions(systemPrompt, startDir);
+  return buildPromptWithMatemindAgentInstructions(systemPrompt, startDir, opts);
 }

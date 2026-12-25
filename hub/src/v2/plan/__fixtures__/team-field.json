@@ -1,0 +1,47 @@
+{
+ "about": "Added to team-long.json: more products, and two employees who share one. All made up.",
+ "employees": [
+  {
+   "id": "oven",
+   "name": "Oven Planner Owner",
+   "soul": "# Oven Planner Owner\n\n- 我是谁：你是 oven planner 的 owner，由你说清它这个月要变好在哪。Oven Planner 排每天哪一炉几点进烤箱：电费上限、停电以后接着排、出炉率、试用版和正式版的发布。\n- 我的边界：不替面包师改配方。",
+   "recent": [
+    "Oven Planner 试用记录",
+    "Oven Planner 年度检修"
+   ],
+   "domains": [
+    "Planner"
+   ],
+   "position": "staff"
+  },
+  {
+   "id": "bakers",
+   "name": "Baker Club",
+   "soul": "# Baker Club\n\n- 我是谁：我照看用 Oven Planner 的面包师社区。我要弄清两件事：他们卡在哪一步，为什么用了一周就不用了。\n- 我的边界：不改程序，不群发通知。",
+   "recent": [
+    "面包师问答整理"
+   ],
+   "domains": [],
+   "position": "staff"
+  },
+  {
+   "id": "swap",
+   "name": "PaperSwap",
+   "soul": "# PaperSwap\n\n- 我是谁：PaperSwap（原名 Swapbox）的产品负责人，管开发、设计、上线和日常。PaperSwap 是旧书交换、读书会报名和手工课的平台，线上地址 paperswap.example。\n- 我的边界：不花钱。",
+   "recent": [
+    "PaperSwap 报名页体检"
+   ],
+   "domains": [],
+   "position": "staff"
+  }
+ ],
+ "lines": [
+  {
+   "id": "L8",
+   "title": "Oven Planner 年度检修",
+   "about": "",
+   "employeeId": "oven",
+   "updatedAt": 2
+  }
+ ]
+}

@@ -10,7 +10,7 @@ import { readCompactKeep, type EmployeeEnv } from "@/agent/utils/employeeEnv";
 
 export { employeeFromEnv, readCompactKeep, type EmployeeEnv } from "@/agent/utils/employeeEnv";
 
-export const FLUSH_MESSAGE = "上下文快满了。用 employee_log 工具把当前目标、已做决策、待办和遗留问题记进运行日志，不要做别的事。";
+export const FLUSH_MESSAGE = "上下文快满了。用 log 工具把当前目标、已做决策、待办和遗留问题记进运行日志，不要做别的事。";
 
 export type CompactPilotHooks = {
     /** Queue a message into the session, behind whatever is already queued. */

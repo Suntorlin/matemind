@@ -68,8 +68,6 @@ describe('tasks as groups', () => {
             expect(members('aaaaaaaaaaaa')).toEqual(['s1', 's2'])
             expect(members('bbbbbbbbbbbb')).toEqual(['s2'])
             expect(store.groups.getGroupNote('aaaaaaaaaaaa', 'default')).not.toBeNull()
-            // The old table and tags stay for an older build.
-            expect(store.sessionTasks.list('default')).toHaveLength(2)
             dbOf(store).close()
         })
     })

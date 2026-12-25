@@ -1,6 +1,6 @@
 /**
- * Demo mode (VITE_DEMO=1 builds only): the app runs against an in-browser mock backend with
- * synthetic data. No hub, no agent, no model calls. Loaded by main.tsx before the first render.
+ * Demo mode (VITE_DEMO=1 builds only): the pages read the made-up desk (v2/api/mock.ts) and the few
+ * direct hub calls are answered in the browser. No hub, no agent, no model calls. Loaded by main.tsx before the first render.
  */
 import { installDemoServer } from './server'
 
@@ -20,15 +20,14 @@ const GITHUB_MARK = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden
 
 /**
  * The demo bar: one 32px strip above the app that says this is a demo and links to the source.
- * It takes its own row (body is a column; #root gets the rest), so it never covers a header,
- * a list row or an input. An earlier floating toast and a floating GitHub button did both.
+ * The pages are fixed to the window, so they start below the strip and nothing is covered.
  */
 function addDemoBar() {
     const style = document.createElement('style')
     style.textContent = `
-body{display:flex;flex-direction:column}
-body>#root{flex:1 1 auto;min-height:0;height:auto}
-.matemind-demo-bar{order:-1;flex:none;display:flex;align-items:center;justify-content:center;gap:8px;
+body{--demo-bar:calc(33px + env(safe-area-inset-top))}
+.m-app,.m-over{top:var(--demo-bar)}
+.matemind-demo-bar{position:fixed;inset:0 0 auto;z-index:50;display:flex;align-items:center;justify-content:center;gap:8px;
   height:32px;box-sizing:content-box;padding:env(safe-area-inset-top) 20px 0;
   font:400 12px/16px -apple-system,system-ui,sans-serif;color:var(--social-fg-muted);
   background:var(--social-surface);border-bottom:1px solid var(--social-border)}
@@ -38,13 +37,14 @@ body>#root{flex:1 1 auto;min-height:0;height:auto}
 .matemind-demo-bar a::after{content:'';position:absolute;top:-6px;bottom:-6px;left:0;right:0}
 .matemind-demo-bar a:hover{background:var(--social-hover)}
 .matemind-demo-bar a:focus-visible{outline:2px solid var(--social-fg);outline-offset:-2px}
+html[data-keyboard='open'] body{--demo-bar:0px}
 html[data-keyboard='open'] .matemind-demo-bar{display:none}`
     document.head.appendChild(style)
     const bar = document.createElement('div')
     bar.className = 'matemind-demo-bar'
     bar.setAttribute('role', 'note')
     const label = document.createElement('span')
-    label.textContent = 'Demo · mock data, no AI calls'
+    label.textContent = '演示 · 数据是编的，不调用 AI'
     const dot = document.createElement('span')
     dot.textContent = '·'
     dot.setAttribute('aria-hidden', 'true')
@@ -58,8 +58,5 @@ html[data-keyboard='open'] .matemind-demo-bar{display:none}`
     document.body.prepend(bar)
 }
 
-function addDemoChrome() {
-    addDemoBar()
-}
-if (document.body) addDemoChrome()
-else document.addEventListener('DOMContentLoaded', addDemoChrome)
+if (document.body) addDemoBar()
+else document.addEventListener('DOMContentLoaded', addDemoBar)

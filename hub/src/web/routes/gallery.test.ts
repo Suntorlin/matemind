@@ -86,6 +86,9 @@ describe('gallery', () => {
 
         const share = store.reports.createShare({ reportId: report.id, namespace: 'default' })
         expect(await list(`https://reports.example.com/share/r/${share.token}`)).toEqual([expect.objectContaining({ reportId: report.id, inGallery: true })])
+        // The address of its page in the app does it too, however it was opened.
+        for (const at of [`https://m.example.com/r/${other.id}`, `/items/line-1?r=${other.id}`, `https://m.example.com/me/gallery?r=${other.id}`]) expect((await list(at)).map((c) => c.reportId)).toEqual([other.id])
+        expect(await list('https://m.example.com/r/no-such-report')).toEqual([])
     })
 
     it('tells by share link whether a report is on the wall', async () => {
@@ -120,6 +123,42 @@ describe('gallery', () => {
         expect(seen.sort()).toEqual([...ids].sort())
         const { buckets } = await get(`candidates/buckets?${range}`)
         expect(buckets).toEqual([{ at, count: 3 }, { at: at - 86_400_000, count: 1 }])
+    })
+
+    it('a handbook hangs itself once, says whose it is, and stays on the employee page when it leaves the wall', async () => {
+        const { store, app, report } = setup()
+        const get = async (path: string) => await (await app.request(`http://localhost/api/gallery${path}`)).json() as { items: Array<Record<string, unknown>>; handbooks: Array<Record<string, unknown>> }
+        const made = store.reports.createReport({ namespace: 'default', title: '《搜索手册》', markdown: '先看收录，再看排名和点击。', metadata: { handbook: 'e1' } })
+        expect((await get('')).items).toEqual([expect.objectContaining({ reportId: made.id, handbook: 'e1', expiresAt: expect.any(Number) })])
+
+        await app.request(`http://localhost/api/gallery/${made.id}`, { method: 'DELETE' })
+        store.reports.updateReport({ id: made.id, namespace: 'default', markdown: '先看收录，再看排名。' })
+        expect((await get('')).items).toEqual([])
+        expect((await get('/handbooks')).handbooks).toEqual([expect.objectContaining({ employeeId: 'e1', reportId: made.id, lead: '先看收录，再看排名。' })])
+
+        // An existing report becomes one with its mark, also when the mark comes as JSON text.
+        store.reports.updateReport({ id: report.id, namespace: 'default', metadata: '{"handbook":"e2"}' })
+        expect((await get('')).items.map((x) => [x.reportId, x.handbook])).toEqual([[report.id, 'e2']])
+    })
+
+    it('the links of a handbook close after three days, a star does not hold them, and opening it starts the time again', async () => {
+        const { store, app, report } = setup()
+        const made = store.reports.createReport({ namespace: 'default', title: '《搜索手册》', markdown: 'x', metadata: { handbook: 'e1' } }), id = made.id
+        const share = store.reports.createShare({ reportId: id, namespace: 'default', expiresAt: Date.now() - 1000 })
+        const link = async () => (await app.request(`http://localhost/share/r/${share.token}`)).status
+        const open = async (x: string) => await (await app.request(`http://localhost/api/gallery/handbooks/${x}/open`, { method: 'POST' })).json() as { item: { expiresAt: number } | null }
+        expect(await link()).toBe(200)
+        store.reports.putGalleryEntry({ reportId: id, namespace: 'default', expiresAt: Date.now() - 1, starred: true })
+        expect(await link()).toBe(404)
+        const left = (await open(id)).item!.expiresAt - Date.now()
+        expect(Math.round(left / 3_600_000)).toBe(72)
+        expect(await link()).toBe(200)
+
+        // Not a handbook, or taken off the wall: nothing is hung again.
+        expect((await open(report.id)).item).toBeNull()
+        await app.request(`http://localhost/api/gallery/${id}`, { method: 'DELETE' })
+        expect((await open(id)).item).toBeNull()
+        expect(store.reports.getGalleryEntry(id)).toBeNull()
     })
 
     it('gives an expired work a link that opens', async () => {

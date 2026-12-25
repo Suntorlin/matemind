@@ -65,7 +65,7 @@ function main() {
         console.error('  - win32-x64');
         console.error('');
         console.error('You can download the binary manually from:');
-        console.error('  https://github.com/matemind/matemind/releases');
+        console.error('  https://github.com/Suntorlin/matemind/releases');
         process.exit(1);
     }
 

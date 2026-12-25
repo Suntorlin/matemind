@@ -7,6 +7,20 @@ export default {
             maxWidth: {
                 content: '720px'
             },
+            // Spaces radius tiers (A7). Use the Spaces names in new code; xl / 2xl / 3xl stay as the same
+            // pixel values (control / tile / card) so existing classes do not move. `md` is removed in index.css
+            // (@theme --radius-md: initial): use chip.
+            borderRadius: {
+                chip: '8px',          // small tags, code blocks, chat bubble tails
+                control: '12px',      // inputs, rows, segmented controls (= xl)
+                tile: '16px',         // tiles, panels (= 2xl)
+                card: '24px',         // grouped lists, cards (= 3xl)
+                container: '28px',    // centred dialogs
+                sheet: 'var(--radius-sheet)', // phone bottom sheets, see --radius-sheet in index.css
+                xl: '12px',
+                '2xl': '16px',
+                '3xl': '24px'
+            },
             // The type scale (Spaces v1.2.1 sizes and roles). rem, so every size follows the font-size setting
             // (html font-size); every line height is a multiple of 4 px at 100%. See DESIGN.md 2.4.
             fontSize: {

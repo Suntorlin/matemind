@@ -8,8 +8,8 @@ import type {
     StoredGroupConversationTurn,
     StoredGroupMessage,
     StoredGroupNote,
-    StoredGroupTask
 } from '../store'
+import { employeeRoutingText, routingText } from '../v2/kernel/routingText'
 import { EventPublisher } from './eventPublisher'
 
 export type GroupWithDetails = {
@@ -26,14 +26,14 @@ export type GroupNoteFileSyncResult = {
     errors: number
 }
 
-type GroupTaskDispatchPayload = {
+/** An @ to route through the lines context: the mentioned sessions get the text as one chat round each. */
+export type GroupMentionRoute = {
     groupId: string
     namespace: string
-    taskId: string
-    traceId: string
-    source: string
-    targetSessionId: string
-    command: string
+    messageId: string
+    text: string
+    targetSessionIds: string[]
+    senderLabel: string
 }
 
 type GroupNoteExecutor = (payload: {
@@ -96,8 +96,21 @@ type GroupConversationTurn = {
 }
 
 const TERMINAL_TASK_STATUSES = new Set(['completed', 'failed', 'expired', 'canceled', 'manual_done'])
+/**
+ * A running group task (handed over to its session) with no change for this long gets no reply any more: it expires.
+ * A ready event settles almost every running task; this is only the fallback. Queued tasks never expire by time.
+ */
+export const STALE_RUNNING_GROUP_TASK_MS = 72 * 60 * 60 * 1000
+export const STALE_GROUP_TASK_ERROR = 'expired: no reply was tracked for 72 hours'
+export const ENDED_GROUP_TASK_ERROR = 'expired: the session ended before it replied'
+/**
+ * The session ended while the message waited in its queue: the queue died with the process. The task goes back to
+ * pending with this marker and waits for a session that takes over (account switch, resume, the employee's main).
+ */
+export const HELD_GROUP_TASK_MARKER = 'held: the session ended before the message was handed over; it waits for the session that takes over'
+export const UNDELIVERED_GROUP_TASK_ERROR_PREFIX = 'expired: not delivered'
+
 const NOTE_REFRESH_TIMELINE_LIMIT = 120
-const NOTE_REFRESH_TASK_LIMIT = 120
 const NOTE_REFRESH_NOTE_MAX_LENGTH = 2_000
 const NOTE_REFRESH_PAYLOAD_MAX_LENGTH = 500
 const GROUP_NOTE_FILENAME = 'GROUP-NOTE.md'
@@ -226,23 +239,17 @@ function normalizeGroupNoteContent(content: string): string {
 }
 
 export class GroupService {
-    private readonly dedupeBucketMs: number
-    private readonly taskTtlMs: number
-
     constructor(
         private readonly store: Store,
         private readonly publisher: EventPublisher,
-        private readonly dispatchTask: (payload: GroupTaskDispatchPayload) => Promise<void>,
+        /**
+         * v2: an @ in a group is routed by the lines context (chat line → one queue row per mentioned line).
+         * The v1 group task queue (group_tasks, dispatch, hold, redelivery) is gone.
+         */
+        private readonly routeMentions: (input: GroupMentionRoute) => Promise<void>,
         private readonly executeNoteRefresh?: GroupNoteExecutor,
-        private readonly resolveSessionRoutingState?: ResolveSessionRoutingState,
-        options?: {
-            dedupeBucketMs?: number
-            taskTtlMs?: number
-        }
-    ) {
-        this.dedupeBucketMs = options?.dedupeBucketMs ?? 5 * 60 * 1000
-        this.taskTtlMs = options?.taskTtlMs ?? 30 * 60 * 1000
-    }
+        private readonly resolveSessionRoutingState?: ResolveSessionRoutingState
+    ) {}
 
     /** Every group: chat groups and task groups share one list. */
     getGroupsByNamespace(namespace: string): GroupWithDetails[] {
@@ -555,7 +562,8 @@ export class GroupService {
         quotedMessageId?: string | null
     }): Promise<{
         message: TimelineMessage
-        createdTasks: StoredGroupTask[]
+        /** Sessions the @ was routed to (through the lines context). */
+        routedTo: string[]
     }> {
         this.requireGroup(options.groupId, options.namespace)
         const source = options.source ?? 'user:web'
@@ -576,15 +584,19 @@ export class GroupService {
         const timelineMessage = this.toTimelineMessage(storedMessage)
 
         const command = extractCommandText(options.payload)
+        // Who it addresses is read without code and quotations; a session's chat reaches everybody only when it starts
+        // with the all-members mention (v2/kernel/routingText). The text sent on is the full one.
+        const fromSession = this.resolveOriginSessionId(source, options.actorSessionId ?? null) !== null
+        const routing = fromSession && options.type === 'chat' ? employeeRoutingText(command) : routingText(command)
         const shouldDispatchTasks = this.shouldDispatchTasksFromMessage({
             type: options.type,
             source,
             actorSessionId: options.actorSessionId ?? null,
-            command
+            command: routing
         })
 
         if (!shouldDispatchTasks || !command) {
-            return { message: timelineMessage, createdTasks: [] }
+            return { message: timelineMessage, routedTo: [] }
         }
 
         const commandWithQuotedContext = this.buildCommandWithQuotedContext(command, timelineMessage.quotedMessage)
@@ -596,34 +608,28 @@ export class GroupService {
         const targetSessionIds = this.resolveCommandTargets(
             options.groupId,
             options.namespace,
-            command,
+            routing,
             explicitTargets,
             originSessionId
         )
         if (targetSessionIds.length === 0) {
-            return { message: timelineMessage, createdTasks: [] }
+            return { message: timelineMessage, routedTo: [] }
         }
 
-        const traceId = options.traceId ?? storedMessage.traceId ?? randomUUID()
-        const createdTasks = await this.createAndDispatchTasks({
+        await this.routeMentions({
             groupId: options.groupId,
             namespace: options.namespace,
-            source,
-            command: commandWithQuotedContext,
-            traceId,
-            targetSessionIds
+            messageId: storedMessage.id,
+            text: commandWithQuotedContext,
+            targetSessionIds,
+            senderLabel: options.actorName ?? (source.startsWith('user:') ? 'user' : source)
         })
-        return { message: timelineMessage, createdTasks }
+        return { message: timelineMessage, routedTo: targetSessionIds }
     }
 
     getGroupNote(groupId: string, namespace: string): StoredGroupNote | null {
         this.requireGroup(groupId, namespace)
         return this.store.groups.getGroupNote(groupId, namespace)
-    }
-
-    getGroupTasks(groupId: string, namespace: string, limit: number = 200): StoredGroupTask[] {
-        this.requireGroup(groupId, namespace)
-        return this.store.groups.getGroupTasks(groupId, namespace, limit)
     }
 
     updateGroupNote(options: {
@@ -729,11 +735,6 @@ export class GroupService {
             detail.group.namespace,
             NOTE_REFRESH_TIMELINE_LIMIT
         )
-        const tasks = this.store.groups.getGroupTasks(
-            detail.group.id,
-            detail.group.namespace,
-            NOTE_REFRESH_TASK_LIMIT
-        ).slice().reverse()
 
         const memberLines = memberSessionIds.length > 0
             ? memberSessionIds.map((sessionId) => `- ${sessionId}${sessionId === detail.group.noteSessionId ? ' (note_executor)' : ''}`).join('\n')
@@ -753,12 +754,6 @@ export class GroupService {
             }).join('\n')
             : '- (no timeline messages)'
 
-        const taskLines = tasks.length > 0
-            ? tasks.map((task) => {
-                const error = task.error ? ` error=${truncateText(task.error, 180)}` : ''
-                return `- [${new Date(task.createdAt).toISOString()}] status=${task.status} target=${task.targetSessionId} command=${truncateText(task.command, 240)}${error}`
-            }).join('\n')
-            : '- (no tasks)'
 
         const existingNote = detail.note?.content
             ? truncateText(detail.note.content, NOTE_REFRESH_NOTE_MAX_LENGTH)
@@ -767,7 +762,7 @@ export class GroupService {
 
         return [
             '你是 Matemind Group 的 note 执行器。',
-            '请基于给定的 Group Timeline 和 Task 状态，输出最新 Group Note。',
+            '请基于给定的 Group Timeline，输出最新 Group Note。',
             '要求：',
             '1. 只输出最终 Markdown 正文，不要额外解释。',
             '2. 必须包含以下两大部分：',
@@ -803,10 +798,7 @@ export class GroupService {
             existingNote,
             '',
             'Recent Group Timeline (oldest -> newest):',
-            timelineLines,
-            '',
-            'Recent Group Tasks (oldest -> newest):',
-            taskLines
+            timelineLines
         ].join('\n')
     }
 
@@ -914,186 +906,6 @@ export class GroupService {
         return result
     }
 
-    claimTask(groupId: string, taskId: string, namespace: string): StoredGroupTask {
-        this.requireGroup(groupId, namespace)
-        const existing = this.requireTask(groupId, taskId, namespace)
-        if (TERMINAL_TASK_STATUSES.has(existing.status)) {
-            return existing
-        }
-        const task = this.store.groups.updateGroupTaskStatus({
-            groupId,
-            taskId,
-            namespace,
-            status: 'running'
-        })
-        if (!task) {
-            throw new Error('Task not found')
-        }
-        this.emitTaskUpdate(task)
-        return task
-    }
-
-    doneTask(groupId: string, taskId: string, namespace: string): StoredGroupTask {
-        this.requireGroup(groupId, namespace)
-        const existing = this.requireTask(groupId, taskId, namespace)
-        if (TERMINAL_TASK_STATUSES.has(existing.status)) {
-            return existing
-        }
-        const task = this.store.groups.updateGroupTaskStatus({
-            groupId,
-            taskId,
-            namespace,
-            status: 'manual_done'
-        })
-        if (!task) {
-            throw new Error('Task not found')
-        }
-        this.emitTaskUpdate(task)
-        return task
-    }
-
-    cancelTask(groupId: string, taskId: string, namespace: string): StoredGroupTask {
-        this.requireGroup(groupId, namespace)
-        const existing = this.requireTask(groupId, taskId, namespace)
-        if (TERMINAL_TASK_STATUSES.has(existing.status)) {
-            return existing
-        }
-        const task = this.store.groups.updateGroupTaskStatus({
-            groupId,
-            taskId,
-            namespace,
-            status: 'canceled'
-        })
-        if (!task) {
-            throw new Error('Task not found')
-        }
-        this.emitTaskUpdate(task)
-        return task
-    }
-
-    updateTaskExecutionStatus(options: {
-        groupId: string
-        taskId: string
-        namespace: string
-        status: 'running' | 'completed' | 'failed'
-        error?: string | null
-    }): StoredGroupTask | null {
-        this.requireGroup(options.groupId, options.namespace)
-        const existing = this.store.groups.getGroupTaskByNamespace(options.groupId, options.taskId, options.namespace)
-        if (!existing) {
-            return null
-        }
-        if (existing.status === options.status) {
-            return existing
-        }
-        if (TERMINAL_TASK_STATUSES.has(existing.status)) {
-            return existing
-        }
-
-        const task = this.store.groups.updateGroupTaskStatus({
-            groupId: options.groupId,
-            taskId: options.taskId,
-            namespace: options.namespace,
-            status: options.status,
-            error: options.error
-        })
-        if (!task) {
-            return null
-        }
-        this.emitTaskUpdate(task)
-        return task
-    }
-
-    private async createAndDispatchTasks(options: {
-        groupId: string
-        namespace: string
-        command: string
-        traceId: string
-        source: string
-        targetSessionIds: string[]
-    }): Promise<StoredGroupTask[]> {
-        const createdTasks: StoredGroupTask[] = []
-        const now = Date.now()
-        const expiresAt = now + this.taskTtlMs
-        const bucket = Math.floor(now / this.dedupeBucketMs)
-        const normalizedCommand = options.command.replace(/\s+/g, ' ').trim().toLowerCase()
-
-        for (const targetSessionId of options.targetSessionIds) {
-            const dedupeKey = `${options.groupId}:${targetSessionId}:${normalizedCommand}:${bucket}`
-            const existing = this.store.groups.getGroupTaskByDedupeKey(
-                options.groupId,
-                options.namespace,
-                dedupeKey
-            )
-            if (existing) {
-                createdTasks.push(existing)
-                continue
-            }
-
-            const hasTaskHistory = this.store.groups.hasGroupTaskForTargetSession(
-                options.groupId,
-                options.namespace,
-                targetSessionId
-            )
-
-            const task = this.store.groups.addGroupTask({
-                groupId: options.groupId,
-                namespace: options.namespace,
-                traceId: options.traceId,
-                source: options.source,
-                targetSessionId,
-                command: options.command,
-                status: 'pending',
-                dedupeKey,
-                expiresAt
-            })
-            createdTasks.push(task)
-            this.emitTaskUpdate(task)
-
-            try {
-                const dispatchCommand = this.buildTaskDispatchCommand({
-                    groupId: task.groupId,
-                    namespace: task.namespace,
-                    targetSessionId: task.targetSessionId,
-                    command: task.command,
-                    includeTaskContext: !hasTaskHistory
-                })
-                await this.dispatchTask({
-                    groupId: options.groupId,
-                    namespace: options.namespace,
-                    taskId: task.id,
-                    traceId: task.traceId,
-                    source: task.source,
-                    targetSessionId: task.targetSessionId,
-                    command: dispatchCommand
-                })
-
-                const enqueued = this.store.groups.updateGroupTaskStatus({
-                    groupId: options.groupId,
-                    taskId: task.id,
-                    namespace: options.namespace,
-                    status: 'enqueued'
-                })
-                if (enqueued) {
-                    this.emitTaskUpdate(enqueued)
-                }
-            } catch (error) {
-                const message = error instanceof Error ? error.message : String(error)
-                const failed = this.store.groups.updateGroupTaskStatus({
-                    groupId: options.groupId,
-                    taskId: task.id,
-                    namespace: options.namespace,
-                    status: 'failed',
-                    error: message
-                })
-                if (failed) {
-                    this.emitTaskUpdate(failed)
-                }
-            }
-        }
-
-        return createdTasks
-    }
 
     private shouldDispatchTasksFromMessage(options: {
         type: 'chat' | 'command' | 'task_state' | 'note_state' | 'system'
@@ -1272,47 +1084,6 @@ export class GroupService {
         return `> ${actorName}: ${quotedLine}\n\n${command}`
     }
 
-    private buildTaskDispatchCommand(options: {
-        groupId: string
-        namespace: string
-        targetSessionId: string
-        command: string
-        includeTaskContext: boolean
-    }): string {
-        if (isPureContextModeEnabled()) {
-            return options.command
-        }
-        const trimmedCommand = options.command.trimStart()
-        if (trimmedCommand.startsWith('/')) {
-            // Keep slash commands intact so agent-native command parsing remains unchanged.
-            return options.command
-        }
-        if (options.command.includes('[MATEMIND_GROUP_TASK_CONTEXT]')) {
-            return options.command
-        }
-        if (!options.includeTaskContext) {
-            return options.command
-        }
-        const groupNotePath = this.getGroupNoteFilePath(options.namespace, options.groupId)
-        return [
-            options.command,
-            '[MATEMIND_GROUP_TASK_CONTEXT]',
-            `- Group ID: ${options.groupId}`,
-            `- Group Note Markdown Path: ${groupNotePath ?? '(disabled: in-memory store)'}`,
-            `- Your Matemind Session ID (self): ${options.targetSessionId}`,
-            'Instructions:',
-            '- This task is assigned to you. Keep replies concise and action-oriented. Better not to contain @all in your reply.',
-            '- @all is expensive. Use @all only when every active session must take action now.',
-            '- If only part of the group needs action, mention specific sessions instead of @all.',
-            '- For status updates, acknowledgements, summaries, or confirmations: do NOT use @all.',
-            '- If unsure whether @all is needed, do NOT use @all.',
-            '- When needed, read or write Group Note Markdown Path first, then continue based on the latest note content.',
-            `- Only if you need to ask yourself to do next work, use @${options.targetSessionId}.`,
-            '[/MATEMIND_GROUP_TASK_CONTEXT]',
-            ''
-        ].join('\n')
-    }
-
     private resolveMessageActorName(message: StoredGroupMessage): string | undefined {
         const actorName = message.actorName?.trim()
         if (actorName) {
@@ -1356,32 +1127,6 @@ export class GroupService {
             groupId: message.groupId,
             message: this.toTimelineMessage(message)
         })
-    }
-
-    private emitTaskUpdate(task: StoredGroupTask): void {
-        this.publisher.emit({
-            type: 'group-task-updated',
-            groupId: task.groupId,
-            task
-        })
-
-        const timeline = this.store.groups.addGroupMessage({
-            groupId: task.groupId,
-            namespace: task.namespace,
-            type: 'task_state',
-            traceId: task.traceId,
-            taskId: task.id,
-            source: task.source,
-            targetSessionIds: [task.targetSessionId],
-            payload: {
-                taskId: task.id,
-                status: task.status,
-                targetSessionId: task.targetSessionId,
-                command: task.command,
-                error: task.error
-            }
-        })
-        this.emitMessageEvent(timeline)
     }
 
     private toTimelineMessage(message: StoredGroupMessage): TimelineMessage {
@@ -1434,11 +1179,9 @@ export class GroupService {
         return group
     }
 
-    private requireTask(groupId: string, taskId: string, namespace: string): StoredGroupTask {
-        const task = this.store.groups.getGroupTaskByNamespace(groupId, taskId, namespace)
-        if (!task) {
-            throw new Error('Task not found')
-        }
-        return task
-    }
+}
+
+function summarizeCommand(command: string): string {
+    const flat = command.replace(/\s+/g, ' ').trim()
+    return flat.length > 80 ? `${flat.slice(0, 80)}…` : flat
 }

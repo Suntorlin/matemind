@@ -1,8 +1,10 @@
 import { Hono } from 'hono'
 import { z } from 'zod'
 
+import { assetRefsIn } from './publicReports'
+
 import type { Store, StoredGalleryEntry, StoredReport } from '../../store'
-import { isEntryOnShow, type GalleryExtras } from '../../store/reportGallery'
+import { handbookOf, type GalleryExtras } from '../../store/reportGallery'
 import type { WebAppEnv } from '../middleware/auth'
 import type { ReportPublicBaseUrlSettings } from '../../config/reportPublicBaseUrl'
 
@@ -35,6 +37,8 @@ const candidateBucketsQuerySchema = z.object({
 
 /** A share link pasted into the search box: the gallery looks the report up by its token. */
 const SHARE_LINK = /\/share\/r\/([A-Za-z0-9_-]{8,})/
+/** An address of the app itself: the page of a report, an item with a report open, a work in the gallery. */
+const REPORT_LINK = /(?:^|\/)r\/([A-Za-z0-9_-]{6,})|\/(?:items|c|me\/gallery)\b[^\s]*[?&]r=([A-Za-z0-9_-]{6,})/
 
 /** Inline markdown to plain text: links keep their label, images and code marks go. */
 function plainInline(text: string): string {
@@ -101,7 +105,7 @@ export function createGalleryRoutes(options: {
      */
     const shareTokenFor = (report: StoredReport, entry: StoredGalleryEntry, extras: GalleryExtras, userId: number): string => {
         const now = Date.now()
-        const onShow = isEntryOnShow(entry, now)
+        const onShow = reports.isOnShow(entry.reportId, now)
         const open = extras.shares.find((share) => share.revokedAt === null && (share.expiresAt === null || share.expiresAt > now || onShow))
         if (open) return open.token
         return reports.createShare({ reportId: report.id, namespace: report.namespace, createdBy: `user:${userId}` }).token
@@ -110,7 +114,9 @@ export function createGalleryRoutes(options: {
     const toItem = (report: StoredReport, entry: StoredGalleryEntry, extras: GalleryExtras, requestUrl: string, userId: number) => {
         const token = shareTokenFor(report, entry, extras, userId)
         const sharePath = `/share/r/${encodeURIComponent(token)}`
-        const image = extras.assets.find((asset) => asset.mimeType.toLowerCase().startsWith('image/'))
+        // The cover is an image the text uses: a share link answers 404 for an upload the text dropped.
+        const used = assetRefsIn(report.markdown)
+        const image = extras.assets.find((asset) => asset.mimeType.toLowerCase().startsWith('image/') && used.has(asset.id))
         return {
             reportId: report.id,
             sessionId: report.sessionId,
@@ -128,7 +134,8 @@ export function createGalleryRoutes(options: {
             shareUrl: toAbsoluteUrl(requestUrl, sharePath, options.getReportPublicBaseUrl().value),
             addedAt: entry.addedAt,
             expiresAt: entry.expiresAt,
-            starredAt: entry.starredAt
+            starredAt: entry.starredAt,
+            handbook: handbookOf(report.metadata)
         }
     }
 
@@ -148,6 +155,21 @@ export function createGalleryRoutes(options: {
         return c.json({ items })
     })
 
+    /** The handbook of each employee, for the employee pages: there also when it was taken off the wall. */
+    app.get('/gallery/handbooks', (c) => c.json({
+        handbooks: reports.listHandbooks(c.get('namespace')).map(({ employeeId, report }) => ({
+            employeeId, reportId: report.id, title: report.title, lead: leadOf(report.markdown), updatedAt: report.updatedAt
+        }))
+    }))
+
+    /** The user opens a handbook: its time starts again. item null = it is not in the gallery, so there is nothing to renew. */
+    app.post('/gallery/handbooks/:reportId/open', (c) => {
+        const report = reports.getReportByNamespace(c.req.param('reportId'), c.get('namespace'))
+        if (!report) return c.json({ error: 'Report not found' }, 404)
+        const entry = reports.keepHandbook(report)
+        return c.json({ item: entry ? itemFor(report, entry, c.req.url, c.get('userId')) : null })
+    })
+
     app.get('/gallery/candidates', (c) => {
         const namespace = c.get('namespace')
         const parsed = candidatesQuerySchema.safeParse(c.req.query())
@@ -157,11 +179,12 @@ export function createGalleryRoutes(options: {
         const query = parsed.data.q?.trim() ?? ''
         const limit = parsed.data.limit ?? 40
 
-        // A pasted share link finds its report, in the gallery or not.
+        // A pasted link finds its report, in the gallery or not: a share link, or the address of its page in the app.
         const token = SHARE_LINK.exec(query)?.[1]
         const found = token ? reports.getShareByToken(token) : null
-        const byLink = found ? reports.getReportByNamespace(found.reportId, namespace) : null
-        const list = token
+        const page = token ? null : REPORT_LINK.exec(query), id = found?.reportId ?? page?.[1] ?? page?.[2]
+        const byLink = id ? reports.getReportByNamespace(id, namespace) : null
+        const list = token || page
             ? (byLink ? [byLink] : [])
             : reports.listGalleryCandidates(namespace, {
                 query,

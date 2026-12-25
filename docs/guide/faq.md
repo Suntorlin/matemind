@@ -57,7 +57,7 @@ It's auto-generated on first hub start and saved to `~/.matemind/settings.json`.
 Yes, in two ways:
 
 - **Multiple users on one hub.** Namespaces give lightweight multi-user access for shared team hubs. See [Namespace (Advanced)](./namespace.md).
-- **Multiple Claude accounts.** Add them in Settings → Claude accounts. You see the quota left on each account and can switch a session by hand. An experimental option switches to the next account when one hits its usage limit.
+- **Multiple Claude accounts.** Add them in Settings → Account. You see the quota left on each account and set the order. Matemind can go to the next account when one hits its usage limit.
 
 ### I used HAQI or hapi before. Do I lose my data?
 
@@ -69,12 +69,11 @@ Yes. Telegram is optional. You can use the web app directly in any browser or in
 
 ## Usage
 
-### How do I approve permissions remotely?
+### Do employees ask before they use a tool?
 
-1. When your AI agent requests permission (e.g., to edit a file), you'll see a notification
-2. Open Matemind on your phone
-3. Navigate to the active session
-4. Approve or deny the pending permission
+By default, no. They run tools without a permission request. The switch is in Settings → How work starts. If you turn it off, a Claude session waits for an approval. The web app cannot give that approval yet; use Telegram.
+
+Employees do ask you about decisions, such as money, publishing or access. These questions come to your inbox. They are instructions to the agent, not a technical barrier. Use `MATEMIND_ALLOWED_WORKDIRS` and a machine where this is acceptable.
 
 ### How do I receive notifications?
 
@@ -83,40 +82,30 @@ Matemind supports two methods:
 1. **PWA Push Notifications** - Enable when prompted, works even when app is closed
 2. **Telegram Bot** - See [Telegram Setup](./installation.md#telegram-setup)
 
-### Can I start sessions remotely?
+### Can I start work from my phone?
 
-Yes, with runner mode:
+Yes. Run `matemind runner start` on your computer. Then write what you want in the inbox. The hub starts a session on that computer.
 
-1. Run `matemind runner start` on your computer
-2. Your machine appears in the "Machines" list in the web app
-3. Tap to spawn new sessions from anywhere
+### Where do I see changed files and the terminal?
 
-### How do I see what files were changed?
-
-In the session view, tap the "Files" tab to:
-- Browse project files
-- View git status
-- See diffs of changed files
-
-### Can I send messages to the AI from my phone?
-
-Yes. Open any session and use the chat interface to send messages directly to the AI agent.
-
-### Can I access a terminal remotely?
-
-Yes. Open a session in the web app and tap the Terminal tab for a remote shell.
+Open Me → Activity, pick a session, and open “Terminal and files”. It shows the terminal, the files, the Git changes and a preview.
 
 ### How do I use voice control?
 
-Set `ELEVENLABS_API_KEY`, open a session in the web app, and click the microphone button. See [Voice Assistant](./voice-assistant.md).
+See [Voice Assistant](./voice-assistant.md).
+
+### Is there an English interface?
+
+Yes. Matemind starts in the language of your browser, and you can change it in Me → Settings → Language. Two parts are not ready in English yet: a request is not split up (all of it goes to the supervisor, who hands it out), and phone notifications are in Chinese. The instructions that Matemind gives to agents are in Chinese too.
 
 ## Security
 
 ### Is my data safe?
 
 Yes. Matemind is local-first:
-- All data stays on your machine
-- Nothing is uploaded to external servers
+- Your data stays in a local database on the machine of the hub
+- The agents send your prompts and files to their own providers, as they do without Matemind
+- Two optional features call other services: the memory judge (`JEV_API_KEY` or `OPENROUTER_API_KEY`) and voice (Gemini)
 - The database is stored locally in `~/.matemind/`
 
 ### How secure is the token authentication?
@@ -214,11 +203,11 @@ See [Why Matemind](./why-matemind.md) for detailed comparison.
 
 ### How can I contribute?
 
-Visit our [GitHub repository](https://github.com/matemind/matemind) to:
+Visit our [GitHub repository](https://github.com/Suntorlin/matemind) to:
 - Report issues
 - Submit pull requests
 - Suggest features
 
 ### Where do I report bugs?
 
-Open an issue on [GitHub Issues](https://github.com/matemind/matemind/issues).
+Open an issue on [GitHub Issues](https://github.com/Suntorlin/matemind/issues).

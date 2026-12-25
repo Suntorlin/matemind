@@ -42,6 +42,7 @@ function sign(secret: string, timestamp: number): string {
 
 /** Posts a text message to a Feishu/Lark custom bot. Throws when the bot refuses it. */
 export async function sendWebhookText(webhook: AlertWebhook, text: string): Promise<void> {
+    if (process.env.MATEMIND_OUTBOUND_DISABLED === '1') return // trial instance: no external messages
     const timestamp = Math.floor(Date.now() / 1000)
     const body = {
         msg_type: 'text',

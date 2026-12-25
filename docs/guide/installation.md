@@ -33,7 +33,7 @@ Matemind has three components:
 |-----------|------|----------|
 | **CLI** | Wraps AI agents (Claude/Codex/Cursor/Gemini/OpenCode), runs sessions | Yes |
 | **Hub** | Central coordinator: persistence, real-time sync, remote access | Yes |
-| **Runner** | Background service for remote session spawning | Optional |
+| **Runner** | Background service that starts sessions. Employees need it | For the web app |
 
 ### How they work together
 
@@ -49,7 +49,7 @@ Matemind has three components:
 │       │ spawn                       ▼              │
 │  ┌────┴────┐                 ┌─────────────┐       │
 │  │ Runner  │◄────RPC────────►│   Web App   │       │
-│  │(背景)   │                 └─────────────┘       │
+│  │(service)│                 └─────────────┘       │
 │  └─────────┘                                       │
 └─────────────────────────────────────────────────────┘
                     │
@@ -72,47 +72,17 @@ Matemind has three components:
 
 ## Install the CLI
 
-```bash
-npm install -g matemind --registry=https://registry.npmjs.org
-```
-
-> Recommendation: use the official npm registry for global install. Some mirrors may not sync platform packages in time.
-
-## Other install options
-
-<details>
-<summary>npx (no install)</summary>
+Matemind is not on npm yet, and there is no prebuilt binary yet. Build it from source.
 
 ```bash
-npx matemind
-```
-</details>
-
-<details>
-<summary>Prebuilt binary</summary>
-
-Download the latest release from [GitHub Releases](https://github.com/matemind/matemind/releases).
-
-```bash
-xattr -d com.apple.quarantine ./matemind
-chmod +x ./matemind
-sudo mv ./matemind /usr/local/bin/
-```
-</details>
-
-<details>
-<summary>Build from source</summary>
-
-```bash
-git clone https://github.com/matemind/matemind.git
+git clone https://github.com/Suntorlin/matemind.git # public-safety: allow
 cd matemind
 bun install
-bun build:single-exe
+bun run build:single-exe
 
 # The binary is written to cli/dist-exe/bun-<os>-<arch>/matemind
-./cli/dist-exe/bun-darwin-arm64/matemind
+./cli/dist-exe/bun-darwin-arm64/matemind --version
 ```
-</details>
 
 ## Hub setup
 
@@ -181,7 +151,7 @@ Upgrading from HAQI or hapi: if `~/.matemind` does not exist and `~/.hapi` does,
 | `TELEGRAM_BOT_TOKEN` | - | `telegramBotToken` | Telegram Bot API token |
 | `TELEGRAM_NOTIFICATION` | `true` | `telegramNotification` | Enable Telegram notifications |
 | `MATEMIND_RELAY_FORCE_TCP` | `false` | - | Force TCP mode for relay |
-| `VAPID_SUBJECT` | `https://github.com/matemind/matemind` | - | Web Push contact info |
+| `VAPID_SUBJECT` | `https://github.com/Suntorlin/matemind` | - | Web Push contact info |
 | `MATEMIND_HOME` | `~/.matemind` | - | Config directory path |
 | `DB_PATH` | `~/.matemind/matemind.db` | - | Database file path |
 | `ELEVENLABS_API_KEY` | - | - | ElevenLabs API key for voice |
@@ -199,14 +169,14 @@ When ENV values are set and not present in settings.json, they are automatically
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/matemind/matemind/main/docs/public/schemas/settings.schema.json",
+  "$schema": "https://raw.githubusercontent.com/Suntorlin/matemind/main/docs/public/schemas/settings.schema.json",
   "listenHost": "0.0.0.0",
   "listenPort": 3006,
   "publicUrl": "https://your-domain.com"
 }
 ```
 
-JSON Schema: [settings.schema.json](https://github.com/matemind/matemind/blob/main/docs/public/schemas/settings.schema.json)
+JSON Schema: [settings.schema.json](https://github.com/Suntorlin/matemind/blob/main/docs/public/schemas/settings.schema.json)
 </details>
 
 ## CLI setup
@@ -569,17 +539,15 @@ journalctl --user -u matemind-hub -f
 
 ### Voice assistant setup
 
-Enable voice control:
+Voice is optional and needs a Gemini API key. See [Voice Assistant](./voice-assistant.md).
 
-1. Get an API key from [elevenlabs.io](https://elevenlabs.io/app/settings/api-keys)
-2. Set the environment variable:
+### Employees
 
-```bash
-export ELEVENLABS_API_KEY="your-api-key"
-matemind hub --relay
-```
-
-See [Voice Assistant](./voice-assistant.md) for usage details.
+| Variable | Where | Meaning |
+|---|---|---|
+| `MATEMIND_VAULT_ROOT` | hub and runner | The folder with the files of your employees (rules, memory). Default: `~/.matemind/vault` |
+| `MATEMIND_ALLOWED_WORKDIRS` | hub | The folders in which employees can work, separated by `:`. Default: no limit |
+| `MATEMIND_V2_DEFAULT_MACHINE` | hub | The ID of the machine that gets work when nobody picked one |
 
 ### Security notes
 

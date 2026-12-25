@@ -1,9 +1,9 @@
-import { useNavigate } from '@tanstack/react-router'
 import { Toast } from '@/components/ui/Toast'
 import { useToast } from '@/lib/toast-context'
+import { oldSession, useOpenAddress } from '@/v2/oldAddresses'
 
 export function ToastContainer() {
-    const navigate = useNavigate()
+    const open = useOpenAddress()
     const { toasts, removeToast } = useToast()
 
     if (toasts.length === 0) {
@@ -23,16 +23,8 @@ export function ToastContainer() {
                     className="cursor-pointer"
                     onClick={() => {
                         removeToast(toast.id)
-                        if (toast.sessionId) {
-                            void navigate({
-                                to: '/sessions/$sessionId',
-                                params: { sessionId: toast.sessionId }
-                            })
-                            return
-                        }
-                        if (toast.url) {
-                            void navigate({ to: toast.url })
-                        }
+                        const address = toast.url || (toast.sessionId ? oldSession(toast.sessionId) : '')
+                        if (address) void open(address)
                     }}
                     onClose={() => removeToast(toast.id)}
                 />

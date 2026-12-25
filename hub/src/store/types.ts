@@ -112,24 +112,6 @@ export type StoredTaskEvent = {
     createdAt: number
 }
 
-/** The compliance light of one session: ok / warn / alert, why, and one strike count per violated memory. */
-export type StoredSessionGuard = {
-    sessionId: string
-    namespace: string
-    status: 'ok' | 'warn' | 'alert'
-    reason: string | null
-    /** The memory behind `reason`, when a rule was violated. */
-    memoryId: string | null
-    /** Per memory, the conversation turn indexes whose reply broke it, within the guard's window. */
-    strikes: Record<string, number[]>
-    cleanStreak: number
-    /** The newest message seq a check covered; turns at or below it are not checked again. */
-    checkedEndSeq: number
-    checkedTurns: number
-    costUsd: number
-    updatedAt: number
-}
-
 /** The notes copy of one handoff report: where it was written, what was written, and the retry state. */
 export type StoredHandoffExport = {
     reportId: string
@@ -213,34 +195,6 @@ export type StoredGroupConversationTurn = {
     responderPreview: string | null
     createdAt: number
     updatedAt: number
-}
-
-export type StoredGroupTaskStatus =
-    | 'pending'
-    | 'enqueued'
-    | 'running'
-    | 'completed'
-    | 'failed'
-    | 'expired'
-    | 'canceled'
-    | 'manual_done'
-
-export type StoredGroupTask = {
-    id: string
-    groupId: string
-    namespace: string
-    traceId: string
-    source: string
-    targetSessionId: string
-    command: string
-    status: StoredGroupTaskStatus
-    dedupeKey: string | null
-    expiresAt: number | null
-    createdAt: number
-    updatedAt: number
-    startedAt: number | null
-    completedAt: number | null
-    error: string | null
 }
 
 export type StoredGroupNote = {
@@ -443,24 +397,16 @@ export type StoredEmployee = {
     /** Context share at which Matemind compacts the main session itself. */
     compactThreshold: number
     webhookSlug: string | null
+    /** Pinned to the top of the staff list. */
+    pinned: boolean
+    /** Folded into the 挂起 section of the staff list until this time; null when not snoozed. */
+    snoozeUntil: number | null
     createdAt: number
     updatedAt: number
 }
 
 /** An open loose end; one row per distinct problem, repeats only bump seenCount. */
 /** Something a task session or a clone handed in; the main session turns it into an issue or a memory, or drops it. */
-export type StoredEmployeeInboxItem = {
-    id: string
-    namespace: string
-    employeeId: string
-    kind: 'issue' | 'memory'
-    text: string
-    sessionId: string | null
-    status: 'new' | 'done'
-    createdAt: number
-    doneAt: number | null
-}
-
 export type StoredEmployeeIssue = {
     id: string
     namespace: string

@@ -1,35 +1,12 @@
+import { join } from 'node:path'
 import { Hono } from 'hono'
+import { configuration } from '../../configuration'
 import type { WebAppEnv } from '../middleware/auth'
-import { scanUsageOverview, type UsageOverview } from '../../usage/usageScanner'
+import { UsageKeeper } from '../../usage/usageKeeper'
+import { scanUsageOverview } from '../../usage/usageScanner'
 import { withUsageCostEstimate } from '../../usage/usageCostEstimate'
 
-const CACHE_TTL_MS = 60_000
-
-let cachedOverview: { value: UsageOverview; expiresAt: number } | null = null
-let inFlightOverview: Promise<UsageOverview> | null = null
-
-async function getUsageOverview(forceRefresh: boolean): Promise<UsageOverview> {
-    const now = Date.now()
-    if (!forceRefresh && cachedOverview && cachedOverview.expiresAt > now) {
-        return cachedOverview.value
-    }
-
-    if (inFlightOverview) {
-        return await inFlightOverview
-    }
-
-    inFlightOverview = scanUsageOverview()
-    try {
-        const value = await inFlightOverview
-        cachedOverview = {
-            value,
-            expiresAt: Date.now() + CACHE_TTL_MS
-        }
-        return value
-    } finally {
-        inFlightOverview = null
-    }
-}
+const keeper = new UsageKeeper(() => join(configuration.dataDir, 'usage-overview.json'), () => scanUsageOverview())
 
 function parseForceRefresh(raw: string | undefined): boolean {
     if (!raw) return false
@@ -46,11 +23,12 @@ export function createUsageRoutes(): Hono<WebAppEnv> {
         const forceRefresh = parseForceRefresh(c.req.query('refresh'))
 
         try {
-            const overview = await getUsageOverview(forceRefresh)
-            const overviewWithEstimate = await withUsageCostEstimate(overview)
+            const { value, counting } = await keeper.get(forceRefresh)
+            const overviewWithEstimate = await withUsageCostEstimate(value)
             return c.json({
                 success: true,
-                overview: overviewWithEstimate
+                overview: overviewWithEstimate,
+                counting
             })
         } catch (error) {
             return c.json({

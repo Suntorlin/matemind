@@ -1,0 +1,50 @@
+/* A text that changed elsewhere while the user wrote. */
+.m-moved { margin-bottom: 12px; font-size: 13px; line-height: 20px; color: var(--status-caution); } .m-moved .m-link { font-size: 13px; }
+.m-moved__now { max-height: 24dvh; overflow: auto; margin: 0; padding: 12px 16px; border-radius: var(--radius-control); corner-shape: var(--corner); background: var(--bg-fill); color: var(--fg-primary); font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 设置: the groups on the left, one setting on one line, its control at the right edge. */
+.m-setpage { display: grid; grid-template-columns: 200px minmax(0, 720px); gap: var(--gap-section); align-items: start; }
+.m-setpage--one { grid-template-columns: minmax(0, 720px); }
+.m-setnav { position: sticky; top: 0; display: grid; gap: 4px; margin-inline-start: -12px; }
+.m-setnav a { display: flex; align-items: center; min-height: 44px; padding: 0 12px; border-radius: var(--radius-chip); corner-shape: var(--corner); color: var(--fg-secondary); }
+.m-setnav a:hover { background: var(--bg-fill); } .m-setnav a:active { background: var(--bg-fill-hover); }
+.m-setnav a[aria-current] { background: var(--bg-fill-hover); color: var(--fg-primary); font-weight: 500; }
+
+.m-setline { display: flex; align-items: center; gap: 16px; min-height: var(--row-h); }
+.m-setline__t { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+.m-setline__w { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; } .m-setline__w > .m-rowtitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .m-setline__w > .m-note { min-width: 0; } .m-setline__w > .m-note[data-warn] { color: var(--status-caution); }
+button.m-setline__t { min-height: 44px; margin-inline-start: -8px; padding: 4px 8px; border: 0; border-radius: var(--radius-chip); corner-shape: var(--corner); background: none; text-align: start; cursor: pointer; }
+button.m-setline__t:hover { background: var(--bg-fill); } button.m-setline__t:active { background: var(--bg-fill-hover); }
+.m-setline__chev { width: 14px; height: 14px; flex: none; color: var(--fg-secondary); transform: rotate(-90deg); transition: transform .16s var(--ease-out); } [aria-expanded="true"] > .m-setline__chev { transform: none; }
+.m-setline__end { flex: none; max-width: 100%; display: flex; align-items: center; justify-content: flex-end; gap: 4px 16px; font-variant-numeric: tabular-nums; }
+.m-setline__end > .m-iconbtn + .m-iconbtn { margin-inline-start: -16px; } .m-setline__end > .m-link { justify-content: flex-end; }
+.m-setline__end:has(> .m-inline) { flex: 1 1 60%; } .m-setline__end > .m-inline { margin-inline: 0 -8px; text-align: end; text-overflow: ellipsis; }
+.m-setline__in { display: grid; gap: 12px; padding: 4px 0 16px 24px; }
+.m-field + .m-links { margin-top: 12px; align-items: center; }
+
+.m-online { display: inline-flex; align-items: center; gap: 8px; color: var(--fg-secondary); font-size: 13px; line-height: 20px; } .m-online::before { content: ""; width: 8px; height: 8px; border-radius: 50%; corner-shape: round; box-shadow: inset 0 0 0 1.5px var(--border-strong); } .m-online[data-on]::before { background: var(--status-positive); box-shadow: none; }
+.m-pairs > div { display: grid; grid-template-columns: 112px minmax(0, 1fr); align-items: center; gap: 12px; min-height: 44px; } .m-pairs dt { min-width: 0; color: var(--fg-secondary); overflow-wrap: anywhere; line-height: 20px; } .m-pairs dd { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; overflow-wrap: anywhere; }
+.m-masked { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; } .m-masked__v { min-width: 0; font-family: var(--font-mono); font-size: 13px; overflow-wrap: anywhere; }
+.m-heading + .m-textpage { margin-top: 16px; } .m-textpage textarea { height: 48dvh; resize: none; }
+.m-cmd { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 16px; border-radius: var(--radius-control); corner-shape: var(--corner); background: var(--bg-canvas); } .m-cmd code { flex: 1; min-width: 0; font: 13px/20px var(--font-mono); overflow-wrap: anywhere; } .m-cmd .s-btn { flex: none; }
+
+.m-figures { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; } .m-figures :is(th, td) { padding: 0 0 0 16px; text-align: end; font-weight: 400; white-space: nowrap; } .m-figures :is(th, td):first-child { padding-inline-start: 0; text-align: start; }
+.m-figures thead th { height: 36px; color: var(--fg-secondary); font-size: 13px; line-height: 20px; } .m-figures tbody tr { height: var(--row-h); border-top: 1px solid var(--border-hairline); } .m-figures tbody th { font-weight: 500; }
+
+/* 字号 (设置 › 通用). The kit is in px, so the pages are zoomed as a whole. A menu is placed by the window, so only what is in it grows.
+   A full-screen flow (.m-over) is a page of its own next to the pages, so it is named here too. */
+html:has(.m-app) { font-size: 100%; }
+.m-top, .m-main, .m-tabs, .m-over, .m-toast, .m-sheet, .m-menu > * { zoom: var(--app-font-scale, 1); }
+.m-sheet { max-height: calc((100dvh - 48px) / var(--app-font-scale, 1)); }
+/* A part of the window stays that part when the page grows. */
+.m-dock textarea { max-height: calc(40dvh / var(--app-font-scale, 1)); } .m-toast { max-width: calc((100vw - 32px) / var(--app-font-scale, 1)); }
+
+@media (max-width: 1100px) { .m-setpage { grid-template-columns: 160px minmax(0, 720px); gap: 24px; } .m-setpage--one { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px) {
+  .m-work__side { max-height: calc(50dvh / var(--app-font-scale, 1)); } .m-toast { width: calc((100vw - 32px) / var(--app-font-scale, 1)); }
+  .m-setpage { grid-template-columns: minmax(0, 1fr); }
+  .m-setline { gap: 12px; } .m-setline__end { gap: 4px 12px; } .m-setline__in { padding-inline-start: 0; }
+  .m-online { display: inline-flex; align-items: center; gap: 8px; color: var(--fg-secondary); font-size: 13px; line-height: 20px; } .m-online::before { content: ""; width: 8px; height: 8px; border-radius: 50%; corner-shape: round; box-shadow: inset 0 0 0 1.5px var(--border-strong); } .m-online[data-on]::before { background: var(--status-positive); box-shadow: none; }
+.m-pairs > div { grid-template-columns: 96px minmax(0, 1fr); } .m-pairs dt { font-size: 13px; } .m-heading + .m-textpage { margin-top: 16px; } .m-textpage textarea { height: 48dvh; resize: none; }
+.m-cmd { align-items: flex-start; flex-direction: column; } .m-cmd code { width: 100%; }
+  .m-figures :is(th, td) { padding-inline-start: 8px; } .m-figures tbody { font-size: 13px; }
+}

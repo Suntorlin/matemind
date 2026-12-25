@@ -11,6 +11,12 @@ export async function chat(options: {
     system: string
     user: string
     maxTokens: number
+    /** An OpenRouter model id; the small default otherwise. */
+    model?: string
+    /** Thinking effort of a reasoning model ('minimal' keeps it cheap); the provider's default otherwise. */
+    reasoningEffort?: string
+    /** Ask for a JSON object reply. */
+    json?: boolean
     fetchFn?: typeof fetch
     timeoutMs?: number
 }): Promise<{ content: string; costUsd: number }> {
@@ -21,11 +27,13 @@ export async function chat(options: {
             method: 'POST',
             headers: { Authorization: `Bearer ${options.apiKey}`, 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                model: CHAT_MODEL,
+                model: options.model ?? CHAT_MODEL,
                 provider: { data_collection: 'deny' },
                 temperature: 0,
                 max_tokens: options.maxTokens,
                 usage: { include: true },
+                ...(options.reasoningEffort ? { reasoning: { effort: options.reasoningEffort } } : {}),
+                ...(options.json ? { response_format: { type: 'json_object' } } : {}),
                 messages: [
                     { role: 'system', content: options.system },
                     { role: 'user', content: options.user }

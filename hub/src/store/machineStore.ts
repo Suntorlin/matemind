@@ -11,7 +11,7 @@ import {
     updateMachineMetadata
 } from './machines'
 
-export class MachineStore {
+export class MachineStore { // public-safety: allow
     private readonly db: Database
 
     constructor(db: Database) {

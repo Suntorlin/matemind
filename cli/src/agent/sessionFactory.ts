@@ -1,3 +1,4 @@
+import { agentsHere } from '@/agent/utils/agentsHere'
 import os from 'node:os'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
@@ -42,7 +43,8 @@ export function buildMachineMetadata(): MachineMetadata {
         homeDir: os.homedir(),
         happyHomeDir: configuration.happyHomeDir,
         happyLibDir: runtimePath(),
-        fingerprint: machineFingerprint()
+        fingerprint: machineFingerprint(),
+        agents: agentsHere().join(',')
     }
 }
 

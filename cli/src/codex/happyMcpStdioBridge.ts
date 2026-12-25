@@ -1,9 +1,9 @@
 /**
  * Matemind MCP STDIO Bridge
  *
- * Minimal STDIO MCP server exposing a single tool `change_title`.
- * On invocation it forwards the tool call to an existing Matemind HTTP MCP server
- * using the StreamableHTTPClientTransport.
+ * A STDIO MCP server for agents that only start local MCP processes (Codex, OpenCode, Gemini). It forwards
+ * everything to the session's Matemind HTTP MCP server: the instructions, the tool list and each tool call. The HTTP
+ * server decides which tools this session sees (Matemind protocol v1), so the bridge keeps no tool list of its own.
  *
  * Configure the target HTTP MCP URL via env var `MATEMIND_HTTP_MCP_URL` or
  * via CLI flag `--url <http://127.0.0.1:PORT>`.
@@ -11,11 +11,11 @@
  * Note: This process must not print to stdout as it would break MCP STDIO.
  */
 
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { MATEMIND_MCP_TOOL_DEFINITIONS } from '@/mcp/matemindMcpTools';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
 function parseArgs(argv: string[]): { url: string | null } {
   let url: string | null = null;
@@ -43,55 +43,34 @@ export async function runHappyMcpStdioBridge(argv: string[]): Promise<void> {
       process.exit(2);
     }
 
-    let httpClient: Client | null = null;
+    // Connect upstream first: the instructions are part of the initialize answer.
+    const upstream = new Client({ name: 'matemind-stdio-bridge', version: '1.0.0' }, { capabilities: {} });
+    await upstream.connect(new StreamableHTTPClientTransport(new URL(baseUrl)));
 
-    async function ensureHttpClient(): Promise<Client> {
-      if (httpClient) return httpClient;
-      const client = new Client(
-        { name: 'matemind-stdio-bridge', version: '1.0.0' },
-        { capabilities: {} }
-      );
+    const server = new Server(
+      { name: 'Matemind MCP Bridge', version: '1.0.0' },
+      { capabilities: { tools: {} }, instructions: upstream.getInstructions() }
+    );
 
-      const transport = new StreamableHTTPClientTransport(new URL(baseUrl));
-      await client.connect(transport);
-      httpClient = client;
-      return client;
-    }
-
-    // Create STDIO MCP server
-    const server = new McpServer({
-      name: 'Matemind MCP Bridge',
-      version: '1.0.0',
+    server.setRequestHandler(ListToolsRequestSchema, async (request) => {
+      return await upstream.listTools(request.params);
     });
 
-    for (const definition of MATEMIND_MCP_TOOL_DEFINITIONS) {
-      server.registerTool<any, any>(
-        definition.name,
-        {
-          description: definition.description,
-          title: definition.title,
-          inputSchema: definition.inputSchema,
-        },
-        async (args: Record<string, unknown>) => {
-          try {
-            const client = await ensureHttpClient();
-            const response = await client.callTool({ name: definition.name, arguments: args });
-            // Pass-through response from HTTP server
-            return response as any;
-          } catch (error) {
-            return {
-              content: [
-                {
-                  type: 'text' as const,
-                  text: `Failed to call ${definition.name}: ${error instanceof Error ? error.message : String(error)}`
-                },
-              ],
-              isError: true,
-            };
-          }
-        }
-      );
-    }
+    server.setRequestHandler(CallToolRequestSchema, async (request) => {
+      try {
+        return await upstream.callTool(request.params) as any;
+      } catch (error) {
+        return {
+          content: [
+            {
+              type: 'text' as const,
+              text: `Failed to call ${request.params.name}: ${error instanceof Error ? error.message : String(error)}`
+            },
+          ],
+          isError: true,
+        };
+      }
+    });
 
     // Start STDIO transport
     const stdio = new StdioServerTransport();

@@ -74,6 +74,10 @@ export function preserveWebSessionMetadata(current: unknown, incoming: unknown):
             merged[key] = current[key]
         }
     }
+    // v2Line (the session's v2 line identity) belongs to the hub: the CLI's own copy of the metadata may lack it or
+    // carry an old one, so the stored value always stands (also when the hub cleared it).
+    delete merged.v2Line
+    if (current.v2Line !== undefined) merged.v2Line = current.v2Line
     return merged
 }
 

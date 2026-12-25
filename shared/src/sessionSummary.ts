@@ -27,12 +27,17 @@ export type SessionSummary = {
     metadata: SessionSummaryMetadata | null
     todoProgress: { completed: number; total: number } | null
     pendingRequestsCount: number
+    /** Of the pending requests, how many are questions to the user (AskUserQuestion / request_user_input). */
+    pendingQuestionsCount?: number
     modelMode?: ModelMode
     guard?: SessionGuard
 }
 
 export function toSessionSummary(session: Session): SessionSummary {
     const pendingRequestsCount = session.agentState?.requests ? Object.keys(session.agentState.requests).length : 0
+    const pendingQuestionsCount = session.agentState?.requests
+        ? Object.values(session.agentState.requests).filter((request) => isQuestionRequestTool((request as { tool?: unknown }).tool)).length
+        : 0
 
     const metadata: SessionSummaryMetadata | null = session.metadata ? {
         name: session.metadata.name,
@@ -66,7 +71,16 @@ export function toSessionSummary(session: Session): SessionSummary {
         metadata,
         todoProgress,
         pendingRequestsCount,
+        pendingQuestionsCount,
         modelMode: session.modelMode,
         guard: session.guard
     }
+}
+
+/** A pending request that asks the user a question, not for permission. */
+export function isQuestionRequestTool(tool: unknown): boolean {
+    if (typeof tool !== 'string') return false
+    const normalized = tool.trim().toLowerCase()
+    return normalized === 'askuserquestion' || normalized === 'ask_user_question'
+        || normalized === 'request_user_input' || normalized === 'requestuserinput'
 }

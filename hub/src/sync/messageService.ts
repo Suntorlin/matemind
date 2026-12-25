@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type { AttachmentMetadata, DecryptedMessage } from '@matemind/protocol/types'
 import type { Server } from 'socket.io'
 import type { Store } from '../store'
@@ -216,6 +217,22 @@ export class MessageService {
             messages,
             page: stored.page
         }
+    }
+
+    /**
+     * A line from Matemind in the session's timeline (an agent event, like the CLI's own "账号已核验" note). It is shown
+     * on the page only: the session's agent never reads it as input.
+     */
+    addEventMessage(sessionId: string, text: string): void {
+        const msg = this.store.messages.addMessage(sessionId, {
+            role: 'agent',
+            content: { id: randomUUID(), type: 'event', data: { type: 'message', message: text } }
+        })
+        this.publisher.emit({
+            type: 'message-received',
+            sessionId,
+            message: { id: msg.id, seq: msg.seq, localId: msg.localId, content: msg.content, createdAt: msg.createdAt }
+        })
     }
 
     async sendMessage(

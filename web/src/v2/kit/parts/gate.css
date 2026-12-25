@@ -1,0 +1,7 @@
+/* The page before the pages: login, and a server that does not answer. In the middle, as narrow as one field needs. */
+.m-app.m-gate { display: flex; overflow-y: auto; padding: 24px; padding-bottom: max(24px, env(safe-area-inset-bottom)); }
+.m-gate__in { width: 100%; max-width: 320px; margin: auto; display: grid; justify-items: center; gap: 24px; }
+.m-gate__mark { width: 56px; height: 56px; border-radius: var(--radius-control); corner-shape: var(--corner); }
+.m-gate__form { width: 100%; display: grid; gap: 12px; } .m-gate__form > .m-link { justify-self: center; }
+.m-gate input[aria-invalid] { box-shadow: inset 0 0 0 1.5px var(--status-caution); }
+.m-gate__said { font-size: 13px; line-height: 20px; color: var(--status-caution); } .m-gate__text { text-align: center; }

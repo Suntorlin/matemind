@@ -24,6 +24,58 @@ function shareOpens(share: StoredReportShare, store: Store): boolean {
     return true
 }
 
+/**
+ * The asset ids a text refers to: `asset://<id>`, and share asset links (`/share/r/<token>/assets/<id>`) pasted with
+ * any token. The same two forms the share page renders as assets.
+ */
+const ASSET_REF = /asset:\/\/([^\s)"'<>\]#?/]+)|\/share\/r\/[^/\s"'()<>]+\/assets\/([^/\s"'()<>?#\]]+)/g
+
+export function assetRefsIn(text: string | null | undefined): Set<string> {
+    const ids = new Set<string>()
+    if (!text) return ids
+    for (const match of text.matchAll(ASSET_REF)) {
+        const raw = (match[1] ?? match[2] ?? '').trim()
+        if (!raw) continue
+        try {
+            ids.add(decodeURIComponent(raw))
+        } catch {
+            ids.add(raw)
+        }
+    }
+    return ids
+}
+
+type ReferencedCache = Map<string, { stamp: string; ids: Set<string> }>
+const REFERENCED_CACHE_MAX = 500
+
+/**
+ * The assets the report's current text uses: its markdown, its full page, and the assets linked from a markdown
+ * text asset it uses (the /view page renders those; one level). A public share link serves only these: an upload
+ * the text no longer uses (replaced, or taken down for copyright) answers 404 at every share link.
+ * Cached per report until the report or its page changes; a video asks for many byte ranges.
+ */
+export async function referencedAssetIds(store: Pick<Store, 'reports'>, storageDir: string, reportId: string, cache: ReferencedCache = new Map()): Promise<Set<string>> {
+    const report = store.reports.getReport(reportId)
+    if (!report) return new Set()
+    // The text's hash too: two updates inside one millisecond keep the same updatedAt.
+    const stamp = `${report.updatedAt}:${Bun.hash(report.markdown ?? '')}:${store.reports.pageUpdatedAt(reportId) ?? 0}`
+    const hit = cache.get(reportId)
+    if (hit && hit.stamp === stamp) return hit.ids
+    const ids = assetRefsIn(report.markdown)
+    if (store.reports.pageUpdatedAt(reportId) !== null) {
+        for (const id of assetRefsIn(store.reports.getPage(reportId)?.html)) ids.add(id)
+    }
+    for (const id of [...ids]) {
+        const asset = store.reports.getAsset(reportId, id)
+        if (!asset || normalizeAssetExt(asset.fileName) !== 'MD') continue
+        const text = await readFile(reportAssetPath(storageDir, reportId, asset.storageKey), 'utf8').catch(() => null)
+        for (const linked of assetRefsIn(text)) ids.add(linked)
+    }
+    if (cache.size >= REFERENCED_CACHE_MAX) cache.delete(cache.keys().next().value as string)
+    cache.set(reportId, { stamp, ids })
+    return ids
+}
+
 /** A report asset as the markdown sees it: where the reader gets it, and its type when the report has it. */
 type AssetLink = { url: string; mimeType: string | null }
 type AssetResolver = (assetId: string) => AssetLink
@@ -132,10 +184,17 @@ function renderMarkdown(markdown: string, resolveAsset: AssetResolver): string {
                 return renderMediaFigure(`<video controls playsinline preload="metadata" src="${src}"></video>`, token.text)
             case 'audio':
                 return renderMediaFigure(`<audio controls preload="metadata" src="${src}"></audio>`, token.text)
-            case 'file':
-                return `<a href="${src}" target="_blank" rel="noreferrer">${escapeHtml(token.text || url)}</a>`
+            case 'file': {
+                // A report file opens in place and downloads from the link beside it (no separate attachments list).
+                const open = `<a href="${src}" target="_blank" rel="noreferrer">${escapeHtml(token.text || url)}</a>`
+                if (!/\/share\/r\/[^/]+\/assets\//.test(url)) return open
+                const sep = url.includes('?') ? '&' : '?'
+                return `${open} <a class="dl" href="${escapeHtml(url + sep + 'download=1')}" download>下载</a>`
+            }
             default:
-                return defaultImage({ ...token, href: url })
+                // Loaded when the reader gets near, decoded off the main thread: a report with dozens of full-size
+                // pictures otherwise pulls them all at once, and a phone runs out of memory or keeps jumping.
+                return defaultImage({ ...token, href: url }).replace(/^<img /, '<img loading="lazy" decoding="async" ')
         }
     }
 
@@ -191,10 +250,6 @@ function toPublicAssetUrl(token: string, assetId: string): string {
     return `/share/r/${encodeURIComponent(token)}/assets/${encodeURIComponent(assetId)}`
 }
 
-function toPublicAssetViewUrl(token: string, assetId: string): string {
-    return `/share/r/${encodeURIComponent(token)}/assets/${encodeURIComponent(assetId)}/view`
-}
-
 function toPublicAssetDownloadUrl(token: string, assetId: string): string {
     return `${toPublicAssetUrl(token, assetId)}?download=1`
 }
@@ -224,79 +279,12 @@ function normalizeAssetExt(fileName: string): string {
     return match?.[1]?.toUpperCase() ?? 'FILE'
 }
 
-function isImageAsset(asset: StoredReportAsset): boolean {
-    return asset.mimeType.toLowerCase().startsWith('image/')
-}
-
 function isTextAsset(asset: StoredReportAsset): boolean {
     const mime = asset.mimeType.toLowerCase()
     const ext = normalizeAssetExt(asset.fileName)
     return mime.startsWith('text/') || mime === 'application/json' || ext === 'TXT' || ext === 'MD'
 }
 
-function renderAssetCard(token: string, asset: StoredReportAsset): string {
-    const inlineUrl = toPublicAssetUrl(token, asset.id)
-    const viewUrl = isTextAsset(asset) ? toPublicAssetViewUrl(token, asset.id) : inlineUrl
-    const downloadUrl = toPublicAssetDownloadUrl(token, asset.id)
-    const label = escapeHtml(asset.caption ?? asset.fileName)
-    const meta = `${normalizeAssetExt(asset.fileName)} · ${escapeHtml(asset.mimeType)}`
-
-    if (isImageAsset(asset)) {
-        return `<figure class="asset-card">
-            <a class="asset-preview asset-preview-image" href="${escapeHtml(viewUrl)}" target="_blank" rel="noreferrer">
-                <img src="${escapeHtml(inlineUrl)}" alt="${label}" loading="lazy" />
-            </a>
-            <figcaption>
-                <div class="asset-title">${label}</div>
-                <div class="muted">${meta}</div>
-                <div class="asset-actions">
-                    <a href="${escapeHtml(viewUrl)}" target="_blank" rel="noreferrer">打开</a>
-                    <a href="${escapeHtml(downloadUrl)}">下载</a>
-                </div>
-            </figcaption>
-        </figure>`
-    }
-
-    const kind = mediaKind(asset.mimeType)
-    if (kind === 'video' || kind === 'audio') {
-        const player = kind === 'video'
-            ? `<video controls playsinline preload="metadata" src="${escapeHtml(inlineUrl)}"></video>`
-            : `<audio controls preload="metadata" src="${escapeHtml(inlineUrl)}"></audio>`
-        return `<figure class="asset-card">
-            <div class="asset-preview asset-preview-media">${player}</div>
-            <figcaption>
-                <div class="asset-title">${label}</div>
-                <div class="muted">${meta}</div>
-                <div class="asset-actions">
-                    <a href="${escapeHtml(downloadUrl)}">下载</a>
-                </div>
-            </figcaption>
-        </figure>`
-    }
-
-    const assetKind = (() => {
-        const ext = normalizeAssetExt(asset.fileName)
-        return isTextAsset(asset) && ext === 'FILE' ? 'TEXT' : ext
-    })()
-    return `<figure class="asset-card">
-        <a class="asset-preview asset-preview-generic" href="${escapeHtml(viewUrl)}" target="_blank" rel="noreferrer">
-            <span class="asset-ext">${escapeHtml(assetKind)}</span>
-        </a>
-        <figcaption>
-            <div class="asset-title">${label}</div>
-            <div class="muted">${meta}</div>
-            <div class="asset-actions">
-                ${isTextAsset(asset)
-                    ? `<a href="${escapeHtml(viewUrl)}" target="_blank" rel="noreferrer">打开</a>`
-                    : ''
-                }
-                <a href="${escapeHtml(downloadUrl)}">下载</a>
-            </div>
-        </figcaption>
-    </figure>`
-}
-
-/** The status as a coloured pill: green for done, red for failed, amber for waiting, grey otherwise. */
 function statusPill(status: string): string {
     const tone = /pass|ok|success|done|完成|通过|已上线/i.test(status)
         ? 'ok'
@@ -362,21 +350,13 @@ function buildSharePageHtml(options: {
     assets: StoredReportAsset[]
 }): string {
     const assetsById = new Map(options.assets.map((asset) => [asset.id, asset]))
-    const usedAssetIds = new Set<string>()
     const markdownHtml = renderMarkdown(options.markdown, (assetId) => {
         const asset = assetsById.get(assetId)
-        if (asset) usedAssetIds.add(assetId)
         return { url: toPublicAssetUrl(options.token, assetId), mimeType: asset?.mimeType ?? null }
     })
 
-    const extraAssets = options.assets.filter((asset) => !usedAssetIds.has(asset.id))
-    const extraAssetsHtml = extraAssets.length > 0
-        ? `<h2>附件</h2>
-            <div class="asset-grid">
-                ${extraAssets.map((asset) => renderAssetCard(options.token, asset)).join('\n')}
-            </div>`
-        : ''
-
+    // No attachments list: an upload the text does not use is an old version nobody reads. Files in the text download
+    // from the link beside them, images from the viewer.
     const updated = new Date(options.updatedAt).toISOString()
     const meta = `<div class="meta">${statusPill(options.status)}<span>更新于 <time data-local datetime="${escapeHtml(updated)}">${escapeHtml(updated)}</time></span></div>`
     // The status line goes under the title, whether the page or the markdown writes the title.
@@ -390,7 +370,6 @@ function buildSharePageHtml(options: {
         body: `<div class="layout"><main class="doc">
 ${head}
 ${content || '<p class="muted">（空报告）</p>'}
-${extraAssetsHtml}
 </main></div>`
     })
 }
@@ -400,6 +379,7 @@ export function createPublicReportsRoutes(options: {
     reportsStorageDir: string
 }): Hono {
     const app = new Hono()
+    const referenced: ReferencedCache = new Map()
 
     // A reply that is not a report gets the report look too: the app posts the turn's final reply and shows
     // the page in a sandboxed frame (opaque origin), so nothing in the markdown can reach the app.
@@ -493,7 +473,7 @@ export function createPublicReportsRoutes(options: {
         }
 
         const asset = options.store.reports.getAsset(report.id, assetId)
-        if (!asset || !isTextAsset(asset)) {
+        if (!asset || !isTextAsset(asset) || !(await referencedAssetIds(options.store, options.reportsStorageDir, report.id, referenced)).has(asset.id)) {
             return c.text('Asset not found', 404)
         }
 
@@ -518,7 +498,7 @@ export function createPublicReportsRoutes(options: {
         }))
     })
 
-    app.get('/share/r/:token/assets/:assetId', (c) => {
+    app.get('/share/r/:token/assets/:assetId', async (c) => {
         const token = c.req.param('token')
         const assetId = c.req.param('assetId')
         const download = c.req.query('download') === '1'
@@ -534,14 +514,15 @@ export function createPublicReportsRoutes(options: {
         }
 
         const asset = options.store.reports.getAsset(report.id, assetId)
-        if (!asset) {
+        if (!asset || !(await referencedAssetIds(options.store, options.reportsStorageDir, report.id, referenced)).has(asset.id)) {
             return c.text('Asset not found', 404)
         }
 
         const file = Bun.file(reportAssetPath(options.reportsStorageDir, report.id, asset.storageKey))
         const headers: Record<string, string> = {
             'Content-Type': asset.mimeType,
-            'Cache-Control': 'public, max-age=3600',
+            // private and short: once the text drops an asset, a browser or proxy keeps it 5 minutes at most.
+            'Cache-Control': 'private, max-age=300',
             'X-Content-Type-Options': 'nosniff',
             'Content-Disposition': toContentDisposition(asset.fileName, download ? 'attachment' : 'inline'),
             'Accept-Ranges': 'bytes'

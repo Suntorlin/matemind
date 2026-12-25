@@ -180,6 +180,8 @@ export type MachineProbeResponse = z.infer<typeof MachineProbeResponseSchema>
 export const MetadataSchema = z.object({
     path: z.string(),
     host: z.string(),
+    /** v2: the line this session works for, written by the hub when it binds the session. Kept when parsed. */
+    v2Line: z.object({ lineId: z.string(), bindingVersion: z.number() }).nullish(),
     tags: z.array(z.string().min(1).max(40)).max(20).optional(),
     version: z.string().optional(),
     name: z.string().optional(),
@@ -654,11 +656,10 @@ export const EmployeeStatusSchema = z.enum(EMPLOYEE_STATUSES)
 export type EmployeeStatus = z.infer<typeof EmployeeStatusSchema>
 
 /**
- * Sections of an employee run log. issue_open / memory_add from the main session write the issue list / the employee's
- * memory (both capped); from any other session they go to the main session's inbox. issue_close closes an issue,
- * memory_drop archives a memory and inbox_done marks inbox items handled (the last two: main session only).
+ * Sections of an employee run log. Every session can issue_open / issue_close (the issue list is capped). Only the
+ * main session can memory_add / memory_drop; other sessions use memory_propose.
  */
-export const EMPLOYEE_LOG_KINDS = ['goal', 'done', 'decision', 'todo', 'issue_open', 'issue_close', 'memory_add', 'memory_drop', 'inbox_done', 'note'] as const
+export const EMPLOYEE_LOG_KINDS = ['goal', 'done', 'decision', 'todo', 'issue_open', 'issue_close', 'memory_add', 'memory_drop', 'note'] as const
 export const EmployeeLogKindSchema = z.enum(EMPLOYEE_LOG_KINDS)
 export type EmployeeLogKind = z.infer<typeof EmployeeLogKindSchema>
 
@@ -688,10 +689,17 @@ export const EmployeeSchema = z.object({
     /** Context share at which Matemind compacts the main session itself. */
     compactThreshold: z.number(),
     webhookSlug: z.string().nullable(),
+    /** Pinned to the top of the staff list. */
+    pinned: z.boolean().optional(),
+    /** Folded into the 挂起 section of the staff list until this time (EMPLOYEE_SNOOZE_FOREVER: until woken). */
+    snoozeUntil: z.number().nullable().optional(),
     createdAt: z.number(),
     updatedAt: z.number()
 })
 export type Employee = z.infer<typeof EmployeeSchema>
+
+/** snoozeUntil of an employee snoozed with no end: the largest time a Date can hold. */
+export const EMPLOYEE_SNOOZE_FOREVER = 8_640_000_000_000_000
 
 const employeeFields = {
     name: z.string().trim().min(1).max(80),
@@ -706,7 +714,9 @@ const employeeFields = {
     accountGroup: z.string().trim().min(1).max(80).nullable().optional(),
     timezone: z.string().trim().min(1).max(80).optional(),
     dailyResetHour: z.number().int().min(0).max(23).optional(),
-    compactThreshold: z.number().min(0.1).max(0.95).optional()
+    compactThreshold: z.number().min(0.1).max(0.95).optional(),
+    pinned: z.boolean().optional(),
+    snoozeUntil: z.number().int().min(0).max(8_640_000_000_000_000).nullable().optional()
 }
 
 /** What a spawned session needs to act as an employee: identity plus the home folder, relative to the vault root. */
@@ -717,7 +727,14 @@ export const EmployeeSpawnRefSchema = z.object({
     /** Context share at which the CLI compacts the session itself; default 0.75 when absent. */
     compactThreshold: z.number().optional(),
     /** main: the employee's main session; clone: a side session doing one job; worker: a task session for the employee. */
-    role: z.enum(['main', 'clone', 'worker']).optional()
+    role: z.enum(['main', 'clone', 'worker']).optional(),
+    /** A main session that only talks and hands out work: no tools that write files, run commands or start subagents. */
+    dispatchOnly: z.boolean().optional(),
+    /**
+     * The contents of SOUL.md, AGENTS.md and MEMORY.md, sent along when the session runs on a machine that does not
+     * hold the home folder. The runner keeps them as a read-only copy and points the session at the copy.
+     */
+    identity: z.object({ soul: z.string().optional(), agents: z.string().optional(), memory: z.string().optional() }).optional()
 })
 export type EmployeeSpawnRef = z.infer<typeof EmployeeSpawnRefSchema>
 
@@ -765,6 +782,42 @@ export const EmployeeIssueSchema = z.object({
     closeNote: z.string().nullable()
 })
 export type EmployeeIssue = z.infer<typeof EmployeeIssueSchema>
+
+/** One of the newest memories in the overview; text is cut to 120 characters. */
+export const EmployeeOverviewMemorySchema = z.object({
+    id: z.string(),
+    text: z.string(),
+    createdAt: z.number()
+})
+export type EmployeeOverviewMemory = z.infer<typeof EmployeeOverviewMemorySchema>
+
+/** One employee in GET /api/employees/overview: what the workbench overview shows, without a request per employee. */
+export const EmployeeOverviewRowSchema = z.object({
+    employeeId: z.string(),
+    name: z.string(),
+    status: EmployeeStatusSchema,
+    /** Last run-log line Matemind wrote for the employee; null when none since the hub started to record it. */
+    lastLogAt: z.number().nullable(),
+    /** Inbox items the main session has not handled yet. */
+    inboxCount: z.number(),
+    openIssueCount: z.number(),
+    /** Active memories of the employee (archived, pending and candidate ones are left out). */
+    memoryCount: z.number(),
+    /** Active memories created since 00:00 today in the employee's timezone. */
+    memoryNewToday: z.number(),
+    /** Up to 3 active memories, newest first. */
+    recentMemories: z.array(EmployeeOverviewMemorySchema)
+})
+export type EmployeeOverviewRow = z.infer<typeof EmployeeOverviewRowSchema>
+
+export const EmployeeOverviewSchema = z.object({
+    employees: z.array(EmployeeOverviewRowSchema),
+    summary: z.object({
+        memoryCount: z.number(),
+        memoryNewToday: z.number()
+    })
+})
+export type EmployeeOverview = z.infer<typeof EmployeeOverviewSchema>
 
 export const SyncEventSchema = z.discriminatedUnion('type', [
     SessionChangedSchema.extend({

@@ -4,6 +4,9 @@ import { extendTailwindMerge } from 'tailwind-merge'
 // Teach tailwind-merge the named type scale, otherwise `text-footnote` reads as a colour and drops `text-[var(--…)]`.
 const twMerge = extendTailwindMerge({
     extend: {
+        theme: {
+            radius: ['chip', 'control', 'tile', 'card', 'container', 'sheet']
+        },
         classGroups: {
             'font-size': [{ text: ['micro', 'caption', 'footnote', 'body', 'headline', 'appbar', 'title', 'display'] }]
         }

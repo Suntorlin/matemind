@@ -32,6 +32,9 @@ import { registerCommonHandlers } from '../modules/common/registerCommonHandlers
 import { cleanupUploadDir } from '../modules/common/handlers/uploads'
 import { TerminalManager } from '@/terminal/TerminalManager'
 import { applyVersionedAck } from './versionedUpdate'
+import { join } from 'node:path'
+import { FileRoundLedger } from '@/v2/rounds/fileLedger'
+import { RoundTracker } from '@/v2/rounds/tracker'
 
 export class ApiSessionClient extends EventEmitter {
     private readonly token: string
@@ -59,12 +62,61 @@ export class ApiSessionClient extends EventEmitter {
     private readonly terminalManager: TerminalManager
     private agentStateLock = new AsyncLock()
     private metadataLock = new AsyncLock()
+    /** v2 round ledger (on disk) and the round the current turn works on. */
+    private roundLedger: FileRoundLedger | null = null
+    private readonly rounds = new RoundTracker(
+        () => this.ledger(),
+        (event) => this.sendSessionEvent(event)
+    )
+    /** The line this session works for, from the session metadata the hub writes on every binding. */
+    private v2Line: { lineId: string; bindingVersion: number } | null = null
+
+    private readLineIdentity(raw: unknown): void {
+        const v = (raw as { v2Line?: { lineId?: unknown; bindingVersion?: unknown } | null } | null)?.v2Line
+        if (v === undefined) return
+        this.v2Line = v && typeof v.lineId === 'string' && typeof v.bindingVersion === 'number' ? { lineId: v.lineId, bindingVersion: v.bindingVersion } : null
+    }
+
+    /** Identity for v2 MCP calls (x-matemind-line, x-matemind-session, x-matemind-binding-version). */
+    lineIdentity(): { sessionId: string; lineId: string | null; bindingVersion: number | null; roundId: string | null } {
+        return {
+            sessionId: this.sessionId,
+            lineId: this.v2Line?.lineId ?? null,
+            bindingVersion: this.v2Line?.bindingVersion ?? this.rounds.bindingVersion,
+            roundId: this.rounds.activeRoundId
+        }
+    }
+
+    /** POST /cli/v2/mcp/:tool with the CLI token and the line identity headers. Refusals come back as bodies. */
+    async callV2Tool(tool: string, body: unknown): Promise<{ status: number; body: Record<string, unknown> }> {
+        const id = this.lineIdentity()
+        const headers: Record<string, string> = { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json', 'x-matemind-session': id.sessionId }
+        if (id.lineId) headers['x-matemind-line'] = id.lineId
+        if (id.bindingVersion !== null) headers['x-matemind-binding-version'] = String(id.bindingVersion)
+        const response = await axios.post(`${configuration.apiUrl}/cli/v2/mcp/${encodeURIComponent(tool)}`, body, {
+            headers,
+            timeout: 30_000,
+            validateStatus: () => true
+        })
+        const data = response.data && typeof response.data === 'object' ? (response.data as Record<string, unknown>) : {}
+        return { status: response.status, body: data }
+    }
+
+    private ledger(): FileRoundLedger {
+        if (!this.roundLedger) {
+            this.roundLedger = new FileRoundLedger(join(configuration.happyHomeDir, 'rounds'), this.sessionId)
+            this.roundLedger.prune(Date.now())
+        }
+        return this.roundLedger
+    }
+
 
     constructor(token: string, session: Session) {
         super()
         this.token = token
         this.sessionId = session.id
         this.metadata = session.metadata
+        this.readLineIdentity(session.metadata)
         this.metadataVersion = session.metadataVersion
         this.agentState = session.agentState
         this.agentStateVersion = session.agentStateVersion
@@ -73,6 +125,11 @@ export class ApiSessionClient extends EventEmitter {
             scopePrefix: this.sessionId,
             logger: (msg, data) => logger.debug(msg, data)
         })
+        // v2 round protocol: the hub asks what the ledger knows, and aborts only a matching round (X3).
+        this.rpcHandlerManager.registerHandler('round-query', async (params: { roundId?: string }) => ({ state: this.rounds.query(params?.roundId) }))
+        this.rpcHandlerManager.registerHandler('round-abort', async (params: { roundId?: string; bindingVersion?: number }) => ({
+            matched: this.rounds.abort(params?.roundId, params?.bindingVersion)
+        }))
 
         if (this.metadata?.path) {
             registerCommonHandlers(this.rpcHandlerManager, this.metadata.path, {
@@ -185,6 +242,7 @@ export class ApiSessionClient extends EventEmitter {
 
                 if (data.body.t === 'update-session') {
                     if (data.body.metadata && data.body.metadata.version > this.metadataVersion) {
+                        this.readLineIdentity(data.body.metadata.value)
                         const parsed = MetadataSchema.safeParse(data.body.metadata.value)
                         if (parsed.success) {
                             this.metadata = parsed.data
@@ -252,6 +310,8 @@ export class ApiSessionClient extends EventEmitter {
             if (userResult.data.meta?.sentFrom === 'cli') {
                 return
             }
+            // v2 round: ledger first, then act; a repeated roundId only gets its state back (X2).
+            if (!this.rounds.accept(userResult.data.meta?.round)) return
             this.enqueueUserMessage(userResult.data)
             return
         }
@@ -440,7 +500,17 @@ export class ApiSessionClient extends EventEmitter {
         mode: SessionPermissionMode
     } | {
         type: 'ready'
+        roundId?: string
+        bindingVersion?: number
+        outcome?: 'success' | 'failed' | 'aborted'
+    } | {
+        type: 'round-ack'
+        roundId: string
+        bindingVersion: number
+        state: 'received' | 'running' | 'done'
     }, id?: string): void {
+        // The first ready after a round carries its identity; the hub settles only on an exact match.
+        event = this.rounds.readyEvent(event) as typeof event
         const content = {
             role: 'agent',
             content: {
@@ -511,6 +581,8 @@ export class ApiSessionClient extends EventEmitter {
                 applyVersionedAck(answer, {
                     valueKey: 'metadata',
                     parseValue: (value) => {
+                        // The hub keeps v2Line in the stored metadata; the ack carries it (the schema would drop it).
+                        this.readLineIdentity(value)
                         const parsed = MetadataSchema.safeParse(value)
                         return parsed.success ? parsed.data : null
                     },

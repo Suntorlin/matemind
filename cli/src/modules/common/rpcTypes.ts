@@ -11,14 +11,18 @@ export interface SpawnSessionOptions {
     approvedNewDirectoryCreation?: boolean
     agent?: 'claude' | 'codex' | 'cursor' | 'gemini' | 'opencode'
     model?: string
-    thinkEffort?: 'auto' | 'low' | 'medium' | 'high' | 'max' | 'xhigh'
+    thinkEffort?: 'auto' | 'low' | 'medium' | 'high' | 'max' | 'xhigh' | 'ultra' | 'persistent'
     serviceTier?: 'fast' | 'flex'
     yolo?: boolean
     token?: string
     sessionType?: 'simple' | 'worktree'
     worktreeName?: string
     /** Spawn as this digital employee: the child gets MATEMIND_EMPLOYEE_* env and injects the identity files. */
-    employee?: { id: string; name: string; home: string; compactThreshold?: number; role?: 'main' | 'clone' | 'worker' }
+    employee?: {
+        id: string; name: string; home: string; compactThreshold?: number; role?: 'main' | 'clone' | 'worker'; dispatchOnly?: boolean
+        /** SOUL, AGENTS and MEMORY from the home machine, when this machine does not hold the home folder. */
+        identity?: { soul?: string; agents?: string; memory?: string }
+    }
 }
 
 export type SpawnSessionResult =

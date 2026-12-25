@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { Hono } from 'hono'
@@ -35,7 +36,9 @@ const updateMemorySchema = z.object({
     content: z.string().optional(),
     enabled: z.boolean().optional(),
     pureContextMode: z.boolean().optional(),
-    updatedBy: z.string().trim().max(255).optional()
+    updatedBy: z.string().trim().max(255).optional(),
+    /** The version the edit began from. When the file moved on since, nothing is written. */
+    baseVersion: z.string().max(64).optional()
 }).superRefine((value, ctx) => {
     if (value.content === undefined && value.enabled === undefined && value.pureContextMode === undefined) {
         ctx.addIssue({
@@ -50,6 +53,8 @@ type MemoryDocument = {
     content: string
     updatedAt: number
     bytes: number
+    /** Changes with the content, whoever wrote the file. */
+    version: string
 }
 
 type MemoryPayload = MemoryDocument & {
@@ -114,7 +119,7 @@ async function readMemoryPayload(filepath: string): Promise<MemoryPayload> {
     }
 }
 
-function readMemoryDocument(filepath: string): MemoryDocument {
+export function readMemoryDocument(filepath: string): MemoryDocument {
     ensureMemoryFile(filepath)
     const content = readFileSync(filepath, 'utf-8')
     const stats = statSync(filepath)
@@ -122,15 +127,19 @@ function readMemoryDocument(filepath: string): MemoryDocument {
         path: filepath,
         content,
         updatedAt: stats.mtimeMs,
-        bytes: Buffer.byteLength(content, 'utf8')
+        bytes: Buffer.byteLength(content, 'utf8'),
+        version: createHash('sha256').update(content).digest('hex').slice(0, 32)
     }
 }
 
-function updateMemoryDocument(filepath: string, content: string): MemoryDocument {
+/** baseVersion: the version the edit began from. Null = the file moved on since, and nothing was written. */
+export function updateMemoryDocument(filepath: string, content: string, baseVersion?: string): MemoryDocument | null {
     const bytes = Buffer.byteLength(content, 'utf8')
     if (bytes > MAX_MEMORY_BYTES) {
         throw new Error(`Memory content exceeds ${MAX_MEMORY_BYTES} bytes`)
     }
+    // Read and write with nothing in between, so no other save can slip in.
+    if (baseVersion !== undefined && readMemoryDocument(filepath).version !== baseVersion) return null
     mkdirSync(dirname(filepath), { recursive: true })
     writeFileSync(filepath, content, 'utf-8')
     return readMemoryDocument(filepath)
@@ -160,7 +169,9 @@ export function createMemoryRoutes(): Hono<WebAppEnv> {
         try {
             const filepath = resolveMemoryPath()
             if (parsed.data.content !== undefined) {
-                updateMemoryDocument(filepath, parsed.data.content)
+                if (!updateMemoryDocument(filepath, parsed.data.content, parsed.data.baseVersion)) {
+                    return c.json({ error: '共用备忘刚在别处改过，没有盖掉它', code: 'conflict' }, 409)
+                }
             } else {
                 readMemoryDocument(filepath)
             }

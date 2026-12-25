@@ -29,3 +29,27 @@ export function shareLinkReminder(event: ClaudeHookEvent, enabled: boolean): Hoo
     if (!reply || SHARE_LINK.test(reply) || isShortAnswer(reply)) return undefined;
     return { exit_code: 0, stdout: JSON.stringify({ decision: 'block', reason: REASON }) };
 }
+
+type FetchJson = (path: string, init?: RequestInit) => Promise<Record<string, unknown>>;
+const noPublicShares = new Map<string, boolean>();
+
+/**
+ * True when the hub has no public report links (MATEMIND_PUBLIC_SHARES_DISABLED, a trial instance): then a share link
+ * cannot be asked for, and the reminder stands aside (otherwise every turn of an employee was held).
+ * The runner's environment says it when it has the flag; else the hub's whoami (publicShares), asked once per session.
+ * An answer that cannot be had keeps the reminder as it was.
+ */
+export async function hubHasNoPublicShares(sessionId: string, fetchJson: FetchJson, env: Record<string, string | undefined> = process.env): Promise<boolean> {
+    if (env.MATEMIND_PUBLIC_SHARES_DISABLED === '1') return true;
+    const known = noPublicShares.get(sessionId);
+    if (known !== undefined) return known;
+    try {
+        const payload = await fetchJson(`/api/protocol/whoami?brief=1&sessionId=${encodeURIComponent(sessionId)}`, { signal: AbortSignal.timeout(3000) });
+        // A hub that does not say (an older one) has public links, as before; asked once like the others.
+        const off = payload.publicShares === false;
+        noPublicShares.set(sessionId, off);
+        return off;
+    } catch {
+        return false;
+    }
+}

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { THINK_EFFORTS } from '@matemind/protocol/v2'
 import {
+    CLAUDE_EFFORTS,
+    claudeEffortArgs,
     findClaudeThinkEffortFromArgs,
     findClaudeModelFromArgs,
     inferClaudeSessionModelMode,
@@ -77,5 +80,11 @@ describe('claude model mode detection', () => {
         expect(findClaudeThinkEffortFromArgs(['--effort', 'xhigh'])).toBe('xhigh')
         expect(findClaudeThinkEffortFromArgs(['--effort=XHIGH'])).toBe('xhigh')
         expect(findClaudeThinkEffortFromArgs(['--effort', 'unknown'])).toBeUndefined()
+    })
+
+    it('every level a person can pick reaches Claude Code, 很高 (xhigh) too; one it does not know gives no argument', () => {
+        for (const level of CLAUDE_EFFORTS) expect(findClaudeThinkEffortFromArgs(claudeEffortArgs(level))).toBe(level)
+        expect(CLAUDE_EFFORTS).toEqual(THINK_EFFORTS)
+        for (const level of ['auto', 'ultra', '', null, undefined]) expect(claudeEffortArgs(level)).toEqual([])
     })
 })

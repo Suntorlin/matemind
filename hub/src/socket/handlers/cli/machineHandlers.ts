@@ -11,6 +11,7 @@ type MachineAlivePayload = {
     machineId: string
     time: number
     load?: MachineLoad
+    connected?: boolean
 }
 
 type ResolveMachineAccess = (machineId: string) => AccessResult<StoredMachine>
@@ -43,6 +44,9 @@ export type MachineHandlersDeps = {
 export function registerMachineHandlers(socket: CliSocketWithData, deps: MachineHandlersDeps): void {
     const { store, resolveMachineAccess, emitAccessError, onMachineAlive, onWebappEvent } = deps
 
+    // v2 D: the first heartbeat of a machine on this socket is a runner (re)connecting. A hub restart loads the machine
+    // as active from the store, so "inactive → active" alone missed it and the runner check never ran.
+    const announced = new Set<string>()
     socket.on('machine-alive', (data: MachineAlivePayload) => {
         if (!data || typeof data.machineId !== 'string' || typeof data.time !== 'number') {
             return
@@ -54,7 +58,9 @@ export function registerMachineHandlers(socket: CliSocketWithData, deps: Machine
         }
         // A load that does not parse is dropped; the heartbeat still counts.
         const load = MachineLoadSchema.safeParse(data.load)
-        onMachineAlive?.({ machineId: data.machineId, time: data.time, ...(load.success ? { load: load.data } : {}) })
+        const connected = !announced.has(data.machineId)
+        announced.add(data.machineId)
+        onMachineAlive?.({ machineId: data.machineId, time: data.time, ...(load.success ? { load: load.data } : {}), ...(connected ? { connected: true } : {}) })
     })
 
     const handleMachineMetadataUpdate: MachineUpdateMetadataHandler = (data, cb) => {

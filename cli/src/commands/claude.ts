@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { z } from 'zod'
 import { PROTOCOL_VERSION, normalizeClaudeModelValue } from '@matemind/protocol'
 import type { StartOptions } from '@/claude/runClaude'
+import { isClaudeEffort } from '@/claude/modelMode'
 import { configuration } from '@/configuration'
 import { isRunnerRunningCurrentlyInstalledHappyVersion } from '@/runner/controlClient'
 import { authAndSetupMachineIfNeeded } from '@/ui/auth'
@@ -55,15 +56,15 @@ export const claudeCommand: CommandDefinition = {
                 if (!effort) {
                     throw new Error('Missing --effort value')
                 }
-                if (effort !== 'low' && effort !== 'medium' && effort !== 'high' && effort !== 'max') {
-                    throw new Error('Invalid --effort value (expected low, medium, high, or max)')
+                if (!isClaudeEffort(effort)) {
+                    throw new Error('Invalid --effort value (expected low, medium, high, xhigh, or max)')
                 }
                 options.thinkEffort = effort
                 unknownArgs.push('--effort', effort)
             } else if (arg.startsWith('--effort=')) {
                 const effort = arg.slice('--effort='.length)
-                if (effort !== 'low' && effort !== 'medium' && effort !== 'high' && effort !== 'max') {
-                    throw new Error('Invalid --effort value (expected low, medium, high, or max)')
+                if (!isClaudeEffort(effort)) {
+                    throw new Error('Invalid --effort value (expected low, medium, high, xhigh, or max)')
                 }
                 options.thinkEffort = effort
                 unknownArgs.push(arg)

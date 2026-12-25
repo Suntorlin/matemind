@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import type { ClaudeUsageLimit } from '@matemind/protocol/schemas';
 import { logger } from '@/ui/logger';
+import { readAccountOAuthToken } from '../accounts/profiles';
 
 const CredentialsSchema = z.object({
     claudeAiOauth: z.object({ accessToken: z.string().min(1) })
@@ -49,6 +50,9 @@ async function readFileCredentials(configDir: string | undefined): Promise<strin
 }
 
 async function readAccessToken(configDir: string | undefined): Promise<string | null> {
+    // The long-lived token wins over the stored login, as it does for the session itself.
+    const longLived = readAccountOAuthToken(configDir);
+    if (longLived) return longLived;
     const raw = process.platform === 'darwin'
         ? (await readKeychainCredentials(configDir)) ?? (await readFileCredentials(configDir))
         : await readFileCredentials(configDir);

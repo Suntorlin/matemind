@@ -48,7 +48,9 @@ export type EmployeeFamily = {
     history: FoldChild[]
     /** Children that wait on the user (live approval requests). */
     attention: FoldChild[]
-    /** Children online now. */
+    /** Children online now (process up, busy or idle): the parent row counts as online. */
+    online: number
+    /** Children at work now (thinking). Only these say 在跑; an online child waiting for input does not. */
     running: number
 }
 
@@ -79,11 +81,32 @@ export function isEmployeeStub(sessionId: string): boolean {
     return sessionId.startsWith(EMPLOYEE_STUB_PREFIX)
 }
 
+/**
+ * The orb seed of a session: an employee's main session takes the employee id, so the employee has one colour
+ * everywhere (session list, chat header, workbench, employee page). Other sessions keep their own id.
+ */
+export function sessionOrbSeed(sessionId: string, employees: readonly Pick<Employee, 'id' | 'mainSessionId'>[]): string {
+    return employees.find((employee) => employee.mainSessionId === sessionId)?.id ?? sessionId
+}
+
 export function employeeIdOfSession(session: SessionSummary): string | null {
     const direct = session.metadata?.employeeId
     if (direct) return direct
     const tag = session.metadata?.tags?.find((value) => /^employee:[^:]+$/.test(value))
     return tag ? tag.slice('employee:'.length) : null
+}
+
+/**
+ * Whether an employee shows as offline (grey orb) everywhere: not on duty (paused or retired), or no live session under
+ * its name. Every session counts: the main session, clones, task sessions and any other session tagged with the employee.
+ */
+export function employeeIsOffline(
+    employee: Pick<Employee, 'id' | 'mainSessionId'> & { status?: Employee['status'] },
+    sessions: readonly Pick<SessionSummary, 'id' | 'active' | 'metadata'>[],
+    status: Employee['status'] | undefined = employee.status
+): boolean {
+    if (status !== 'active') return true
+    return !sessions.some((session) => session.active && (session.id === employee.mainSessionId || employeeIdOfSession(session as SessionSummary) === employee.id))
 }
 
 function titleOf(session: SessionSummary): string {
@@ -114,7 +137,9 @@ function liveWaiting(session: SessionSummary): boolean {
 
 function childState(session: SessionSummary, task: TaskView | null): FoldChildState {
     if (liveWaiting(session)) return 'waiting'
-    if (session.active) return 'running'
+    // 在跑 means at work: an open session that waits for input is online, not running.
+    if (session.active && session.thinking) return 'running'
+    if (session.active) return 'idle'
     const subtask = task?.run?.subtasks.find((item) => item.sessionId === session.id)
     if (subtask?.state === 'waiting') return 'queued'
     if (subtask?.state === 'stopped' || subtask?.state === 'stuck') return 'stopped'
@@ -263,7 +288,8 @@ export function foldEmployeeSessions(
             sections,
             history,
             attention: children.filter((child) => child.state === 'waiting'),
-            running: childSessions.filter((session) => session.active).length
+            online: childSessions.filter((session) => session.active).length,
+            running: childSessions.filter((session) => session.active && session.thinking).length
         }
         families.set(parent.id, family)
         for (const session of childSessions) {
@@ -282,7 +308,7 @@ export function foldEmployeeSessions(
 
 /** A parent row counts as online while its own session or any child is online. */
 export function familyOnline(session: SessionSummary, family: EmployeeFamily | undefined): boolean {
-    return session.active || (family?.running ?? 0) > 0
+    return session.active || (family?.online ?? 0) > 0
 }
 
 // ─── Fold state (per employee, kept in localStorage) ─────────────────────────────

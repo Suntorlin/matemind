@@ -16,13 +16,15 @@ const machineMetadataSchema = z.object({
     env: z.record(z.string(), z.string()).optional(),
     /** Confirmed checkout path by repository key (host/owner/name); set from the web. */
     repos: z.record(z.string(), z.string()).optional(),
-    fingerprint: z.string().optional()
+    fingerprint: z.string().optional(),
+    /** What it can run, with a login: 'claude,codex,gemini'. */
+    agents: z.string().optional()
 })
 
 export type MachineRole = 'always-on' | 'portable'
 
 /** Fields the runner reports about itself on every start. Everything else (name, role, env) is set from the web. */
-const RUNNER_REPORTED_KEYS = ['host', 'platform', 'happyCliVersion', 'homeDir', 'happyHomeDir', 'happyLibDir', 'fingerprint'] as const
+const RUNNER_REPORTED_KEYS = ['host', 'platform', 'happyCliVersion', 'homeDir', 'happyHomeDir', 'happyLibDir', 'fingerprint', 'agents'] as const
 
 const MACHINE_TIMEOUT_MS = 45_000
 
@@ -65,6 +67,7 @@ export interface Machine {
         role?: MachineRole
         env?: Record<string, string>
         repos?: Record<string, string>
+        agents?: string
     } | null
     metadataVersion: number
     runnerState: unknown | null
@@ -215,7 +218,7 @@ export class MachineCache {
             const homeDir = typeof data.homeDir === 'string' ? data.homeDir : undefined
             const happyHomeDir = typeof data.happyHomeDir === 'string' ? data.happyHomeDir : undefined
             const happyLibDir = typeof data.happyLibDir === 'string' ? data.happyLibDir : undefined
-            return { host, platform, happyCliVersion, displayName, homeDir, happyHomeDir, happyLibDir, role: data.role, env: data.env, repos: data.repos }
+            return { host, platform, happyCliVersion, displayName, homeDir, happyHomeDir, happyLibDir, role: data.role, env: data.env, repos: data.repos, agents: data.agents }
         })()
 
         const storedActiveAt = stored.activeAt ?? stored.createdAt

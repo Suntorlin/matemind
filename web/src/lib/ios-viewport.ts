@@ -26,7 +26,13 @@ function fullScreenHeight(): number {
 
 export function installIOSViewportFit(): void {
     const vv = window.visualViewport
-    if (!isIOSDevice() || !vv) {
+    if (!isIOSDevice()) {
+        return
+    }
+    // iOS zooms in on every field with small text. This stops only that: a pinch still zooms, iOS does not let a page forbid it.
+    const viewport = document.querySelector('meta[name="viewport"]')
+    if (viewport && !/maximum-scale/.test(viewport.getAttribute('content') ?? '')) viewport.setAttribute('content', `${viewport.getAttribute('content')}, maximum-scale=1`)
+    if (!vv) {
         return
     }
 
@@ -34,14 +40,23 @@ export function installIOSViewportFit(): void {
     root.classList.add('ios-vv')
 
     let frame = 0
+    let wasKeyboardOpen = false
     const apply = () => {
         frame = 0
+        // Pinched larger, the visual viewport is a part of the page and no measure for it.
+        if (vv.scale > 1.01) return
         // 100vh does not shrink with the keyboard, so the difference is the keyboard (plus the usual
         // ~top-inset shortfall, well under the threshold).
         const keyboardOpen = fullScreenHeight() - vv.height > KEYBOARD_MIN_PX
         root.style.setProperty('--app-height', `${Math.round(vv.height)}px`)
         root.style.setProperty('--app-top', `${Math.round(vv.offsetTop)}px`)
         root.dataset.keyboard = keyboardOpen ? 'open' : 'closed'
+        // B5: iOS can leave the page panned after the keyboard goes down, so the tab bar sits off the
+        // bottom and drags with the page. Put the page back at the top.
+        if (wasKeyboardOpen && !keyboardOpen && (window.scrollY !== 0 || window.scrollX !== 0)) {
+            window.scrollTo(0, 0)
+        }
+        wasKeyboardOpen = keyboardOpen
     }
     const schedule = () => {
         if (!frame) frame = window.requestAnimationFrame(apply)

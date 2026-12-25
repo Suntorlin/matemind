@@ -2,7 +2,7 @@ import { useContext, type ReactNode } from 'react'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { useIsMobileLayout } from '@/hooks/useIsMobileLayout'
 import { IconButton } from '@/components/ui/IconButton'
-import { InsideDialogContext } from '@/components/ui/dialog'
+import { DIALOG_SURFACE_CLASS, InsideDialogContext } from '@/components/ui/dialog'
 import { CheckIcon, ChevronRightIcon, CloseIcon } from '@/components/mobile/icons'
 import { SwitchTrack } from '@/components/ui/Switch'
 import { useTranslation } from '@/lib/use-translation'
@@ -12,6 +12,7 @@ import { FitLine, FitText } from '@/components/ui/FitText'
 /**
  * Secondary panel shared by both layouts: an iOS-style bottom sheet with a grabber on phones,
  * a panel sliding in from the right edge on desktop (WeChat "chat info"). Content scrolls.
+ * `desktop="dialog"`: a "new" or "settings" form; on desktop it is the same centred dialog as DialogContent (A1).
  */
 export function BottomSheet(props: {
     open: boolean
@@ -26,6 +27,8 @@ export function BottomSheet(props: {
     noAutoFocus?: boolean
     /** Actions pinned under the scrolling content (side panel and phone sheet). */
     footer?: ReactNode
+    /** Desktop look: the side panel (default) or the centred dialog that every "new" / "settings" form uses. */
+    desktop?: 'panel' | 'dialog'
 }) {
     const isMobileLayout = useIsMobileLayout()
     const { t } = useTranslation()
@@ -55,6 +58,43 @@ export function BottomSheet(props: {
                         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-1 pt-4">
                             {props.children}
                         </div>
+                    </DialogPrimitive.Content>
+                </DialogPrimitive.Portal>
+            </DialogPrimitive.Root>
+        )
+    }
+
+    if (!isMobileLayout && props.desktop === 'dialog') {
+        return (
+            <DialogPrimitive.Root open={props.open} onOpenChange={props.onOpenChange}>
+                <DialogPrimitive.Portal>
+                    <DialogPrimitive.Overlay className={cn('fixed inset-0 bg-[var(--scrim)]', layer)} />
+                    <DialogPrimitive.Content
+                        aria-describedby={undefined}
+                        onOpenAutoFocus={props.noAutoFocus ? (event) => event.preventDefault() : undefined}
+                        className={cn(
+                            layer, `fixed left-1/2 top-1/2 flex max-h-[88dvh] w-[calc(100vw-24px)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden ${DIALOG_SURFACE_CLASS} text-[var(--social-fg)] outline-none`,
+                            props.className
+                        )}
+                    >
+                        <InsideDialogContext.Provider value>
+                            <div className="flex shrink-0 items-center gap-2 pb-2 pl-5 pr-3 pt-3">
+                                <DialogPrimitive.Title
+                                    className={props.hideTitle ? 'sr-only' : 'min-w-0 flex-1 text-base font-semibold'}
+                                >
+                                    {props.hideTitle ? props.title : <FitLine text={props.title} />}
+                                </DialogPrimitive.Title>
+                                <DialogPrimitive.Close asChild>
+                                    <IconButton size="sm" label={t('button.close')} className="ml-auto">
+                                        <CloseIcon className="h-[18px] w-[18px]" />
+                                    </IconButton>
+                                </DialogPrimitive.Close>
+                            </div>
+                            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-1">
+                                {props.children}
+                            </div>
+                            {props.footer}
+                        </InsideDialogContext.Provider>
                     </DialogPrimitive.Content>
                 </DialogPrimitive.Portal>
             </DialogPrimitive.Root>
@@ -103,7 +143,7 @@ export function BottomSheet(props: {
                     aria-describedby={undefined}
                     onOpenAutoFocus={props.noAutoFocus ? (event) => event.preventDefault() : undefined}
                     className={cn(
-                        layer, 'animate-sheet-up fixed inset-x-0 bottom-0 mx-auto flex max-h-[88dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-2xl border-t border-[var(--social-border)] bg-[var(--social-surface)] pb-[env(safe-area-inset-bottom)] text-[var(--social-fg)] shadow-[var(--shadow-sheet)] outline-none',
+                        layer, 'animate-sheet-up fixed inset-x-0 bottom-0 mx-auto flex max-h-[88dvh] w-full max-w-xl flex-col overflow-hidden rounded-t-sheet border-t border-[var(--social-border)] bg-[var(--social-surface)] pb-[env(safe-area-inset-bottom)] text-[var(--social-fg)] shadow-[var(--shadow-sheet)] outline-none',
                         props.className
                     )}
                 >
@@ -193,7 +233,7 @@ export function SheetRow(props: {
         </>
     )
 
-    const className = 'flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left [&+&]:border-t [&+&]:border-[var(--social-border)]'
+    const className = 'flex min-h-[52px] w-full items-center gap-3 px-4 py-2 text-left [&+&]:border-t [&+&]:border-[var(--social-divider)]'
 
     if (props.onClick) {
         return (
@@ -231,7 +271,7 @@ export function SheetOption(props: {
             aria-checked={props.selected}
             disabled={props.disabled}
             onClick={props.onSelect}
-            className="social-pressable flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left disabled:opacity-50 [&+&]:border-t [&+&]:border-[var(--social-border)]"
+            className="social-pressable flex min-h-[52px] w-full items-center gap-3 px-4 py-2 text-left disabled:opacity-50 [&+&]:border-t [&+&]:border-[var(--social-divider)]"
         >
             <span className="min-w-0 flex-1">
                 <span className={cn('block text-body', props.selected ? 'font-semibold text-[var(--social-fg)]' : 'text-[var(--social-fg)]')}>
@@ -264,7 +304,7 @@ export function SheetSwitchRow(props: {
             aria-checked={props.checked}
             disabled={props.disabled}
             onClick={() => props.onCheckedChange(!props.checked)}
-            className="social-pressable flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left disabled:opacity-50 [&+&]:border-t [&+&]:border-[var(--social-border)]"
+            className="social-pressable flex min-h-[52px] w-full items-center gap-3 px-4 py-2 text-left disabled:opacity-50 [&+&]:border-t [&+&]:border-[var(--social-divider)]"
         >
             {props.icon ? <SheetRowIcon>{props.icon}</SheetRowIcon> : null}
             <span className="min-w-0 flex-1">

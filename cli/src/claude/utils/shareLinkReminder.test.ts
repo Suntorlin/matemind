@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ClaudeHookEvent } from '@/claude/hooks';
-import { isShortAnswer, shareLinkReminder } from './shareLinkReminder';
+import { hubHasNoPublicShares, isShortAnswer, shareLinkReminder } from './shareLinkReminder';
 
 /** A reply too long to count as a short answer. */
 const LONG = '改好了，测试全过。'.repeat(30);
@@ -52,3 +52,30 @@ describe('short answers', () => {
         expect(isShortAnswer('```sh\nls\n```')).toBe(false)
     })
 })
+
+describe('hubHasNoPublicShares', () => {
+    it('the runner environment says so: no question to the hub', async () => {
+        let asked = 0;
+        expect(await hubHasNoPublicShares('a1', async () => { asked++; return {}; }, { MATEMIND_PUBLIC_SHARES_DISABLED: '1' })).toBe(true);
+        expect(asked).toBe(0);
+    });
+
+    it('else the hub whoami, asked once per session', async () => {
+        let asked = 0;
+        const off = async () => { asked++; return { publicShares: false }; };
+        expect(await hubHasNoPublicShares('a2', off, {})).toBe(true);
+        expect(await hubHasNoPublicShares('a2', off, {})).toBe(true);
+        expect(asked).toBe(1);
+        expect(await hubHasNoPublicShares('a3', async () => ({ publicShares: true }), {})).toBe(false);
+        expect(await hubHasNoPublicShares('a4', async () => ({}), {})).toBe(false); // an older hub: links as before
+    });
+
+    it('a hub that cannot answer keeps the reminder', async () => {
+        expect(await hubHasNoPublicShares('a5', async () => { throw new Error('down'); }, {})).toBe(false);
+    });
+
+    it('with no public links the reminder holds nothing', async () => {
+        const off = await hubHasNoPublicShares('a6', async () => ({ publicShares: false }), {});
+        expect(shareLinkReminder(stop(LONG), true && !off)).toBeUndefined();
+    });
+});

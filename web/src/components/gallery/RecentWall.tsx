@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { ApiClient } from '@/api/client'
-import { CheckIcon, PlusIcon } from '@/components/mobile/icons'
+import { CheckIcon, CloseIcon, PlusIcon } from '@/components/mobile/icons'
+import { ReportFrame } from '@/components/AssistantChat/ReportFrame'
 import { Spinner } from '@/components/Spinner'
 import { Button } from '@/components/ui/button'
 import { Chip } from '@/components/ui/Chip'
 import { EmptyState } from '@/components/ui/EmptyState'
 import { FitText } from '@/components/ui/FitText'
 import { IconButton } from '@/components/ui/IconButton'
+import { useQuery } from '@tanstack/react-query'
 import { useGalleryActions, useGalleryCandidateDays, useGalleryCandidates } from '@/hooks/queries/useGallery'
 import { useTranslation } from '@/lib/use-translation'
 import { cn } from '@/lib/utils'
@@ -18,6 +20,7 @@ import { localDayKey } from './galleryModel'
 const STRIP_DAYS = 60
 
 type Range = { kind: 'today' | 'week' | 'month' | 'all' } | { kind: 'day'; day: string }
+export type RangeKind = 'today' | 'week' | 'month' | 'all'
 const PRESETS = ['today', 'week', 'month', 'all'] as const
 
 function startOfDay(at: number): number {
@@ -127,16 +130,22 @@ function TimeStrip(props: { counts: Map<string, number>; now: number; range: Ran
     )
 }
 
-function Tile(props: { candidate: GalleryCandidate; hung: boolean; onHang: () => void }) {
+function Tile(props: { candidate: GalleryCandidate; hung: boolean; onHang: () => void; onOpen: () => void }) {
     const { t } = useTranslation()
     const { candidate } = props
     const time = new Date(candidate.createdAt)
     return (
         <article className={cn('gallery-work group', props.hung && 'opacity-60')}>
             <div className="relative">
-                <div className="gallery-stage flex aspect-square w-full items-center justify-center p-[10%]">
+                {/* The print opens the report to read, on the wall or not; hanging it is the button over it. */}
+                <button
+                    type="button"
+                    onClick={props.onOpen}
+                    aria-label={t('gallery.read.open', { title: candidate.title })}
+                    className="gallery-stage flex aspect-square w-full cursor-pointer items-center justify-center p-[10%]"
+                >
                     <GalleryCover seed={candidate.reportId} keyStat={candidate.keyStat} className="gallery-print aspect-[4/5] h-full" />
-                </div>
+                </button>
                 {/* A pointer gets a button over the print on hover; a phone a small + in the corner. */}
                 <div className={cn(
                     'absolute inset-x-0 bottom-3 justify-center transition-opacity duration-150 [@media(hover:hover)]:flex hidden',
@@ -163,9 +172,58 @@ function Tile(props: { candidate: GalleryCandidate; hung: boolean; onHang: () =>
                 <div className="gallery-mono text-caption text-[var(--social-fg-subtle)]">
                     {`${String(time.getHours()).padStart(2, '0')}:${String(time.getMinutes()).padStart(2, '0')}`}
                 </div>
-                <FitText kind="title" lines={2} text={candidate.title} className="gallery-serif mt-1 text-footnote text-[var(--social-fg)]" />
+                <button type="button" onClick={props.onOpen} className="block w-full text-left">
+                    <FitText kind="title" lines={2} text={candidate.title} className="gallery-serif mt-1 text-footnote text-[var(--social-fg)]" />
+                </button>
             </div>
         </article>
+    )
+}
+
+/**
+ * Read a report that is not on the wall yet, full screen, with 挂上墙 in its header. It opens through the report's
+ * share link that still works; when every link has expired, it says so (hanging brings the link back).
+ */
+function CandidateReader(props: { api: ApiClient | null; candidate: GalleryCandidate; hung: boolean; onHang: () => void; onClose: () => void }) {
+    const { t } = useTranslation()
+    const { api, candidate } = props
+    const shares = useQuery({
+        queryKey: ['reports', candidate.reportId, 'shares', props.hung],
+        queryFn: async () => (await api!.getReportShares(candidate.reportId)).shares,
+        enabled: Boolean(api)
+    })
+    const token = shares.data?.find((share) => share.active)?.token ?? null
+    useEffect(() => {
+        const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') props.onClose() }
+        window.addEventListener('keydown', onKey)
+        return () => window.removeEventListener('keydown', onKey)
+    }, [props])
+    const hubUrl = (path: string) => api?.hubUrl(path) ?? path
+    return (
+        <div role="dialog" aria-modal="true" aria-label={candidate.title} className="fixed inset-0 z-50 flex flex-col bg-[var(--social-canvas)]">
+            <header className="flex h-14 shrink-0 items-center gap-2 border-b border-[var(--social-border)] px-3 pt-[env(safe-area-inset-top)] lg:h-[72px]">
+                <IconButton label={t('button.close')} onClick={props.onClose}>
+                    <CloseIcon className="h-5 w-5" />
+                </IconButton>
+                <FitText kind="title" lines={1} text={candidate.title} className="min-w-0 flex-1 text-headline text-[var(--social-fg)]" />
+                <Button size="sm" variant={props.hung ? 'ghost' : 'default'} disabled={props.hung} onClick={props.onHang} className="shrink-0">
+                    {props.hung
+                        ? <><CheckIcon className="mr-1 h-4 w-4" />{t('gallery.hung')}</>
+                        : <><PlusIcon className="mr-1 h-4 w-4" />{t('gallery.hang')}</>}
+                </Button>
+            </header>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+                {shares.isLoading ? (
+                    <div className="flex justify-center py-16"><Spinner size="md" label={null} /></div>
+                ) : token ? (
+                    <div className="mx-auto w-full max-w-[960px]">
+                        <ReportFrame key={token} token={token} hubUrl={hubUrl} />
+                    </div>
+                ) : (
+                    <EmptyState title={t('gallery.read.expired')} />
+                )}
+            </div>
+        </div>
     )
 }
 
@@ -174,10 +232,11 @@ function Tile(props: { candidate: GalleryCandidate; hung: boolean; onHang: () =>
  * to look at (today, 7 days, 30 days, all, or one day picked on the strip), then the reports in day sections, newest
  * first, loading more as the reader scrolls. Each one hangs with one button.
  */
-export function RecentWall(props: { api: ApiClient | null; query: string; now: number; initialRange?: 'today' | 'week' | 'month' | 'all' }) {
+export function RecentWall(props: { api: ApiClient | null; query: string; now: number; initialRange?: RangeKind; /** In place of the range chips. */ rangeControl?: (value: string, options: { value: RangeKind; label: string }[], onPick: (kind: RangeKind) => void, dayLabel: string | null) => ReactNode }) {
     const { t, locale } = useTranslation()
     const [range, setRange] = useState<Range>({ kind: props.initialRange ?? 'week' })
     const [hung, setHung] = useState<ReadonlySet<string>>(new Set())
+    const [reading, setReading] = useState<GalleryCandidate | null>(null)
     const bounds = useMemo(() => rangeBounds(range, props.now), [range, props.now])
     const stripSince = addDays(startOfDay(props.now), -(STRIP_DAYS - 1))
     const counts = useGalleryCandidateDays(props.api, props.query, { since: stripSince, until: null }, true)
@@ -215,14 +274,14 @@ export function RecentWall(props: { api: ApiClient | null; query: string; now: n
     return (
         <section>
             <div className="mb-10 grid gap-5 lg:grid-cols-[auto_minmax(0,1fr)] lg:items-end lg:gap-10">
-                <div role="radiogroup" aria-label={t('gallery.recent.range')} className="flex flex-nowrap gap-2 overflow-x-auto">
+                {props.rangeControl ? props.rangeControl(range.kind, PRESETS.map((value) => ({ value, label: t(`gallery.recent.${value}`) })), (kind) => setRange({ kind }), range.kind === 'day' ? shortDay(range.day) : null) : <div role="radiogroup" aria-label={t('gallery.recent.range')} className="flex flex-nowrap gap-2 overflow-x-auto">
                     {PRESETS.map((kind) => (
                         <Chip key={kind} selected={range.kind === kind} role="radio" aria-checked={range.kind === kind} onClick={() => setRange({ kind })} className="shrink-0">
                             {t(`gallery.recent.${kind}`)}
                         </Chip>
                     ))}
                     {range.kind === 'day' ? <Chip selected className="shrink-0">{shortDay(range.day)}</Chip> : null}
-                </div>
+                </div>}
                 <TimeStrip counts={counts} now={props.now} range={range} onPick={(day) => setRange(day ? { kind: 'day', day } : { kind: 'week' })} />
             </div>
 
@@ -245,6 +304,7 @@ export function RecentWall(props: { api: ApiClient | null; query: string; now: n
                                     candidate={candidate}
                                     hung={candidate.inGallery || hung.has(candidate.reportId)}
                                     onHang={() => hang(candidate.reportId)}
+                                    onOpen={() => setReading(candidate)}
                                 />
                             ))}
                         </div>
@@ -254,6 +314,15 @@ export function RecentWall(props: { api: ApiClient | null; query: string; now: n
             <div ref={sentinel} className="flex h-10 items-center justify-center">
                 {loadingMore ? <Spinner size="sm" label={null} /> : null}
             </div>
+            {reading ? (
+                <CandidateReader
+                    api={props.api}
+                    candidate={reading}
+                    hung={reading.inGallery || hung.has(reading.reportId)}
+                    onHang={() => hang(reading.reportId)}
+                    onClose={() => setReading(null)}
+                />
+            ) : null}
         </section>
     )
 }

@@ -166,6 +166,22 @@ Only respond in Chinese.`
         expect(params.effort).toBeUndefined();
     });
 
+    it('passes the GPT-6.3 persistent effort through unchanged', () => {
+        const withMode = buildTurnStartParams({
+            threadId: 'thread-1',
+            message: 'hello',
+            mode: { permissionMode: 'default', model: 'gpt-6.3-astra', effort: 'persistent', collaborationMode: 'code' }
+        });
+        expect(withMode.collaborationMode?.settings?.reasoning_effort).toBe('persistent');
+
+        const plain = buildTurnStartParams({
+            threadId: 'thread-1',
+            message: 'hello',
+            mode: { permissionMode: 'default', model: 'gpt-6.3-astra', effort: 'ultra' }
+        });
+        expect(plain.effort).toBe('ultra');
+    });
+
     it('throws when collaboration mode is set but model is absent', () => {
         expect(() => buildTurnStartParams({
             threadId: 'thread-1',

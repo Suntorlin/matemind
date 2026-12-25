@@ -1,4 +1,6 @@
+import { hubStart } from '@/agent/utils/hubStart';
 import React from 'react';
+import { isEmployeeMainSession } from '@/agent/utils/mainSessionDispatch';
 import { logger } from '@/ui/logger';
 import { buildMatemindMcpBridge } from '@/codex/utils/buildMatemindMcpBridge';
 import { convertAgentMessage } from '@/agent/messageConverter';
@@ -24,6 +26,8 @@ class GeminiRemoteLauncher extends RemoteLauncherBase {
     private displayPermissionMode: PermissionMode | null = null;
     private instructionsSent = false;
     private acpSessionId: string | null = null;
+    /** What the program last complained about: the reason of a prompt that fails. */
+    private lastError: string | null = null;
 
     constructor(session: GeminiSession, opts: { model?: string; hookSettingsPath?: string }) {
         super(process.env.DEBUG ? session.logPath : undefined);
@@ -46,7 +50,6 @@ class GeminiRemoteLauncher extends RemoteLauncherBase {
     protected async runMainLoop(): Promise<void> {
         const session = this.session;
         const messageBuffer = this.messageBuffer;
-        const baseInstructions = buildGeminiSystemPrompt(session.path);
 
         const { server: happyServer, mcpServers } = await buildMatemindMcpBridge(session.client);
         this.happyServer = happyServer;
@@ -67,6 +70,7 @@ class GeminiRemoteLauncher extends RemoteLauncherBase {
 
         backend.onStderrError((error) => {
             logger.debug('[gemini-remote] stderr error', error);
+            this.lastError = error.message;
             session.sendSessionEvent({ type: 'message', message: error.message });
             messageBuffer.addMessage(error.message, 'status');
         });
@@ -83,7 +87,8 @@ class GeminiRemoteLauncher extends RemoteLauncherBase {
         this.permissionHandler = new GeminiPermissionHandler(
             session.client,
             backend,
-            () => session.getPermissionMode() as PermissionMode | undefined
+            () => session.getPermissionMode() as PermissionMode | undefined,
+            isEmployeeMainSession()
         );
         this.applyDisplayMode(session.getPermissionMode() as PermissionMode, runtimeConfig.model);
 
@@ -107,12 +112,15 @@ class GeminiRemoteLauncher extends RemoteLauncherBase {
 
             this.applyDisplayMode(batch.mode.permissionMode, batch.mode.model);
             if (batch.deferUserMessageUntilDequeue) {
-                session.sendUserMessage(batch.message);
+                // The echo carries the group route, so the hub starts the right group task for this turn.
+                session.sendUserMessage(batch.message, batch.mode.routeContext ? { routeContext: batch.mode.routeContext } : undefined);
             }
             messageBuffer.addMessage(batch.message, 'user');
 
             let messageText = batch.message;
-            if (!this.instructionsSent && baseInstructions.trim()) {
+            // The identity from the hub comes with the first message, so it is read here.
+            const baseInstructions = this.instructionsSent ? '' : buildGeminiSystemPrompt(session.path, hubStart.instructions);
+            if (baseInstructions.trim()) {
                 messageText = `${baseInstructions}\n\n${batch.message}`;
                 this.instructionsSent = true;
             }
@@ -121,6 +129,14 @@ class GeminiRemoteLauncher extends RemoteLauncherBase {
                 type: 'text',
                 text: messageText
             }];
+
+            if (backend.modelRefused) {
+                // Answered by another model than the one that was picked, nobody would know.
+                session.sendCodexMessage({ type: 'error', message: `Gemini failed: the '${backend.modelRefused}' model is not available` });
+                messageBuffer.addMessage('Model not available', 'status');
+                if (session.queue.size() === 0 && !this.shouldExit) sendReady();
+                continue;
+            }
 
             session.onThinkingChange(true);
 
@@ -134,7 +150,8 @@ class GeminiRemoteLauncher extends RemoteLauncherBase {
                     && error.message.includes("ACP request 'session/prompt' timed out");
                 const failureMessage = isTimeout
                     ? 'Gemini response timed out and this turn was canceled. Please retry.'
-                    : 'Gemini prompt failed. Check logs for details.';
+                    : `Gemini prompt failed: ${this.lastError ?? (error instanceof Error ? error.message : String(error))}`.slice(0, 600);
+                this.lastError = null;
                 session.sendSessionEvent({
                     type: 'message',
                     message: failureMessage

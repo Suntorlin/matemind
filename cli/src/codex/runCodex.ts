@@ -1,6 +1,8 @@
+import { hubStart } from '@/agent/utils/hubStart';
 import { logger } from '@/ui/logger';
 import { loop, type EnhancedMode, type PermissionMode } from './loop';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
+import { createGroupMessageMerger, isEmployeeMainSession } from '@/agent/utils/mainSessionDispatch';
 import { hashObject } from '@/utils/deterministicJson';
 import { registerKillSessionHandler } from '@/claude/registerKillSessionHandler';
 import type { AgentState } from '@/api/types';
@@ -61,6 +63,9 @@ export async function runCodex(opts: {
 
     setControlledByUser(session, startingMode);
 
+    // The main session of a digital employee only talks and hands out work. Codex has no switch that takes a tool
+    // away, so the session stays in read-only mode: it can read and look things up, but not write or change anything.
+    const employeeMainSession = isEmployeeMainSession();
     const messageQueue = new MessageQueue2<EnhancedMode>((mode) => hashObject({
         permissionMode: mode.permissionMode,
         model: mode.model,
@@ -69,6 +74,10 @@ export async function runCodex(opts: {
         collaborationMode: mode.collaborationMode,
         routeContext: mode.routeContext
     }));
+    if (employeeMainSession) {
+        // Results of clones that queue up while the main session is busy go into one turn, not one turn each.
+        messageQueue.setMerger(createGroupMessageMerger(messageQueue.modeHasher));
+    }
 
     const codexCliOverrides = parseCodexCliOverrides(opts.codexArgs);
     const sessionWrapperRef: { current: CodexSession | null } = { current: null };
@@ -99,7 +108,7 @@ export async function runCodex(opts: {
         return undefined;
     };
 
-    let currentPermissionMode: PermissionMode = opts.permissionMode ?? 'default';
+    let currentPermissionMode: PermissionMode = employeeMainSession ? 'read-only' : opts.permissionMode ?? 'default';
     const currentModel = normalizeConfiguredModel(opts.model ?? sessionInfo.metadata?.model);
     let currentEffort: ReasoningEffort | undefined = opts.effort;
     let currentServiceTier: ServiceTier | undefined = normalizeServiceTier(opts.serviceTier ?? sessionInfo.metadata?.serviceTier);
@@ -261,7 +270,8 @@ export async function runCodex(opts: {
             collaborationMode: getCurrentCollaborationMode(),
             routeContext: message.meta?.routeContext
         };
-        const formattedText = formatMessageWithAttachments(message.content.text, message.content.attachments);
+        const formattedText = hubStart.take(formatMessageWithAttachments(message.content.text, message.content.attachments), message.meta);
+        if (formattedText === null) return;
         messageQueue.push(formattedText, enhancedMode, {
             isolate: Boolean(message.meta?.routeContext) || parseGoal(formattedText).isGoal
         });
@@ -308,7 +318,8 @@ export async function runCodex(opts: {
         if (!normalized || normalized === 'auto') {
             return undefined;
         }
-        if (normalized === 'low' || normalized === 'medium' || normalized === 'high' || normalized === 'xhigh') {
+        if (normalized === 'low' || normalized === 'medium' || normalized === 'high' || normalized === 'xhigh'
+            || normalized === 'max' || normalized === 'ultra' || normalized === 'persistent') {
             return normalized;
         }
         throw new Error('Invalid think effort');
@@ -433,7 +444,7 @@ export async function runCodex(opts: {
             serviceTier?: unknown;
         };
 
-        if (config.permissionMode !== undefined) {
+        if (config.permissionMode !== undefined && !employeeMainSession) {
             currentPermissionMode = resolvePermissionMode(config.permissionMode);
         }
 

@@ -11,6 +11,15 @@ export interface MessageQueueItem<T> {
 }
 
 /**
+ * Merges queued isolated messages into one turn. key gives the merge key of a queued item, or null when the item
+ * must stay alone; items next to each other with the same key go into one turn, and combine builds its text and mode.
+ */
+export type MessageQueueMerger<T> = {
+    key: (item: MessageQueueItem<T>) => string | null;
+    combine: (items: MessageQueueItem<T>[]) => { message: string; mode: T };
+};
+
+/**
  * A mode-aware message queue that stores messages with their modes.
  * Returns consistent batches of messages with the same mode.
  */
@@ -21,6 +30,7 @@ export class MessageQueue2<T> {
     private dequeuePaused = false;
     private onMessageHandler: ((message: string, mode: T) => void) | null = null;
     private nextItemId = 1;
+    private merger: MessageQueueMerger<T> | null = null;
     modeHasher: (mode: T) => string;
 
     constructor(
@@ -30,6 +40,13 @@ export class MessageQueue2<T> {
         this.modeHasher = modeHasher;
         this.onMessageHandler = onMessageHandler;
         logger.debug(`[MessageQueue2] Initialized`);
+    }
+
+    /**
+     * Set the rule that merges queued isolated messages into one turn; null turns merging off.
+     */
+    setMerger(merger: MessageQueueMerger<T> | null): void {
+        this.merger = merger;
     }
 
     /**
@@ -395,8 +412,32 @@ export class MessageQueue2<T> {
         const deferUserMessageUntilDequeue = firstItem.deferUserMessageUntilDequeue;
         const targetModeHash = firstItem.modeHash;
 
-        // If the first message requires isolation, only process it alone
-        if (firstItem.isolate) {
+        // If the first message requires isolation, only process it alone, unless the merger joins it with the
+        // isolated messages queued right after it (for example the results of clones to a busy main session).
+        const mergeKey = firstItem.isolate && this.merger ? this.merger.key(firstItem) : null;
+        if (mergeKey !== null && this.merger) {
+            const items: MessageQueueItem<T>[] = [];
+            while (this.queue.length > 0 &&
+                this.queue[0].isolate &&
+                this.queue[0].deferUserMessageUntilDequeue === deferUserMessageUntilDequeue &&
+                this.merger.key(this.queue[0]) === mergeKey) {
+                items.push(this.queue.shift()!);
+            }
+            if (items.length > 1) {
+                const combined = this.merger.combine(items);
+                const hash = this.modeHasher(combined.mode);
+                logger.debug(`[MessageQueue2] Merged ${items.length} isolated messages with merge key: ${mergeKey}`);
+                return {
+                    message: combined.message,
+                    mode: combined.mode,
+                    hash,
+                    isolate: true,
+                    deferUserMessageUntilDequeue
+                };
+            }
+            sameModeMessages.push(items[0].message);
+            logger.debug(`[MessageQueue2] Collected isolated message with mode hash: ${targetModeHash}`);
+        } else if (firstItem.isolate) {
             const item = this.queue.shift()!;
             sameModeMessages.push(item.message);
             logger.debug(`[MessageQueue2] Collected isolated message with mode hash: ${targetModeHash}`);

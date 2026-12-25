@@ -1,8 +1,8 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { localDayKey } from '@/components/gallery/galleryModel'
 import type { ApiClient } from '@/api/client'
-import type { GalleryCandidate, GalleryEntryInput, GalleryItem, GalleryResponse } from '@/types/api'
+import type { GalleryCandidate, GalleryEntryInput, GalleryItem, GalleryResponse, Handbook } from '@/types/api'
 import { queryKeys } from '@/lib/query-keys'
 
 /** Every work in the gallery, on show or expired. */
@@ -20,6 +20,45 @@ export function useGallery(api: ApiClient | null) {
         isLoading,
         error: error ? (error instanceof Error ? error.message : 'Failed to load the gallery') : null
     }
+}
+
+function useHandbooks(api: ApiClient | null): Handbook[] {
+    const { data } = useQuery({
+        queryKey: queryKeys.handbooks,
+        queryFn: async () => {
+            if (!api) throw new Error('No API client')
+            return await api.getHandbooks()
+        },
+        enabled: Boolean(api)
+    })
+    return data?.handbooks ?? []
+}
+
+/** The handbook of one employee; null while it is not there (or not read yet). */
+export function useHandbook(api: ApiClient | null, employeeId: string): Handbook | null {
+    return useHandbooks(api).find((h) => h.employeeId === employeeId) ?? null
+}
+
+/** Is this report a handbook? */
+export function useIsHandbook(api: ApiClient | null, reportId: string): boolean {
+    return useHandbooks(api).some((h) => h.reportId === reportId)
+}
+
+/**
+ * The user opens a handbook: the hub starts its time again. False until the hub answered (or could not), because the
+ * links of a handbook that ran out open only after that. on = false (any other report) is ready at once.
+ */
+export function useKeepHandbook(api: ApiClient | null, reportId: string, on: boolean): boolean {
+    const client = useQueryClient(), [kept, setKept] = useState<string | null>(null)
+    useEffect(() => {
+        if (!api || !on) return
+        let gone = false
+        api.openHandbook(reportId).then(({ item }) => {
+            if (item) client.setQueryData<GalleryResponse>(queryKeys.gallery, (now) => now && { items: now.items.map((x) => (x.reportId === reportId ? item : x)) })
+        }, () => { /* the page opens as it can */ }).finally(() => { if (!gone) setKept(reportId) })
+        return () => { gone = true }
+    }, [api, client, on, reportId])
+    return !on || kept === reportId
 }
 
 const CANDIDATE_PAGE = 48

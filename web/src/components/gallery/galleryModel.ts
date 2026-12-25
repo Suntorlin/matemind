@@ -14,8 +14,9 @@ export const FADE_DAYS = 7
  */
 export type GalleryPhase = 'starred' | 'forever' | 'showing' | 'ending' | 'expired'
 
-export function phaseOf(item: Pick<GalleryItem, 'expiresAt' | 'starredAt'>, now: number): GalleryPhase {
-    if (item.starredAt !== null) return 'starred'
+export function phaseOf(item: Pick<GalleryItem, 'expiresAt' | 'starredAt' | 'handbook'>, now: number): GalleryPhase {
+    // A star does not hold the time of a handbook: the user opening it does.
+    if (item.starredAt !== null && !item.handbook) return 'starred'
     if (item.expiresAt === null) return 'forever'
     if (item.expiresAt <= now) return 'expired'
     return item.expiresAt - now <= FADE_DAYS * DAY_MS ? 'ending' : 'showing'
@@ -25,16 +26,37 @@ export function isOnShow(phase: GalleryPhase): boolean {
     return phase !== 'expired'
 }
 
+/** The clock of the page may be minutes behind that of the server, and 7 days must not read as 8. */
+const CLOCK_MS = 10 * 60_000
+
 /** Whole days left, rounded up: a work with 2 hours left has 1 day left. */
 export function daysLeft(expiresAt: number, now: number): number {
-    return Math.max(0, Math.ceil((expiresAt - now) / DAY_MS))
+    return expiresAt <= now ? 0 : Math.max(1, Math.ceil((expiresAt - now - CLOCK_MS) / DAY_MS))
+}
+
+const STATUS: [RegExp, string][] = [
+    [/^(done|completed?|final|success|accepted|approved|passed|verified|closed|merged)$/, '完成'],
+    [/^(published|live|deployed|shipped|released|delivered|sent)$/, '已发布'],
+    [/review/, '待看'],
+    [/^(needs|awaiting|waiting|await)\b|^(decide|decision)$/, '等你定'],
+    [/^(draft|proposal|prototype|planned)$/, '草稿'], [/^(in progress|deploying|observing|ci running|pr open)$/, '进行中'],
+    [/^(open|pending)$/, '没做完'], [/^failed$/, '没做成'], [/^blocked$/, '卡住'], [/^(stopped|paused)$/, '停下了'], [/^(superseded|withdrawn|skipped)$/, '已被替换'], [/^ready\b/, '准备好了'],
+]
+
+/** What an employee wrote as the status of a report, in Chinese. A code nobody knows is left out (null), never shown. */
+export function statusWord(status: string | null | undefined): string | null {
+    const s = status?.trim() ?? ''
+    if (/[\u4e00-\u9fff]/.test(s)) return s
+    return STATUS.find(([re]) => re.test(s.toLowerCase().replace(/[-_]+/g, ' ')))?.[1] ?? null
 }
 
 /**
  * How alive a work looks, 0-1: 1 while it has more than FADE_DAYS left, then down to 0.45 on its last day; 0 once
  * it has expired. The wall maps it to colour and opacity, so a work fades out instead of vanishing.
  */
-export function vitalityOf(item: Pick<GalleryItem, 'expiresAt' | 'starredAt'>, now: number): number {
+export function vitalityOf(item: Pick<GalleryItem, 'expiresAt' | 'starredAt' | 'handbook'>, now: number): number {
+    // A handbook does not fade: its time is that of its links, and opening it starts it again.
+    if (item.handbook) return 1
     const phase = phaseOf(item, now)
     if (phase === 'expired') return 0
     if (phase !== 'ending' || item.expiresAt === null) return 1

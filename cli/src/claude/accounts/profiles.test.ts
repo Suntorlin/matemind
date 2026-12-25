@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { accountEnvironment, verifyAccount } from './profiles';
+import { accountEnvironment, OAUTH_TOKEN_FILE, readAccountOAuthToken, verifyAccount } from './profiles';
 
 const profile = { id: 'work', email: 'work@example.com', configDir: '/tmp/matemind-accounts/work', trustGroup: 'personal' };
 
@@ -12,6 +12,25 @@ describe('managed Claude account environment', () => {
         expect(env.ANTHROPIC_API_KEY).toBeUndefined();
         expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
         expect(env.CLAUDE_CONFIG_DIR).toBe('/tmp/matemind-accounts/work');
+    });
+});
+
+describe('long-lived token of a managed account', () => {
+    let dir: string;
+    beforeEach(async () => { dir = await mkdtemp(join(tmpdir(), 'matemind-token-test-')); });
+    afterEach(async () => { await rm(dir, { recursive: true, force: true }); });
+
+    it('passes the token file of the account dir to the child, not a token from the parent', async () => {
+        const own = { ...profile, configDir: join(dir, 'work') };
+        await mkdir(own.configDir);
+        expect(accountEnvironment({ CLAUDE_CODE_OAUTH_TOKEN: 'parent' }, own).CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+        await writeFile(join(own.configDir, OAUTH_TOKEN_FILE), 'sk-ant-oat01-abc\n');
+        expect(accountEnvironment({ CLAUDE_CODE_OAUTH_TOKEN: 'parent' }, own).CLAUDE_CODE_OAUTH_TOKEN).toBe('sk-ant-oat01-abc');
+    });
+    it('ignores a file that does not hold a Claude OAuth token', async () => {
+        await writeFile(join(dir, OAUTH_TOKEN_FILE), 'not a token');
+        expect(readAccountOAuthToken(dir)).toBeNull();
+        expect(readAccountOAuthToken(undefined)).toBeNull();
     });
 });
 
@@ -35,6 +54,11 @@ describe('managed Claude account identity check', () => {
     it('accepts the configured identity and blocks any other', async () => {
         await expect(verifyAccount(await fakeClaude('{"loggedIn":true,"email":"Work@Example.com","authMethod":"claude.ai"}', 0), dir, {}, profile)).resolves.toBeUndefined();
         await expect(verifyAccount(await fakeClaude('{"loggedIn":true,"email":"other@example.com","authMethod":"claude.ai"}', 0), dir, {}, profile)).rejects.toThrow('已阻止启动');
+    });
+    it('accepts a long-lived token, which has no email, only when the token came from the account', async () => {
+        const claude = await fakeClaude('{"loggedIn":true,"authMethod":"oauth_token"}', 0);
+        await expect(verifyAccount(claude, dir, { CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-abc' }, profile)).resolves.toBeUndefined();
+        await expect(verifyAccount(claude, dir, {}, profile)).rejects.toThrow('已阻止启动');
     });
     it('keeps the generic failure when the check itself cannot run', async () => {
         await expect(verifyAccount(await fakeClaude('', 1), dir, {}, profile)).rejects.toThrow('账号身份检查失败');

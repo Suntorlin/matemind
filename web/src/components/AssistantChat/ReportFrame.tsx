@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { openReportImage, readReportImageMessage } from './ReportImageViewer'
 
 export function currentTheme(): 'dark' | 'light' {
     return document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light'
 }
 
-/** Sizes a report frame to the page inside it: the page posts its height (report kit, embed mode). */
+/** Sizes a report frame to the page inside it: the page posts its height (report kit, embed mode). Also opens the images it posts. */
 export function useFrameHeight(frameRef: React.RefObject<HTMLIFrameElement | null>): number {
     const [height, setHeight] = useState(480)
     useEffect(() => {
@@ -12,6 +13,9 @@ export function useFrameHeight(frameRef: React.RefObject<HTMLIFrameElement | nul
             if (!frameRef.current || event.source !== frameRef.current.contentWindow) return
             const data = event.data as { type?: string; h?: number } | null
             if (data?.type === 'matemind-report-height' && typeof data.h === 'number' && data.h > 0) setHeight(Math.ceil(data.h))
+            // A clicked image: the app shows it over the visible screen, not in the middle of the tall frame.
+            const image = readReportImageMessage(event.data)
+            if (image) openReportImage(image)
         }
         window.addEventListener('message', onMessage)
         return () => window.removeEventListener('message', onMessage)

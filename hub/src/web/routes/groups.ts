@@ -295,23 +295,6 @@ export function createGroupsRoutes(getSyncEngine: () => SyncEngine | null): Hono
         }
     })
 
-    app.get('/groups/:id/tasks', (c) => {
-        const engine = requireSyncEngine(c, getSyncEngine)
-        if (engine instanceof Response) {
-            return engine
-        }
-
-        const parsed = querySchema.safeParse(c.req.query())
-        const limit = parsed.success ? (parsed.data.limit ?? 100) : 100
-
-        try {
-            const tasks = engine.getGroupTasks(c.req.param('id'), c.get('namespace'), limit)
-            return c.json({ tasks })
-        } catch (error) {
-            return toErrorResponse(c, error)
-        }
-    })
-
     app.post('/groups/:id/messages', async (c) => {
         const engine = requireSyncEngine(c, getSyncEngine)
         if (engine instanceof Response) {
@@ -429,45 +412,6 @@ export function createGroupsRoutes(getSyncEngine: () => SyncEngine | null): Hono
                 command: parsed.data.command
             })
             return c.json(result)
-        } catch (error) {
-            return toErrorResponse(c, error)
-        }
-    })
-
-    app.post('/groups/:id/tasks/:taskId/claim', (c) => {
-        const engine = requireSyncEngine(c, getSyncEngine)
-        if (engine instanceof Response) {
-            return engine
-        }
-        try {
-            const task = engine.claimGroupTask(c.req.param('id'), c.req.param('taskId'), c.get('namespace'))
-            return c.json({ task })
-        } catch (error) {
-            return toErrorResponse(c, error)
-        }
-    })
-
-    app.post('/groups/:id/tasks/:taskId/done', (c) => {
-        const engine = requireSyncEngine(c, getSyncEngine)
-        if (engine instanceof Response) {
-            return engine
-        }
-        try {
-            const task = engine.doneGroupTask(c.req.param('id'), c.req.param('taskId'), c.get('namespace'))
-            return c.json({ task })
-        } catch (error) {
-            return toErrorResponse(c, error)
-        }
-    })
-
-    app.post('/groups/:id/tasks/:taskId/cancel', (c) => {
-        const engine = requireSyncEngine(c, getSyncEngine)
-        if (engine instanceof Response) {
-            return engine
-        }
-        try {
-            const task = engine.cancelGroupTask(c.req.param('id'), c.req.param('taskId'), c.get('namespace'))
-            return c.json({ task })
         } catch (error) {
             return toErrorResponse(c, error)
         }

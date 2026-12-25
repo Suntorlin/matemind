@@ -94,6 +94,103 @@ describe('SyncEngine.resumeSession settings', () => {
         expect(rpcCalls[1]![11]).toBeUndefined()
     })
 
+    it('wakes a session whose login expired on a logged-in account, keeps it pinned, and says so in its timeline', async () => {
+        const { engine, store, rpcCalls, internals, spawnedSessionId } = createHarness()
+        const session = store.sessions.getOrCreateSession(
+            'expired-session',
+            {
+                path: '/repo', host: 'dev', machineId: 'machine-1', flavor: 'claude', claudeSessionId: 'native-id',
+                claudeAccount: { id: 'account-a', email: 'a@example.com', automatic: false, status: 'active', updatedAt: 1 }
+            },
+            null,
+            'default'
+        )
+        spawnedSessionId.value = session.id
+        internals.waitForSessionActive = async () => true
+        const checked: string[] = []
+        ;(internals.rpcGateway as { claudeAccounts: (...args: unknown[]) => Promise<unknown> }).claudeAccounts = async (_machine, operation, payload) => {
+            if (operation === 'get') {
+                return { pool: { initialAccount: 'account-a', autoSwitch: false, profiles: [
+                    { id: 'account-a', email: 'a@example.com', trustGroup: 'personal', enabled: true },
+                    { id: 'account-c', email: 'c@example.com', trustGroup: 'work', enabled: true },
+                    { id: 'account-b', email: 'b@example.com', trustGroup: 'personal', enabled: true }
+                ] } }
+            }
+            const id = (payload as { id: string }).id
+            checked.push(id)
+            return id === 'account-a'
+                ? { error: '账号 a@example.com 尚未在隔离目录登录，请先执行 claude auth login' }
+                : { email: `${id.slice(-1)}@example.com`, checkedAt: 1 }
+        }
+
+        const result = await engine.resumeSession(session.id, 'default')
+
+        expect(result.type).toBe('success')
+        // The other trust group is never tried.
+        expect(checked).toEqual(['account-a', 'account-b'])
+        expect(rpcCalls[0]![10]).toEqual({ accountId: 'account-b', automatic: false })
+        // The transcript is read from the old account.
+        expect(rpcCalls[0]![11]).toBe('account-a')
+        const notes = store.messages.getMessages(session.id, 10).map((m) => JSON.stringify(m.content))
+        expect(notes.some((n) => n.includes('原账号 a@example.com 已失效，已换到 b@example.com'))).toBe(true)
+    })
+
+    it('wakes a session on its own account when the login check cannot run', async () => {
+        const { engine, store, rpcCalls, internals, spawnedSessionId } = createHarness()
+        const session = store.sessions.getOrCreateSession(
+            'unchecked-session',
+            {
+                path: '/repo', host: 'dev', machineId: 'machine-1', flavor: 'claude', claudeSessionId: 'native-id',
+                claudeAccount: { id: 'account-a', email: 'a@example.com', automatic: true, status: 'active', updatedAt: 1 }
+            },
+            null,
+            'default'
+        )
+        spawnedSessionId.value = session.id
+        internals.waitForSessionActive = async () => true
+        ;(internals.rpcGateway as { claudeAccounts: (...args: unknown[]) => Promise<unknown> }).claudeAccounts = async () => ({ error: '无法确认 Claude 登录状态' })
+
+        await engine.resumeSession(session.id, 'default')
+
+        expect(rpcCalls[0]![10]).toEqual({ accountId: 'account-a', automatic: true })
+        expect(store.messages.getMessages(session.id, 10)).toHaveLength(0)
+    })
+
+    it('wakes a Codex session with the max, ultra or persistent effort it was started with', async () => {
+        for (const effort of ['max', 'ultra', 'persistent']) {
+            const { engine, store, rpcCalls, internals, spawnedSessionId } = createHarness()
+            const session = store.sessions.getOrCreateSession(
+                `codex-${effort}`,
+                { path: '/repo', host: 'dev', machineId: 'machine-1', flavor: 'codex', model: 'gpt-6.3-astra', thinkEffort: effort },
+                null,
+                'default'
+            )
+            spawnedSessionId.value = session.id
+            internals.waitForSessionActive = async () => true
+
+            await engine.resumeSession(session.id, 'default')
+
+            expect(rpcCalls[0]![3]).toBe('gpt-6.3-astra')
+            expect(rpcCalls[0]![4]).toBe(effort)
+        }
+    })
+
+    it('drops a Codex-only effort when it wakes a Claude session', async () => {
+        const { engine, store, rpcCalls, internals, spawnedSessionId } = createHarness()
+        const session = store.sessions.getOrCreateSession(
+            'claude-persistent',
+            { path: '/repo', host: 'dev', machineId: 'machine-1', flavor: 'claude', thinkEffort: 'persistent' },
+            null,
+            'default'
+        )
+        spawnedSessionId.value = session.id
+        internals.waitForSessionActive = async () => true
+
+        await engine.resumeSession(session.id, 'default')
+
+        expect(rpcCalls[0]![4]).toBeUndefined()
+    })
+
     it('does not turn YOLO on for a session that was not in YOLO', async () => {
         const { engine, store, rpcCalls, internals, spawnedSessionId } = createHarness()
         const session = store.sessions.getOrCreateSession(

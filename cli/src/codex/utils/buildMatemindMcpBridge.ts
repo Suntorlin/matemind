@@ -6,7 +6,7 @@
  */
 
 import { startHappyServer } from '@/claude/utils/startHappyServer';
-import { getHappyCliCommand } from '@/utils/spawnHappyCLI';
+import { getHappyCliCommandAnywhere } from '@/utils/spawnHappyCLI';
 import type { ApiSessionClient } from '@/api/apiSession';
 
 /**
@@ -44,7 +44,7 @@ export interface MatemindMcpBridge {
  */
 export async function buildMatemindMcpBridge(client: ApiSessionClient): Promise<MatemindMcpBridge> {
     const happyServer = await startHappyServer(client);
-    const bridgeCommand = getHappyCliCommand(['mcp', '--url', happyServer.url]);
+    const bridgeCommand = getHappyCliCommandAnywhere(['mcp', '--url', happyServer.url]);
 
     return {
         server: {

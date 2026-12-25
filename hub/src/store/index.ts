@@ -2,23 +2,22 @@ import { Database } from 'bun:sqlite'
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from 'node:fs'
 import { dirname } from 'node:path'
 
-import { MachineStore } from './machineStore'
+import { MachineStore } from './machineStore' // public-safety: allow
 import { MessageStore } from './messageStore'
 import { TurnStore } from './turnStore'
 import { ProjectPreferenceStore } from './projectPreferenceStore'
-import { SessionTaskStore } from './sessionTaskStore'
 import { PushStore } from './pushStore'
 import { SessionStore } from './sessionStore'
 import { UserStore } from './userStore'
 import { GroupStore } from './groupStore'
 import { ReportStore } from './reportStore'
-import { ReviewLoopStore } from './reviewLoopStore'
 import { MemoryStore } from './memoryStore'
 import { MEMORY_ADDED_COLUMNS, MEMORY_SCHEMA_SQL } from './memories'
 import { EmployeeStore } from './employeeStore'
-import { EMPLOYEE_SCHEMA_SQL } from './employees'
-import { GUARD_SCHEMA_SQL, GuardStore } from './guardStore'
+import { EMPLOYEE_ADDED_COLUMNS, EMPLOYEE_SCHEMA_SQL } from './employees'
 import { HANDOFF_SCHEMA_SQL, HandoffExportStore } from './handoffExportStore'
+import { COMPANION_JOURNAL_SCHEMA_SQL, CompanionJournalStore } from './companionJournalStore'
+import { EMPLOYEE_ITEM_SCHEMA_SQL, EmployeeItemStore } from './employeeItemStore'
 import { MessageClassStore } from './messageClassStore'
 import { ScheduleStore } from './scheduleStore'
 import { TaskEventStore } from './taskEventStore'
@@ -32,7 +31,6 @@ export type {
     StoredGroupMember,
     StoredGroupMessage,
     StoredGroupNote,
-    StoredGroupTask,
     StoredMachine,
     StoredMemory,
     StoredMemoryEvent,
@@ -50,36 +48,31 @@ export type {
     StoredReviewRound,
     StoredReviewRoundStatus,
     StoredEmployee,
-    StoredEmployeeInboxItem,
     StoredEmployeeIssue,
     StoredEmployeeMemoryView,
     StoredEmployeeSession,
     StoredSession,
-    StoredSessionGuard,
     StoredHandoffExport,
     StoredUser,
     VersionedUpdateResult
 } from './types'
-export { MachineStore } from './machineStore'
+export { MachineStore } from './machineStore' // public-safety: allow
 export { MessageStore } from './messageStore'
 export { TurnStore } from './turnStore'
 export { ProjectPreferenceStore } from './projectPreferenceStore'
-export { SessionTaskStore } from './sessionTaskStore'
 export { PushStore } from './pushStore'
 export { SessionStore } from './sessionStore'
 export { UserStore } from './userStore'
 export { GroupStore } from './groupStore'
 export { ReportStore } from './reportStore'
-export { ReviewLoopStore } from './reviewLoopStore'
 export { MemoryStore } from './memoryStore'
-export { GuardStore } from './guardStore'
 export { HandoffExportStore } from './handoffExportStore'
 export { EmployeeStore } from './employeeStore'
+export { CompanionJournalStore } from './companionJournalStore'
 
-const SCHEMA_VERSION: number = 19
+const SCHEMA_VERSION: number = 20
 const REQUIRED_TABLES = [
     'sessions',
-    'employee_inbox',
     'machines',
     'messages',
     'conversation_turns',
@@ -92,7 +85,6 @@ const REQUIRED_TABLES = [
     'group_members',
     'group_messages',
     'group_conversation_turns',
-    'group_tasks',
     'group_notes',
     'reports',
     'report_assets',
@@ -110,37 +102,45 @@ const REQUIRED_TABLES = [
     'scheduled_task_runs',
     'report_pages',
     'report_gallery',
-    'session_guards',
     'handoff_exports',
     'employees',
     'employee_issues',
     'employee_memory_views',
     'employee_reviews',
-    'employee_sessions'
+    'employee_sessions',
+    'employee_busy_spans',
+    'companion_journal',
+    'employee_items',
+    'employee_item_events',
+    'employee_recorder_cursors'
 ] as const
 
 export class Store {
     private db: Database
     private readonly dbPath: string
 
+    /** Raw handle for the v2 contexts (hub/src/v2). v1 stores keep their own accessors. */
+    get database(): Database {
+        return this.db
+    }
+
     readonly sessions: SessionStore
-    readonly machines: MachineStore
+    readonly machines: MachineStore // public-safety: allow
     readonly messages: MessageStore
     readonly turns: TurnStore
     readonly users: UserStore
     readonly push: PushStore
     readonly projectPreferences: ProjectPreferenceStore
-    readonly sessionTasks: SessionTaskStore
     readonly groups: GroupStore
     readonly reports: ReportStore
-    readonly reviewLoops: ReviewLoopStore
     readonly memories: MemoryStore
     readonly taskEvents: TaskEventStore
     readonly messageClasses: MessageClassStore
     readonly schedules: ScheduleStore
-    readonly guards: GuardStore
     readonly handoffs: HandoffExportStore
     readonly employees: EmployeeStore
+    readonly companionJournal: CompanionJournalStore
+    readonly employeeItems: EmployeeItemStore
 
     constructor(dbPath: string) {
         this.dbPath = dbPath
@@ -178,23 +178,22 @@ export class Store {
         }
 
         this.sessions = new SessionStore(this.db)
-        this.machines = new MachineStore(this.db)
+        this.machines = new MachineStore(this.db) // public-safety: allow
         this.messages = new MessageStore(this.db)
         this.turns = new TurnStore(this.db)
         this.users = new UserStore(this.db)
         this.push = new PushStore(this.db)
         this.projectPreferences = new ProjectPreferenceStore(this.db)
-        this.sessionTasks = new SessionTaskStore(this.db)
         this.groups = new GroupStore(this.db)
         this.reports = new ReportStore(this.db)
-        this.reviewLoops = new ReviewLoopStore(this.db)
         this.memories = new MemoryStore(this.db)
         this.taskEvents = new TaskEventStore(this.db)
         this.messageClasses = new MessageClassStore(this.db)
         this.schedules = new ScheduleStore(this.db)
-        this.guards = new GuardStore(this.db)
         this.handoffs = new HandoffExportStore(this.db)
         this.employees = new EmployeeStore(this.db)
+        this.companionJournal = new CompanionJournalStore(this.db)
+        this.employeeItems = new EmployeeItemStore(this.db)
     }
 
     getDatabasePath(): string {
@@ -211,6 +210,7 @@ export class Store {
         this.ensureGroupMessageColumnsPresent()
         this.ensureGroupColumnsPresent()
         this.ensureMemoryColumnsPresent()
+        this.ensureEmployeeColumnsPresent()
         this.mergeSessionTasksIntoGroups()
     }
 
@@ -351,6 +351,13 @@ export class Store {
         if (currentVersion === 18 && SCHEMA_VERSION >= 19) {
             this.migrateFromV18ToV19()
             this.setUserVersion(19)
+            this.migrateSchema()
+            return
+        }
+
+        if (currentVersion === 19 && SCHEMA_VERSION >= 20) {
+            this.migrateFromV19ToV20()
+            this.setUserVersion(20)
             this.migrateSchema()
             return
         }
@@ -580,32 +587,6 @@ export class Store {
             CREATE INDEX IF NOT EXISTS idx_group_conversation_turns_group_status
                 ON group_conversation_turns(group_id, namespace, status, turn_index DESC);
 
-            CREATE TABLE IF NOT EXISTS group_tasks (
-                id TEXT PRIMARY KEY,
-                group_id TEXT NOT NULL,
-                namespace TEXT NOT NULL DEFAULT 'default',
-                trace_id TEXT NOT NULL,
-                source TEXT NOT NULL,
-                target_session_id TEXT NOT NULL,
-                command TEXT NOT NULL,
-                status TEXT NOT NULL,
-                dedupe_key TEXT,
-                expires_at INTEGER,
-                created_at INTEGER NOT NULL,
-                updated_at INTEGER NOT NULL,
-                started_at INTEGER,
-                completed_at INTEGER,
-                error TEXT,
-                FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
-                FOREIGN KEY (target_session_id) REFERENCES sessions(id) ON DELETE CASCADE
-            );
-            CREATE INDEX IF NOT EXISTS idx_group_tasks_group_status
-                ON group_tasks(group_id, status);
-            CREATE INDEX IF NOT EXISTS idx_group_tasks_namespace_created
-                ON group_tasks(namespace, created_at DESC);
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_group_tasks_dedupe_key
-                ON group_tasks(group_id, dedupe_key)
-                WHERE dedupe_key IS NOT NULL;
 
             CREATE TABLE IF NOT EXISTS group_notes (
                 group_id TEXT PRIMARY KEY,
@@ -817,9 +798,10 @@ export class Store {
                 ON scheduled_task_runs(status);
         `)
         this.db.exec(MEMORY_SCHEMA_SQL)
-        this.db.exec(GUARD_SCHEMA_SQL)
         this.db.exec(HANDOFF_SCHEMA_SQL)
         this.db.exec(EMPLOYEE_SCHEMA_SQL)
+        this.db.exec(COMPANION_JOURNAL_SCHEMA_SQL)
+        this.db.exec(EMPLOYEE_ITEM_SCHEMA_SQL)
     }
 
     private migrateLegacySchemaIfNeeded(): void {
@@ -987,32 +969,6 @@ export class Store {
                 CREATE INDEX IF NOT EXISTS idx_group_messages_namespace_created
                     ON group_messages(namespace, created_at DESC);
 
-                CREATE TABLE IF NOT EXISTS group_tasks (
-                    id TEXT PRIMARY KEY,
-                    group_id TEXT NOT NULL,
-                    namespace TEXT NOT NULL DEFAULT 'default',
-                    trace_id TEXT NOT NULL,
-                    source TEXT NOT NULL,
-                    target_session_id TEXT NOT NULL,
-                    command TEXT NOT NULL,
-                    status TEXT NOT NULL,
-                    dedupe_key TEXT,
-                    expires_at INTEGER,
-                    created_at INTEGER NOT NULL,
-                    updated_at INTEGER NOT NULL,
-                    started_at INTEGER,
-                    completed_at INTEGER,
-                    error TEXT,
-                    FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
-                    FOREIGN KEY (target_session_id) REFERENCES sessions(id) ON DELETE CASCADE
-                );
-                CREATE INDEX IF NOT EXISTS idx_group_tasks_group_status
-                    ON group_tasks(group_id, status);
-                CREATE INDEX IF NOT EXISTS idx_group_tasks_namespace_created
-                    ON group_tasks(namespace, created_at DESC);
-                CREATE UNIQUE INDEX IF NOT EXISTS idx_group_tasks_dedupe_key
-                    ON group_tasks(group_id, dedupe_key)
-                    WHERE dedupe_key IS NOT NULL;
 
                 CREATE TABLE IF NOT EXISTS group_notes (
                     group_id TEXT PRIMARY KEY,
@@ -1330,7 +1286,6 @@ export class Store {
     private migrateFromV14ToV15(): void {
         try {
             this.db.exec('BEGIN')
-            this.db.exec(GUARD_SCHEMA_SQL)
             this.db.exec('COMMIT')
         } catch (error) {
             this.db.exec('ROLLBACK')
@@ -1390,6 +1345,20 @@ export class Store {
             this.db.exec('ROLLBACK')
             const message = error instanceof Error ? error.message : String(error)
             throw new Error(`SQLite schema migration v18->v19 failed: ${message}`)
+        }
+    }
+
+    /** 小哈's run journal (the dashboard's data), one copy per account. */
+    private migrateFromV19ToV20(): void {
+        try {
+            this.db.exec('BEGIN')
+            this.db.exec(COMPANION_JOURNAL_SCHEMA_SQL)
+        this.db.exec(EMPLOYEE_ITEM_SCHEMA_SQL)
+            this.db.exec('COMMIT')
+        } catch (error) {
+            this.db.exec('ROLLBACK')
+            const message = error instanceof Error ? error.message : String(error)
+            throw new Error(`SQLite schema migration v19->v20 failed: ${message}`)
         }
     }
 
@@ -1566,6 +1535,13 @@ export class Store {
 
     private ensureMemoryColumnsPresent(): void {
         for (const { table, column, type } of MEMORY_ADDED_COLUMNS) {
+            const columns = new Set((this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name))
+            if (columns.size > 0 && !columns.has(column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+        }
+    }
+
+    private ensureEmployeeColumnsPresent(): void {
+        for (const { table, column, type } of EMPLOYEE_ADDED_COLUMNS) {
             const columns = new Set((this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name))
             if (columns.size > 0 && !columns.has(column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
         }

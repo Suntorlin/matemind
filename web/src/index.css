@@ -1,15 +1,32 @@
 @import "tailwindcss";
 @config "../tailwind.config.ts";
 
+/* A7: no md radius tier; Spaces has no 6px tier (use rounded-chip). */
+@theme {
+    --radius-md: initial;
+}
+
 :root {
+  /* Room the 小哈 orb needs under the last row of a scroll area: orb 52 + gap 12 (companion/orbPosition.ts). */
+  --orb-clearance: 64px;
+  /* Spaces §8 motion tokens (spaces-design-system/tokens.css). */
+  --dur-exit: 200ms;
+  --dur-state: 250ms;
+  --dur-enter: 450ms;
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --ease-in: cubic-bezier(.4, 0, 1, 1);
+  --ease-in-out: cubic-bezier(.45, 0, .25, 1);
     /*
      * Design tokens. --social-* is the single source of truth (zinc monochrome, Instagram-style).
      * --app-badge-*, --app-code-*, --app-diff-*, --app-git-* are domain tokens.
-     * Radius scale (use only these): full = pills / avatars / bars, 2xl = cards / panels / sheets,
-     * xl = inputs / rows, md = small tags. Type scale: 12 / 13 / 15 / 16 px, weights 400 + 600.
+     * Radius scale (Spaces tiers, tailwind.config.ts): chip 8, control 12 (= xl), tile 16 (= 2xl),
+     * card 24 (= 3xl), container 28, full; phone bottom sheets use sheet (--radius-sheet). Type scale: 12 / 13 / 15 / 16 px, weights 400 + 600.
      * Touch targets >= 44px (use --touch-min), text inputs >= 16px on phones.
      */
     --touch-min: 44px;
+    /* Phone bottom sheets (Spaces): max(33.6px, screen corner radius - 8px). The web cannot read the screen
+       corner radius, so --device-corner-radius is unset and this is 33.6px; a native shell can set it. */
+    --radius-sheet: max(33.6px, calc(var(--device-corner-radius, 0px) - 8px));
     --motion-fast: 150ms;
     --motion-base: 200ms;
     --motion-ease: cubic-bezier(0.2, 0, 0, 1);
@@ -24,6 +41,29 @@
     --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.14);
     --shadow-sheet: 0 -8px 40px rgba(0, 0, 0, 0.12);
     --shadow-panel: -16px 0 48px rgba(0, 0, 0, 0.08);
+
+    /* Original H01 shell, LCD and studio lighting. Fixed illustration colours in both themes. */
+    --h01-shell: #fff7e4;
+    --h01-soft: #ffe6be;
+    --h01-ink: #193235;
+    --h01-amber: #f76b30;
+    --h01-teal: #75e5cf;
+    --h01-screen: #10262a;
+    --h01-accent: #75ebdc;
+    --h01-white: #edfffd;
+    --h01-cheek: #fa9a7d;
+    --h01-waiting: #ffb258;
+    --h01-asleep: #aec4ce;
+    --h01-sun: #fff8eb;
+    --h01-rim: #ffedde;
+    --h01-sky: #fffaff;
+    --h01-ground: #ffe2ca;
+
+    /* 小哈常驻悬浮物（设计稿 v4）：机身固定深色，浅色和深色主题都一样。 */
+    --xiaoha-screen: #0c1617;
+    --xiaoha-eye: #62e6d3;
+    --xiaoha-amber: #f4b03e;
+    --xiaoha-grabber: rgb(230 240 238 / 0.24);
 
     /* Avatar orbs (4 colours per family: blob, blob, blob, base) and story rings. */
     --orb-0-0: #5b8def; --orb-0-1: #9b6bdf; --orb-0-2: #6fd3e0; --orb-0-3: #7f9be6;
@@ -47,7 +87,9 @@
     --orb-shade: rgba(15, 23, 42, 0.16);
     --orb-edge: rgba(15, 23, 42, 0.08);
     --orb-sheen: rgba(255, 255, 255, 0.18);
-    --ring-live: linear-gradient(45deg, #feda75 0%, #fa7e1e 25%, #d62976 50%, #962fbf 75%, #4f5bd5 100%);
+    /* Running = the thinking ring: neutral ink, no hue (design change C1). `.social-ring-live` turns it, so the
+       bright arc moves round the avatar; reduced motion keeps it still. */
+    --ring-live: conic-gradient(from 0deg, var(--social-fg) 0deg, var(--social-fg-subtle) 140deg, var(--social-border) 220deg, var(--social-fg) 360deg);
     --ring-pending: linear-gradient(45deg, #fcd34d 0%, #fb923c 50%, #f43f5e 100%);
 
     /* File-type accent colours (file icons). */
@@ -128,14 +170,12 @@
     --social-primary-fg: #ffffff;
     --social-success: #127a47;         /* --status-positive */
     --social-warning: #b4400f;         /* --status-caution */
+    --social-on-warning: #ffffff;      /* = Spaces --fg-on-caution: text on a caution fill (count badges, banners), 5.71:1 */
     --social-critical: #c42b3f;        /* --status-critical (text and icons) */
     --social-info: #1565c0;            /* --status-info */
-    --social-badge: #c42b3f;           /* count / live fill under white text (5.6:1), both themes */
     --social-danger: #c42b3f;          /* --action-destructive-fg */
     --social-bar-bg: rgba(242, 242, 244, 0.9);  /* --glass-bar-bg: canvas 90% */
     --shadow-card: 0 1px 3px rgba(20, 20, 40, 0.04), 0 10px 30px rgba(20, 20, 40, 0.06);  /* --shadow-2 */
-    /* Logo only: the sunset gradient on the mark's bottom-line bar (avatar orbs' warm families). */
-    --brand-bar-0: #f0a95c; --brand-bar-1: #e2735a; --brand-bar-2: #d96aa8;
 
     --app-font-scale: 1;
 }
@@ -202,9 +242,9 @@
     --social-primary-fg: #111114;
     --social-success: #3ecf86;
     --social-warning: #ff9a5c;
+    --social-on-warning: #111114;      /* = Spaces --fg-on-caution (dark), 9.0:1 */
     --social-critical: #ff6b7d;
     --social-info: #6aa8ff;
-    --social-badge: #c42b3f;
     --social-danger: #ff6b7d;
     --social-bar-bg: rgba(12, 12, 14, 0.9);
     --shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.07), 0 10px 30px rgba(0, 0, 0, 0.35);
@@ -237,7 +277,7 @@ body {
     height: 100dvh;
     height: var(--tg-viewport-stable-height, 100dvh);
     overflow: hidden;
-    touch-action: pan-x pan-y;
+    touch-action: pan-x pan-y pinch-zoom;
     overscroll-behavior: none;
     -webkit-text-size-adjust: 100%;
 }
@@ -267,6 +307,13 @@ th {
         height: 100vh;
         height: var(--tg-viewport-stable-height, 100vh);
     }
+
+    /* B5: pin the app to the screen, so a body taller than the visual viewport cannot pan the tab bar.
+       While the keyboard is up, the html.ios-vv rule above (more specific) sets top and height. */
+    #root {
+        position: fixed;
+        inset: 0;
+    }
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -289,6 +336,25 @@ th {
     display: none;
     width: 0;
     height: 0;
+}
+
+/*
+ * Desktop rail: the one place with a scrollbar, and only while the pointer is on it,
+ * so a short window shows that the tabs go on below.
+ */
+.rail-scroll:hover {
+    scrollbar-width: thin;
+    scrollbar-color: var(--social-fg-subtle) transparent;
+}
+
+.rail-scroll:hover::-webkit-scrollbar {
+    display: block;
+    width: 6px;
+}
+
+.rail-scroll:hover::-webkit-scrollbar-thumb {
+    border-radius: 3px;
+    background: var(--social-fg-subtle);
 }
 
 /* Markdown styles */
@@ -538,8 +604,9 @@ html.social-app {
 /* The composer floats over the thread (desktop). It sets --composer-h on the chat column; a scroll area under it
    fades out over the composer's top 32px (Spaces .s-scroll-edge, bottom edge) and nothing shows further down. */
 .social-composer-edge {
-    -webkit-mask-image: linear-gradient(to top, transparent calc(var(--composer-h, 0px) - 2rem), #000 var(--composer-h, 0px));
-    mask-image: linear-gradient(to top, transparent calc(var(--composer-h, 0px) - 2rem), #000 var(--composer-h, 0px));
+    /* Only the 20px gap under the composer is hidden; the next 28px fade in, so the thread passes behind the glass (A2'). */
+    -webkit-mask-image: linear-gradient(to top, transparent 0 20px, #000 48px);
+    mask-image: linear-gradient(to top, transparent 0 20px, #000 48px);
 }
 
 /* A row that scrolls sideways (ScrollRow / useScrollEdge): the end with more content fades over 32px
@@ -569,8 +636,9 @@ html.social-app {
     transition: background-color var(--motion-fast, 150ms);
 }
 
+/* The picked dot is primary ink, like a picked Chip; blue stays for info and unread (design change C5). */
 .social-tab[aria-selected="true"]::before {
-    background: var(--social-info);
+    background: var(--social-fg);
 }
 
 /* The picked segment of a SegmentedControl: the surface in light; in dark a step above the fill track
@@ -583,16 +651,89 @@ html.social-app {
     background: #34343a;
 }
 
-/* Floating composer on the reading canvas: surface 88% + glass blur, 0.5px inner hairline, a soft drop shadow. */
+/* Floating composer on the reading canvas (A2'): surface 84% + blur 40 + a little brightness, a light edge with a top
+   highlight, three-layer shadow. Secondary text on the glass uses the high-contrast step (#4a4a51 / #c2c2ca): over
+   busy content behind the glass the normal secondary falls under 4.5:1. */
 .social-composer-glass {
-    background: color-mix(in srgb, var(--social-surface) 88%, transparent);
-    -webkit-backdrop-filter: blur(28px) saturate(180%);
-    backdrop-filter: blur(28px) saturate(180%);
-    box-shadow: inset 0 0 0 0.5px rgba(17, 17, 20, 0.1), 0 8px 24px rgba(17, 17, 20, 0.12);
+    --social-fg-muted: var(--social-fg-on-fill);
+    --social-fg-subtle: var(--social-fg-on-fill);
+    isolation: isolate;
+    background:
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0) 55%),
+        color-mix(in srgb, var(--social-surface) 84%, transparent);
+    -webkit-backdrop-filter: blur(40px) saturate(180%) brightness(1.06);
+    backdrop-filter: blur(40px) saturate(180%) brightness(1.06);
+    box-shadow:
+        inset 0 0 0 0.5px rgba(255, 255, 255, 0.6),
+        inset 0 1px 0 rgba(255, 255, 255, 0.75),
+        0 0 1px rgba(17, 17, 20, 0.1),
+        0 1px 2px rgba(17, 17, 20, 0.06),
+        0 6px 16px rgba(17, 17, 20, 0.07),
+        0 24px 60px rgba(20, 20, 40, 0.16);
+    transition: box-shadow var(--motion-fast, 150ms);
+}
+
+/* Focus: the light edge brightens and a faint 3px ring appears; the shadow stays. */
+.social-composer-glass:focus-within {
+    box-shadow:
+        inset 0 0 0 0.5px rgba(255, 255, 255, 0.95),
+        inset 0 1px 0 rgba(255, 255, 255, 0.75),
+        0 0 0 3px rgba(17, 17, 20, 0.07),
+        0 0 1px rgba(17, 17, 20, 0.1),
+        0 1px 2px rgba(17, 17, 20, 0.06),
+        0 6px 16px rgba(17, 17, 20, 0.07),
+        0 24px 60px rgba(20, 20, 40, 0.16);
 }
 
 [data-theme="dark"] .social-composer-glass {
-    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 8px 24px rgba(0, 0, 0, 0.5);
+    --social-fg-muted: #c2c2ca;
+    --social-fg-subtle: #c2c2ca;
+    background:
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0) 55%),
+        color-mix(in srgb, var(--social-surface) 84%, transparent);
+    -webkit-backdrop-filter: blur(40px) saturate(160%) brightness(0.94);
+    backdrop-filter: blur(40px) saturate(160%) brightness(0.94);
+    box-shadow:
+        inset 0 0 0 0.5px rgba(255, 255, 255, 0.14),
+        inset 0 1px 0 rgba(255, 255, 255, 0.1),
+        0 0 1px rgba(0, 0, 0, 0.6),
+        0 1px 2px rgba(0, 0, 0, 0.5),
+        0 8px 20px rgba(0, 0, 0, 0.4),
+        0 24px 60px rgba(0, 0, 0, 0.6);
+}
+
+[data-theme="dark"] .social-composer-glass:focus-within {
+    box-shadow:
+        inset 0 0 0 0.5px rgba(255, 255, 255, 0.3),
+        inset 0 1px 0 rgba(255, 255, 255, 0.1),
+        0 0 0 3px rgba(255, 255, 255, 0.1),
+        0 0 1px rgba(0, 0, 0, 0.6),
+        0 1px 2px rgba(0, 0, 0, 0.5),
+        0 8px 20px rgba(0, 0, 0, 0.4),
+        0 24px 60px rgba(0, 0, 0, 0.6);
+}
+
+/* Phone bottom bar: a 0.5px top hairline. A 0.5px border renders as 1px in Chrome; an inset shadow draws one device pixel. */
+.social-bar-hairline {
+    box-shadow: inset 0 0.5px 0 var(--social-border);
+}
+
+/* Phone composer capsule on the solid bottom bar (A2' item 8): the glass's light edge and a small shadow, focus as the glass. */
+.social-composer-capsule {
+    box-shadow: inset 0 0 0 0.5px var(--social-border), 0 1px 2px rgba(17, 17, 20, 0.06);
+    transition: box-shadow var(--motion-fast, 150ms);
+}
+
+.social-composer-capsule:focus-within {
+    box-shadow: inset 0 0 0 0.5px rgba(17, 17, 20, 0.18), 0 0 0 3px rgba(17, 17, 20, 0.07), 0 1px 2px rgba(17, 17, 20, 0.06);
+}
+
+[data-theme="dark"] .social-composer-capsule {
+    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+
+[data-theme="dark"] .social-composer-capsule:focus-within {
+    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.3), 0 0 0 3px rgba(255, 255, 255, 0.1), 0 1px 2px rgba(0, 0, 0, 0.5);
 }
 
 /* Their bubble is a small white card on the canvas (Spaces 7: canvas grey + white surface, no border). */
@@ -619,7 +760,7 @@ html.social-app {
 /* Chat text sized for phones: 15px body on a fixed 24px line (Spaces 3: line heights are multiples of 4), compact headings. */
 .social-chat .aui-md {
     font-size: 0.9375rem;
-    line-height: 1.5rem;  /* 15 / 24 */
+    line-height: 1.5rem;
 }
 
 .social-chat .aui-md > :first-child {
@@ -669,7 +810,7 @@ html.social-app {
 
 .social-process .aui-md {
     font-size: 0.8125rem;
-    line-height: 1.25rem;  /* 13 / 20 */
+    line-height: 1.25rem;
     color: var(--social-fg-muted);
 }
 
@@ -818,7 +959,7 @@ html.social-app {
         max-height: 88dvh;
         overflow-y: auto;
         overscroll-behavior: contain;
-        border-radius: 1rem 1rem 0 0;
+        border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
         border-top: 1px solid var(--social-border);
         background: var(--social-surface);
         padding: 24px 20px calc(20px + env(safe-area-inset-bottom));
@@ -946,7 +1087,8 @@ html.social-app {
     :root:not([data-theme="dark"]) { --social-bar-bg: #f2f2f4; }
     [data-theme="dark"] { --social-bar-bg: #0c0c0e; }
     .social-reading { --social-bar-bg: var(--social-reading); }
-    .social-composer-glass {
+    .social-composer-glass,
+    [data-theme="dark"] .social-composer-glass {
         background: var(--social-surface);
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
@@ -1007,18 +1149,6 @@ html .diff-tailwindcss-wrapper[data-theme="light"] [class*="diff-line-num"],
 html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-num {
     color: #3c3c43;
 }
-/* Diff rows on the 4 grid: 12 / 20 code lines (the library ships line-height 1.6) and 8 / 12 cell padding (it ships 10). */
-html .diff-tailwindcss-wrapper .diff-table-body,
-html .diff-tailwindcss-wrapper .diff-table-body * {
-    line-height: 1.25rem;
-}
-html .diff-tailwindcss-wrapper td.diff-line-num {
-    padding-left: 0.5rem;
-    padding-right: 0.5rem;
-}
-html .diff-tailwindcss-wrapper td.diff-line-content {
-    padding-right: 0.75rem;
-}
 /* Syntax colours of the light diff theme (GitHub), darkened to >= 4.5:1 on the added / removed row tints. */
 html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-doctag,
 html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-keyword,
@@ -1047,3 +1177,106 @@ html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-q
 html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-selector-tag,
 html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-addition { color: #106d3f; }
 html .diff-tailwindcss-wrapper[data-theme="light"] .diff-line-syntax-raw .hljs-deletion { color: #b42639; }
+
+/*
+ * The thinking ring turns (design change C1). The gradient turns, not the element: a rotating element gets its own
+ * layer, and iOS Safari then drops the round clip and paints that layer over the orb and the 运行中 badge (a grey
+ * square fan on the phone). Turning the gradient's start angle (@property) keeps the element in place and clipped.
+ * Without @property support the ring stays still.
+ */
+@property --ring-angle {
+    syntax: '<angle>';
+    inherits: false;
+    initial-value: 0deg;
+}
+@keyframes ring-turn {
+    to { --ring-angle: 360deg; }
+}
+.social-ring-live {
+    background: conic-gradient(from var(--ring-angle), var(--social-fg) 0deg, var(--social-fg-subtle) 140deg, var(--social-border) 220deg, var(--social-fg) 360deg) !important;
+    animation: ring-turn 2.4s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+    .social-ring-live { animation: none; }
+}
+
+/* 小哈常驻悬浮物：52×52 深色小屏，两只像素眼每几秒眨一次；要留意时描边变琥珀并呼吸。 */
+.xiaoha-orb {
+    position: fixed;
+    z-index: 45;
+    width: 52px;
+    height: 52px;
+    display: grid;
+    place-items: center;
+    border-radius: 16px;
+    background: var(--xiaoha-screen);
+    box-shadow: inset 0 0 0 1px rgb(98 230 211 / 0.28), 0 8px 20px -8px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.18);
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none;
+    user-select: none;
+    cursor: pointer;
+    transition: transform 200ms var(--motion-ease, ease), box-shadow 200ms var(--motion-ease, ease);
+}
+.xiaoha-orb--held { cursor: grabbing; transition: none; }
+.xiaoha-orb:focus-visible { outline: 2px solid var(--social-fg); outline-offset: 3px; }
+.xiaoha-orb--attention {
+    box-shadow: inset 0 0 0 1.5px var(--xiaoha-amber), 0 0 14px -2px rgb(244 176 62 / 0.55), 0 8px 20px -8px rgb(0 0 0 / 0.45);
+    animation: xiaoha-orb-breathe 2.4s ease-in-out infinite;
+}
+.xiaoha-orb__eyes { display: flex; gap: 8px; animation: xiaoha-orb-blink 4.2s 1.2s infinite; }
+.xiaoha-orb__eyes i {
+    display: block;
+    width: 9px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--xiaoha-eye);
+    box-shadow: 0 0 6px rgb(98 230 211 / 0.7);
+}
+@keyframes xiaoha-orb-blink {
+    0%, 93%, 100% { transform: scaleY(1); }
+    96% { transform: scaleY(0.15); }
+}
+@keyframes xiaoha-orb-breathe {
+    0%, 100% { box-shadow: inset 0 0 0 1.5px rgb(244 176 62 / 0.55), 0 0 6px -2px rgb(244 176 62 / 0.25), 0 8px 20px -8px rgb(0 0 0 / 0.45); }
+    50% { box-shadow: inset 0 0 0 1.5px var(--xiaoha-amber), 0 0 16px 0 rgb(244 176 62 / 0.6), 0 8px 20px -8px rgb(0 0 0 / 0.45); }
+}
+/* 待命：通话开着、浮层收起，外圈一圈青光表示在听。 */
+.xiaoha-orb--listening {
+    box-shadow: inset 0 0 0 1px rgb(98 230 211 / 0.4), 0 0 0 4px rgb(98 230 211 / 0.16), 0 0 18px 2px rgb(98 230 211 / 0.35), 0 8px 20px -8px rgb(0 0 0 / 0.45);
+    animation: xiaoha-orb-listen 3.2s ease-in-out infinite;
+}
+@keyframes xiaoha-orb-listen {
+    0%, 100% { box-shadow: inset 0 0 0 1px rgb(98 230 211 / 0.4), 0 0 0 4px rgb(98 230 211 / 0.12), 0 0 14px 0 rgb(98 230 211 / 0.25), 0 8px 20px -8px rgb(0 0 0 / 0.45); }
+    50% { box-shadow: inset 0 0 0 1px rgb(98 230 211 / 0.5), 0 0 0 4px rgb(98 230 211 / 0.2), 0 0 22px 3px rgb(98 230 211 / 0.42), 0 8px 20px -8px rgb(0 0 0 / 0.45); }
+}
+/* 太久没人说话，关麦：闭眼。点一下重开。 */
+.xiaoha-orb--asleep .xiaoha-orb__eyes { animation: none; }
+.xiaoha-orb--asleep .xiaoha-orb__eyes i { height: 2px; opacity: 0.55; box-shadow: none; }
+/* 「看着我」开着：左上角一颗小青点。 */
+.xiaoha-orb__camera {
+    position: absolute;
+    top: -3px;
+    left: -3px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--xiaoha-eye);
+    box-shadow: 0 0 0 2px var(--xiaoha-screen), 0 0 8px rgb(98 230 211 / 0.8);
+}
+/* 免打扰时有「需要你」的新事项：右上角一颗琥珀点，不出声、不弹气泡。打开浮层后熄灭。 */
+.xiaoha-orb__need {
+    position: absolute;
+    top: -3px;
+    right: -3px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--xiaoha-amber);
+    box-shadow: 0 0 0 2px var(--xiaoha-screen), 0 0 8px rgb(244 176 62 / 0.8);
+}
+/* The back of 小哈 in the orb's sheet / popover: the same cyan glow as the full page, scrolling with the content. */
+.xiaoha-panel-scroll { background: radial-gradient(420px 380px at 50% 230px, rgb(98 230 211 / 0.08), transparent 70%) local; }
+@media (prefers-reduced-motion: reduce) {
+    .xiaoha-orb, .xiaoha-orb--attention, .xiaoha-orb--listening, .xiaoha-orb__eyes { animation: none !important; transition: none !important; }
+}

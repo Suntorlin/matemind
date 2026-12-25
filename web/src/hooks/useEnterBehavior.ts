@@ -14,7 +14,7 @@ function normalize(value: string | null): EnterBehavior {
     return 'send'
 }
 
-function safeRead(): EnterBehavior {
+export function readEnterBehavior(): EnterBehavior {
     if (typeof window === 'undefined') return 'send'
     try {
         return normalize(window.localStorage.getItem(STORAGE_KEY))
@@ -40,7 +40,7 @@ export function useEnterBehavior(): {
     enterBehavior: EnterBehavior
     setEnterBehavior: (value: EnterBehavior) => void
 } {
-    const [enterBehavior, setEnterBehaviorState] = useState<EnterBehavior>(safeRead)
+    const [enterBehavior, setEnterBehaviorState] = useState<EnterBehavior>(readEnterBehavior)
 
     const setEnterBehavior = useCallback((value: EnterBehavior) => {
         setEnterBehaviorState(value)

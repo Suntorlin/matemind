@@ -9,6 +9,9 @@
  */
 
 import './legacyEnv'
+import { tokenHint } from './utils/redact'
+import { v1SpawnGuard } from './v2/kernel/v1SpawnGuard'
+import { getLinesRuntime } from './v2/lines/runtime'
 import { createConfiguration, type ConfigSource } from './configuration'
 import { Store } from './store'
 import { SyncEngine, type SyncEvent } from './sync/syncEngine'
@@ -17,6 +20,10 @@ import { NotificationHub } from './notifications/notificationHub'
 import type { NotificationChannel } from './notifications/notificationTypes'
 import { HappyBot } from './telegram/bot'
 import { startWebServer } from './web/server'
+import { bootV2, startV2Ticker } from './v2/boot'
+import { paidCallsFrozen, readInstanceFlags } from './v2/kernel/flags'
+import { connectLinesToV1 } from './v2/lines/executors/connectV1'
+import { connectStaffToV1 } from './v2/identity/connectV1'
 import { getOrCreateJwtSecret } from './config/jwtSecret'
 import { createSocketServer } from './socket/server'
 import { SSEManager } from './sse/sseManager'
@@ -31,6 +38,8 @@ import type { Server as BunServer } from 'bun'
 import type { WebSocketData } from '@socket.io/bun-engine'
 import { appendFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { getSettingsFile, readSettings } from './config/settings'
+import { mkdirSync } from 'node:fs'
 import { loadReportPublicBaseUrlSettings } from './config/reportPublicBaseUrl'
 
 /** Format config source for logging */
@@ -131,7 +140,8 @@ async function main() {
         console.log('  NEW CLI_API_TOKEN GENERATED')
         console.log('='.repeat(70))
         console.log('')
-        console.log(`  Token: ${config.cliApiToken}`)
+        // Not in full: this goes to a log file. The whole token is in the settings file below.
+        console.log(`  Token: ${tokenHint(config.cliApiToken)}`)
         console.log('')
         console.log(`  Saved to: ${config.settingsFile}`)
         console.log('')
@@ -163,6 +173,16 @@ async function main() {
     }
 
     const store = new Store(config.dbPath)
+    // MATEMIND_DRILL=1: virtual clock from the drill module, no real-time ticker (drills call /__drill/tick).
+    const drill = process.env.MATEMIND_DRILL === '1'
+    const drillClock = drill ? (await import('./v2/drill/clock')).createDrillClock() : undefined
+    if (!drill && !process.env.MATEMIND_VAULT_DIR?.trim()) {
+        // The home folders of the employees: the same rule as the runner (cli resolveVaultRoot), so on one machine both use one folder.
+        const { vaultRoot } = ((await readSettings(getSettingsFile(config.dataDir))) ?? {}) as { vaultRoot?: string }
+        process.env.MATEMIND_VAULT_DIR = process.env.MATEMIND_VAULT_ROOT?.trim() || vaultRoot?.trim() || join(config.dataDir, 'vault')
+    }
+    const v2App = await bootV2({ db: store.database, clock: drillClock, drill, flags: readInstanceFlags() })
+    const stopV2Ticker = drill ? () => {} : startV2Ticker(v2App)
     const reportPublicBaseUrlSettings = await loadReportPublicBaseUrlSettings({
         dataDir: config.dataDir,
         fallbackPublicUrl: config.publicUrl
@@ -170,8 +190,14 @@ async function main() {
     console.log(`[Hub] Report public base URL: ${reportPublicBaseUrlSettings.value} (${reportPublicBaseUrlSettings.source})`)
     const jwtSecret = await getOrCreateJwtSecret()
     const vapidKeys = await getOrCreateVapidKeys(config.dataDir)
-    const vapidSubject = process.env.VAPID_SUBJECT ?? 'https://github.com/matemind/matemind'
+    const vapidSubject = process.env.VAPID_SUBJECT ?? 'https://github.com/Suntorlin/matemind'
     const pushService = new PushService(vapidKeys, vapidSubject, store)
+    const instanceFlags = readInstanceFlags()
+    console.log(`[Hub] Instance: ${instanceFlags.instance}; schedules ${instanceFlags.schedulesPaused ? 'PAUSED' : 'on'}; outbound ${instanceFlags.outboundDisabled ? 'DISABLED' : 'on'}; lines autospawn ${instanceFlags.linesAutospawnDisabled ? 'DISABLED' : 'on'}; public shares ${instanceFlags.publicSharesDisabled ? 'DISABLED' : 'on'}; paid calls ${paidCallsFrozen(instanceFlags) ? 'FROZEN' : 'on'}; trial ${instanceFlags.trialFrozen ? 'FROZEN' : 'off'}${instanceFlags.trialFrozenExcept.length ? ` except ${instanceFlags.trialFrozenExcept.join(',')}` : ''}`)
+    if (instanceFlags.outboundDisabled) {
+        // Trial instance: no web push leaves this hub. In-app inbox and SSE still work.
+        pushService.sendToNamespace = async () => {}
+    }
 
     visibilityTracker = new VisibilityTracker()
     sseManager = new SSEManager(30_000, visibilityTracker)
@@ -211,13 +237,54 @@ async function main() {
         })
     })
     syncEngine.setReportShareBase(reportPublicBaseUrlSettings.value)
+    // v2 lines drive v1 sessions through this adapter (round protocol, spawn, archive).
+    if (!drill) {
+        // Default placement for v2 lines that name no machine or folder: this machine, and a scratch
+        // folder under the data dir (trial safety: never a real repository by default).
+        const v2WorkDir = process.env.MATEMIND_V2_WORK_DIR ?? join(config.dataDir, 'work')
+        mkdirSync(v2WorkDir, { recursive: true })
+        const engine = syncEngine
+        connectStaffToV1(v2App.kernel, engine)
+        connectLinesToV1(v2App.kernel, {
+            // Claude sessions only on the machine's account pool (never the machine's default login).
+            spawnSession: (machineId, directory, agent, model, effort, account) => engine.spawnPooledSession(machineId, directory, agent, model, account ?? null, effort) as never,
+            sendMessage: (sessionId, payload, trusted) => engine.sendMessage(sessionId, payload as never, trusted) as never,
+            roundRpc: (sessionId, method, params) => engine.roundRpc(sessionId, method, params),
+            archiveSession: (sessionId) => engine.archiveSession(sessionId),
+            sessionExists: (sessionId) => engine.getSession(sessionId) != null,
+            defaultPlacement: () => {
+                const own = engine.getOnlineMachinesByNamespace('default').find((m) => m.id === process.env.MATEMIND_V2_DEFAULT_MACHINE)
+                const any = own ?? engine.getOnlineMachinesByNamespace('default')[0]
+                return any ? { machineId: any.id, directory: v2WorkDir } : null
+            },
+            setRoundSink: (sink) => engine.setRoundSink(sink),
+            setV2FactSink: (sink) => engine.setV2FactSink(sink),
+            setLineIdentity: (sessionId, identity) => engine.setLineIdentity(sessionId, identity),
+            v2Employees: () => engine.v2Employees(),
+            v2SessionOwner: (sessionId) => engine.v2SessionOwner(sessionId),
+            v2SessionEnded: (sessionId) => engine.v2SessionEnded(sessionId),
+            v2MachineAgents: () => engine.v2MachineAgents(),
+            v2MachineOnline: (machineId) => engine.getOnlineMachinesByNamespace('default').some((m) => m.id === machineId),
+            runnerSessions: (machineId) => engine.v2RunnerSessions(machineId),
+            setRunnerBackSink: (sink) => engine.setRunnerBackSink(sink),
+            isGroupMember: (groupId, sessionId) => engine.isGroupMember(groupId, sessionId),
+            setGroupMentionRouter: (router) => engine.setGroupMentionRouter(router),
+            addGroupMessage: (options) => engine.addGroupMessage(options),
+        })
+        // The old (v1) ways to start a session obey the v2 trial freeze too: wake, the new-session form, resume.
+        // Same rule as the v2 scheduler: frozen → refused, except an employee in MATEMIND_TRIAL_FROZEN_EXCEPT.
+        engine.setSpawnGuard(v1SpawnGuard(() => v2App.kernel.scheduler.instanceFrozen(), v2App.kernel.flags.trialFrozenExcept, (sessionId) => {
+            const lines = getLinesRuntime(v2App.kernel).scheduler, line = lines.store.lineBySession(sessionId)
+            return line ? lines.ownerOf(line.id) : null
+        }))
+    }
 
     const notificationChannels: NotificationChannel[] = [
         new PushNotificationChannel(pushService, sseManager, visibilityTracker, config.publicUrl)
     ]
 
     // Initialize Telegram bot (optional)
-    if (config.telegramEnabled && config.telegramBotToken) {
+    if (config.telegramEnabled && config.telegramBotToken && !instanceFlags.outboundDisabled) {
         happyBot = new HappyBot({
             syncEngine,
             botToken: config.telegramBotToken,
@@ -251,6 +318,7 @@ async function main() {
             sends.push({
                 channel: 'webhook',
                 send: loadAlertWebhook(config.settingsFile).then(async (webhook) => {
+                    if (instanceFlags.outboundDisabled) return 'skipped: MATEMIND_OUTBOUND_DISABLED'
                     if (!webhook) return 'skipped: no webhook configured'
                     await sendWebhookText(webhook, text)
                     return 'sent'
@@ -286,7 +354,8 @@ async function main() {
         socketEngine: socketServer.engine,
         corsOrigins,
         relayMode: relayFlag.enabled,
-        officialWebUrl
+        officialWebUrl,
+        v2: v2App
     })
 
     // Start the bot if configured
@@ -364,6 +433,7 @@ async function main() {
     // Handle shutdown
     const shutdown = async () => {
         console.log('\nShutting down...')
+        stopV2Ticker()
         await tunnelManager?.stop()
         await happyBot?.stop()
         notificationHub?.stop()

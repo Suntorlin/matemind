@@ -54,6 +54,8 @@ export type TelegramWebApp = {
     colorScheme?: 'light' | 'dark'
     ready: () => void
     expand: () => void
+    /** Bot API 7.7+: a vertical swipe no longer pulls the mini app down to close it. */
+    disableVerticalSwipes?: () => void
     close?: () => void
     onEvent?: (eventType: string, callback: () => void) => void
     offEvent?: (eventType: string, callback: () => void) => void
@@ -101,6 +103,19 @@ declare global {
 
 export function getTelegramWebApp(): TelegramWebApp | null {
     return window.Telegram?.WebApp ?? null
+}
+
+/**
+ * Start the mini app: ready, full height, and (B5) no vertical swipe-to-close, so dragging the tab bar
+ * or a list past its end does not move the whole app. Older Telegram clients have no
+ * `disableVerticalSwipes`; they keep the swipe.
+ */
+export function startTelegramWebApp(): void {
+    const tg = getTelegramWebApp()
+    if (!tg) return
+    tg.ready()
+    tg.expand()
+    tg.disableVerticalSwipes?.()
 }
 
 /**

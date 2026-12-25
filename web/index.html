@@ -1,16 +1,16 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
     <head>
         <meta charset="UTF-8" />
         <meta
             name="viewport"
-            content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content"
+            content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
         />
 
         <!-- PWA Meta Tags -->
-        <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
-        <meta name="theme-color" content="#09090b" media="(prefers-color-scheme: dark)" />
-        <meta name="description" content="The first mate for your AI coding agents." />
+        <!-- The script below and useTheme.ts set the color to the look the user picked. -->
+        <meta name="theme-color" content="#ffffff" />
+        <meta name="description" content="把事情交代给你的 AI 员工，看结果，做决定" />
 
         <!-- iOS PWA Meta Tags -->
         <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -25,12 +25,10 @@
         <!-- Safari Pinned Tab -->
         <link rel="mask-icon" href="/mask-icon.svg?v=3" color="#09090b" />
 
-        <!-- Prevent flash of white background on dark mode -->
+        <!-- The first paint has the look the user picked (设置, 外观), not only that of the system. -->
         <style>
             html { background: #fff }
-            @media (prefers-color-scheme: dark) {
-                html { background: #09090b; color-scheme: dark }
-            }
+            html[data-theme="dark"] { background: #1c1c1e; color-scheme: dark }
         </style>
         <script>
             (function () {
@@ -46,15 +44,19 @@
             })()
         </script>
         <script>
-            if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-                document.documentElement.setAttribute('data-theme', 'dark')
-            }
+            (function () {
+                var picked = null
+                try { picked = localStorage.getItem('matemind-theme') } catch (error) { /* storage is shut: as the system */ }
+                var dark = picked === 'dark' || (picked !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
+                document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light')
+                if (dark) document.querySelector('meta[name="theme-color"]').setAttribute('content', '#1c1c1e')
+            })()
         </script>
 
         <title>Matemind</title>
     </head>
     <body>
         <div id="root"></div>
-        <script type="module" src="/src/main.tsx"></script>
+        <script type="module" src="/src/boot.ts"></script>
     </body>
 </html>

@@ -1,0 +1,50 @@
+import { isOurs } from '@/i18n/runtime'
+
+/**
+ * The words pages use. One term per thing (PRD §三): 事项、员工、报告、规矩、要你定.
+ * Never on screen outside 我 › 运行情况: 会话、分身、线、主线、hub、scope, raw ids, cron, error codes.
+ */
+
+/** First line as a short plain phrase, without markdown marks. */
+export function plain(text: string | null | undefined, max = 80): string {
+    const line = (text ?? '').split('\n').find((l) => l.trim()) ?? ''
+    const t = line.replace(/!\[[^\]]*]\([^)]*\)/g, '').replace(/\[([^\]]+)]\([^)]*\)/g, '$1').replace(/^[#>\-*\s]+/, '').replace(/[*_`]+/g, '').trim()
+    return t.length > max ? `${t.slice(0, max)}…` : t
+}
+
+/** A note under a title is only worth a line when it adds something the title does not say. */
+export function addsTo(title: string, note: string | null | undefined): string {
+    const n = plain(note, 120)
+    if (!n) return ''
+    const key = (s: string) => s.replace(/[\s，。、：:；;（）()「」…]/g, '')
+    const a = key(title), b = key(n)
+    return a.startsWith(b.slice(0, 14)) || a.includes(b) || b.startsWith(a) ? '' : n
+}
+
+/** No answer from the server, or a gateway in front of it answers. It may work again by itself, so the page tries again (lib/recover.ts). */
+export function unreachable(error: unknown): boolean {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return true
+    const m = (error as { message?: string } | null)?.message ?? ''
+    return /^服务器没(响应|有回应)|^连不上服务器|^现在没有网络|Failed to fetch|Load failed|NetworkError|fetch failed|^The server d(?:oes|id) not answer|^Cannot reach the server|^No network|[（(]50[234][）)]|HTTP 50[234]/i.test(m)
+}
+
+/**
+ * Plain words for a failure. Error codes and HTTP numbers never show. Three different things: this device has no
+ * network, the server cannot be reached (no answer, or a gateway in front of it answers), the server answered with an error.
+ */
+export function why(error: unknown): string {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return '现在没有网络'
+    const e = error as { code?: string; message?: string } | null
+    if (e?.code === 'not_found') return '它已经不在了'
+    if (e?.code === 'forbidden') return '登录过期了，重新登录一次'
+    const m = e?.message ?? ''
+    if (unreachable(error)) return '连不上服务器'
+    if (/[（(]501[）)]/.test(m)) return '服务器还没有这个功能'
+    return (/[一-鿿]/.test(m) || isOurs(m)) && !/hub|HTTP|[（(]\d{3}[）)]|Error/.test(m) ? m.replace(/[。.]$/, '') : '服务器出错了'
+}
+
+/** The server said no, and why. The same thing again gets the same answer, so there is no 重试. */
+export const saysNo = (error: unknown) => ['paused', 'invalid_input', 'not_found', 'forbidden', 'conflict', 'invalid_transition'].includes((error as { code?: string } | null)?.code ?? '')
+
+/** A thin rule of Chinese typesetting: a space between Chinese and Latin words. 「交给Matemind了」 → 「交给 Matemind 了」. */
+export const spaced = (text: string) => text.replace(/([\u4e00-\u9fff])([A-Za-z0-9])/g, '$1 $2').replace(/([A-Za-z0-9%])([\u4e00-\u9fff])/g, '$1 $2')

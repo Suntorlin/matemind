@@ -6,9 +6,11 @@ import { cn } from '@/lib/utils'
  * What a page, pane or list shows when it has nothing to show.
  * - `page`: centered block for a whole page or pane (optional illustration, title, subtitle, one action).
  * - `inline` (default): one muted line inside a list, sheet or panel.
+ * - `pick`: the content pane of a split page while its list has items but none is open (M1):
+ *   one muted line in the middle, no picture, no button. An empty list keeps its own `page` state.
  */
 export function EmptyState(props: {
-    variant?: 'page' | 'inline'
+    variant?: 'page' | 'inline' | 'pick'
     title: ReactNode
     /** Page only: one muted line under the title. */
     subtitle?: ReactNode
@@ -21,6 +23,13 @@ export function EmptyState(props: {
     role?: 'status'
     className?: string
 }) {
+    if (props.variant === 'pick') {
+        return (
+            <div role={props.role} className={cn('flex h-full items-center justify-center px-8 text-center text-body text-[var(--social-fg-muted)]', props.className)}>
+                {props.title}
+            </div>
+        )
+    }
     if (props.variant !== 'page') {
         return (
             <div role={props.role} className={cn('px-4 py-4 text-center text-footnote leading-5 text-[var(--social-fg-muted)]', props.className)}>

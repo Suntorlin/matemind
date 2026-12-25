@@ -144,6 +144,29 @@ export function timeInZone(timestamp: number, timezone: string): string {
     }
 }
 
+/** How far the zone's wall clock is ahead of UTC at this instant, in ms (whole seconds). */
+function zoneOffsetMs(timestamp: number, timezone: string): number {
+    const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: timezone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'
+    }).formatToParts(timestamp)
+    const get = (type: string) => Number(parts.find((part) => part.type === type)?.value ?? 0)
+    const wall = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'))
+    return wall - Math.floor(timestamp / 1000) * 1000
+}
+
+/** 00:00 of the timestamp's day in the zone, as a UTC timestamp; DST days included. Unknown zones fall back to UTC. */
+export function startOfDayInZone(timestamp: number, timezone: string): number {
+    try {
+        const [year, month, day] = new Intl.DateTimeFormat('sv-SE', { timeZone: timezone, dateStyle: 'short' }).format(timestamp).split('-').map(Number)
+        const midnightWall = Date.UTC(year, month - 1, day)
+        const guess = midnightWall - zoneOffsetMs(timestamp, timezone)
+        return midnightWall - zoneOffsetMs(guess, timezone)
+    } catch {
+        const date = new Date(timestamp)
+        return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())
+    }
+}
+
 /** Day of week (0 = Sunday … 6 = Saturday) in the zone; the weekly review check. */
 export function weekdayInZone(timestamp: number, timezone: string): number {
     const names = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']

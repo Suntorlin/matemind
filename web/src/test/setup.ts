@@ -26,6 +26,8 @@ function createStorageStub(): Storage {
 }
 
 if (typeof window !== 'undefined') {
+    // The tests read the pages in Chinese, as they are written; jsdom says en-US.
+    Object.defineProperty(window.navigator, 'language', { value: 'zh-CN', configurable: true })
     if (typeof window.localStorage?.getItem !== 'function') {
         Object.defineProperty(window, 'localStorage', {
             configurable: true,

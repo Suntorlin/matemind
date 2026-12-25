@@ -56,6 +56,11 @@ function clearStoredAccessToken(key: string): void {
     }
 }
 
+/** key: what another tab changed; null = it cleared everything. */
+export function loginChanged(key: string | null, tokenKey: string, token: string): boolean {
+    return (key === null || key === tokenKey) && getStoredAccessToken(tokenKey) !== token
+}
+
 function readInitialAuthSource(accessTokenKey: string): {
     authSource: AuthSource | null
     isLoading: boolean
@@ -141,6 +146,17 @@ export function useAuthSource(baseUrl: string): {
             clearInterval(interval)
         }
     }, [accessTokenKey, isLoading])
+
+    // Another tab signed out, or in as somebody else: this one must not go on with the old login. A full load leaves
+    // nothing of it in memory.
+    useEffect(() => {
+        if (authSource?.type !== 'accessToken') return
+        const onStorage = (event: StorageEvent) => {
+            if (loginChanged(event.key, accessTokenKey, authSource.token)) window.location.assign('/')
+        }
+        window.addEventListener('storage', onStorage)
+        return () => window.removeEventListener('storage', onStorage)
+    }, [accessTokenKey, authSource])
 
     const setAccessToken = useCallback((token: string) => {
         storeAccessToken(accessTokenKey, token)

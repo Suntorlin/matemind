@@ -1,42 +1,33 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Outlet, useLocation, useMatchRoute, useRouter } from '@tanstack/react-router'
+import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { Outlet, useLocation, useRouter } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { getTelegramWebApp, isTelegramApp } from '@/hooks/useTelegram'
+import { getTelegramWebApp, isTelegramApp, startTelegramWebApp } from '@/hooks/useTelegram'
 import { initializeTheme } from '@/hooks/useTheme'
 import { useAuth } from '@/hooks/useAuth'
 import { useAuthSource } from '@/hooks/useAuthSource'
 import { useServerUrl } from '@/hooks/useServerUrl'
 import { useSSE } from '@/hooks/useSSE'
-import { useSyncingState } from '@/hooks/useSyncingState'
 import { usePushNotifications } from '@/hooks/usePushNotifications'
 import { useVisibilityReporter } from '@/hooks/useVisibilityReporter'
-import { useIsMobileLayout } from '@/hooks/useIsMobileLayout'
-import { queryKeys } from '@/lib/query-keys'
 import { AppContextProvider } from '@/lib/app-context'
-import { fetchLatestMessages } from '@/lib/message-window-store'
 import { clearPersistedQueries } from '@/lib/query-cache-persist'
-import { useAppGoBack } from '@/hooks/useAppGoBack'
 import { useTranslation } from '@/lib/use-translation'
-import { VoiceProvider } from '@/lib/voice-context'
 import { requireHubUrlForLogin } from '@/lib/runtime-config'
-import { LoginPrompt } from '@/components/LoginPrompt'
-import { InstallPrompt } from '@/components/InstallPrompt'
-import { OfflineBanner } from '@/components/OfflineBanner'
-import { SyncingBanner } from '@/components/SyncingBanner'
-import { ReconnectingBanner } from '@/components/ReconnectingBanner'
-import { VoiceErrorBanner } from '@/components/VoiceErrorBanner'
+import { H01 } from '@/companion/H01'
+import { LoginPrompt, NoAnswer } from '@/components/LoginPrompt'
+import { passes } from '@/lib/login-fault'
+import { useJournalSync } from '@/companion/xiaoha'
 import { LoadingState } from '@/components/LoadingState'
-import { DesktopNavRail } from '@/components/mobile/MobileTabBar'
+import { SourceContext, createSource } from '@/v2/api'
+import { V2Live } from '@/v2/api/live'
 import { ToastContainer } from '@/components/ToastContainer'
+import { ReportImageViewer } from '@/components/AssistantChat/ReportImageViewer'
 import { ToastProvider, useToast } from '@/lib/toast-context'
-import { markSessionRead, markSessionUnread } from '@/lib/unread-sessions'
 import type { SyncEvent } from '@/types/api'
 
 type ToastEvent = Extract<SyncEvent, { type: 'toast' }>
 
 const REQUIRE_SERVER_URL = requireHubUrlForLogin()
-
-const SESSIONS_STALE_MS = 60_000
 
 export function App() {
     return (
@@ -50,13 +41,15 @@ function AppInner() {
     const { t } = useTranslation()
     const { serverUrl, baseUrl, setServerUrl, clearServerUrl } = useServerUrl()
     const { authSource, isLoading: isAuthSourceLoading, setAccessToken } = useAuthSource(baseUrl)
-    const { token, api, isLoading: isAuthLoading, error: authError, needsBinding, requiresLogin, bind } = useAuth(authSource, baseUrl)
-    const goBack = useAppGoBack()
+    const { token, api, isLoading: isAuthLoading, error: authError, fault, retry, needsBinding, requiresLogin, bind } = useAuth(authSource, baseUrl)
     const pathname = useLocation({ select: (location) => location.pathname })
-    const matchRoute = useMatchRoute()
+    // A standalone companion reads on demand; it never subscribes to the rest of the workspace.
+    const companionOnly = pathname.replace(/\/$/, '') === '/companion'
     const router = useRouter()
     const { addToast } = useToast()
-    const isMobileLayout = useIsMobileLayout()
+    const v2SourceRef = useRef<ReturnType<typeof createSource> | null>(null)
+    const v2Url = useCallback((p: string) => (api ? api.hubUrl(p) : p), [api])
+    const v2TokenRef = useRef<string | null>(null)
 
     // Minimal monochrome palette for every layout (see index.css); set on <html> so portals match.
     useLayoutEffect(() => {
@@ -64,46 +57,8 @@ function AppInner() {
     }, [])
 
     useEffect(() => {
-        const tg = getTelegramWebApp()
-        tg?.ready()
-        tg?.expand()
+        startTelegramWebApp()
         initializeTheme()
-    }, [])
-
-    useEffect(() => {
-        const preventDefault = (event: Event) => {
-            event.preventDefault()
-        }
-
-        const onWheel = (event: WheelEvent) => {
-            if (event.ctrlKey) {
-                event.preventDefault()
-            }
-        }
-
-        const onKeyDown = (event: KeyboardEvent) => {
-            const modifier = event.ctrlKey || event.metaKey
-            if (!modifier) return
-            if (event.key === '+' || event.key === '-' || event.key === '=' || event.key === '0') {
-                event.preventDefault()
-            }
-        }
-
-        document.addEventListener('gesturestart', preventDefault as EventListener, { passive: false })
-        document.addEventListener('gesturechange', preventDefault as EventListener, { passive: false })
-        document.addEventListener('gestureend', preventDefault as EventListener, { passive: false })
-
-        window.addEventListener('wheel', onWheel, { passive: false })
-        window.addEventListener('keydown', onKeyDown)
-
-        return () => {
-            document.removeEventListener('gesturestart', preventDefault as EventListener)
-            document.removeEventListener('gesturechange', preventDefault as EventListener)
-            document.removeEventListener('gestureend', preventDefault as EventListener)
-
-            window.removeEventListener('wheel', onWheel)
-            window.removeEventListener('keydown', onKeyDown)
-        }
     }, [])
 
     useEffect(() => {
@@ -111,8 +66,8 @@ function AppInner() {
         const backButton = tg?.BackButton
         if (!backButton) return
 
-        if (pathname === '/' || pathname === '/sessions') {
-            backButton.offClick(goBack)
+        const goBack = () => router.history.back()
+        if (pathname === '/') {
             backButton.hide()
             return
         }
@@ -123,30 +78,18 @@ function AppInner() {
             backButton.offClick(goBack)
             backButton.hide()
         }
-    }, [goBack, pathname])
+    }, [router, pathname])
     const queryClient = useQueryClient()
-    const sessionMatch = matchRoute({ to: '/sessions/$sessionId' })
-    const selectedSessionId = sessionMatch && sessionMatch.sessionId !== 'new' ? sessionMatch.sessionId : null
-    const groupMatch = matchRoute({ to: '/groups/$groupId' })
-    const selectedGroupId = groupMatch ? groupMatch.groupId : null
-    const { isSyncing, startSync, endSync } = useSyncingState()
-    const [sseDisconnected, setSseDisconnected] = useState(false)
-    const [sseDisconnectReason, setSseDisconnectReason] = useState<string | null>(null)
-    const syncTokenRef = useRef(0)
-    const needsFullRefreshRef = useRef(false)
-    const lastSessionsRefreshAtRef = useRef(Date.now())
-    const isFirstConnectRef = useRef(true)
     const baseUrlRef = useRef(baseUrl)
     const pushPromptedRef = useRef(false)
-    const { isSupported: isPushSupported, permission: pushPermission, requestPermission, subscribe } = usePushNotifications(api)
+    useJournalSync(api)
+    const { isSupported: isPushSupported, permission: pushPermission, subscribe } = usePushNotifications(companionOnly ? null : api)
 
     useEffect(() => {
         if (baseUrlRef.current === baseUrl) {
             return
         }
         baseUrlRef.current = baseUrl
-        isFirstConnectRef.current = true
-        syncTokenRef.current = 0
         clearPersistedQueries()
         queryClient.clear()
     }, [baseUrl, queryClient])
@@ -172,157 +115,40 @@ function AppInner() {
             pushPromptedRef.current = false
             return
         }
-        if (isTelegramApp() || !isPushSupported) {
+        if (companionOnly || isTelegramApp() || !isPushSupported) {
             return
         }
-        if (pushPromptedRef.current) {
+        if (pushPermission !== 'granted' || pushPromptedRef.current) {
             return
         }
         pushPromptedRef.current = true
 
-        const run = async () => {
-            if (pushPermission === 'granted') {
-                await subscribe()
-                return
-            }
-            if (pushPermission === 'default') {
-                const granted = await requestPermission()
-                if (granted) {
-                    await subscribe()
-                }
-            }
-        }
+        // Allowed before: this device is signed up again. It never asks: the user turns notifications on in 设置.
+        void subscribe()
+    }, [api, companionOnly, isPushSupported, pushPermission, subscribe, token])
 
-        void run()
-    }, [api, isPushSupported, pushPermission, requestPermission, subscribe, token])
-
-    const handleSseConnect = useCallback(() => {
-        // Clear disconnected state on successful connection
-        setSseDisconnected(false)
-        setSseDisconnectReason(null)
-
-        // Increment token to track this specific connection
-        const token = ++syncTokenRef.current
-
-        const wasFirstConnect = isFirstConnectRef.current
-        if (wasFirstConnect) {
-            isFirstConnectRef.current = false
-            // Initial mount queries (sessions, session detail, messages) are already in-flight;
-            // avoid firing a duplicate burst the moment the SSE stream opens.
-            if (!needsFullRefreshRef.current) {
-                // The first message read can finish before the stream opens; read the open chat once more
-                // so nothing that arrived in between is lost.
-                if (selectedSessionId && api) {
-                    void fetchLatestMessages(api, selectedSessionId, { silent: true, afterInFlight: true })
-                }
-                endSync()
-                return
-            }
-            startSync({ force: true })
-        } else {
-            startSync()
-        }
-        // The stream reopens on every session switch. The session list is kept live by SSE patches, so only
-        // refetch it (900+ rows) on page load, after a real disconnect, or when it has gone stale.
-        const needsFullRefresh = needsFullRefreshRef.current
-            || Date.now() - lastSessionsRefreshAtRef.current > SESSIONS_STALE_MS
-        needsFullRefreshRef.current = false
-        if (needsFullRefresh) {
-            lastSessionsRefreshAtRef.current = Date.now()
-        }
-        const invalidations = [
-            ...(needsFullRefresh ? [
-                queryClient.invalidateQueries({ queryKey: queryKeys.sessions }),
-                queryClient.invalidateQueries({ queryKey: queryKeys.memory })
-            ] : []),
-            ...(selectedSessionId ? [
-                queryClient.invalidateQueries({ queryKey: queryKeys.session(selectedSessionId) })
-            ] : []),
-            ...(selectedGroupId ? [
-                queryClient.invalidateQueries({ queryKey: queryKeys.groups }),
-                queryClient.invalidateQueries({ queryKey: queryKeys.group(selectedGroupId) }),
-                queryClient.invalidateQueries({ queryKey: queryKeys.groupMessages(selectedGroupId) }),
-                queryClient.invalidateQueries({ queryKey: queryKeys.groupTasks(selectedGroupId) }),
-                queryClient.invalidateQueries({ queryKey: queryKeys.groupNote(selectedGroupId) })
-            ] : [])
-        ]
-        const refreshMessages = (selectedSessionId && api)
-            ? fetchLatestMessages(api, selectedSessionId)
-            : Promise.resolve()
-        Promise.all([...invalidations, refreshMessages])
-            .catch((error) => {
-                console.error('Failed to invalidate queries on SSE connect:', error)
-            })
-            .finally(() => {
-                // Only end sync if this is still the latest connection
-                if (syncTokenRef.current === token) {
-                    endSync()
-                }
-            })
-    }, [api, queryClient, selectedSessionId, selectedGroupId, startSync, endSync])
-
-    const handleSseDisconnect = useCallback((reason: string) => {
-        needsFullRefreshRef.current = true
-        // Only show reconnecting banner if we've already connected once
-        if (!isFirstConnectRef.current) {
-            setSseDisconnected(true)
-            setSseDisconnectReason(reason)
-        }
-    }, [])
-
-    // Opening a session reads it.
-    useEffect(() => {
-        if (selectedSessionId) markSessionRead(selectedSessionId)
-    }, [selectedSessionId])
-
-    const handleSseEvent = useCallback(() => {}, [])
     const handleToast = useCallback((event: ToastEvent) => {
-        // `title` covers a hub that has not been restarted onto the new toast `kind` yet.
-        if (event.data.kind === 'ready' || event.data.title === 'Ready for input') {
-            // "Ready for input" is an unread dot on the session's avatar, not a popup.
-            if (event.data.sessionId !== selectedSessionId) {
-                markSessionUnread(event.data.sessionId)
-            }
-            return
-        }
+        // "Ready for input" is not news: what an employee finished comes to the inbox. `title` covers an older hub.
+        if (event.data.kind === 'ready' || event.data.title === 'Ready for input') return
         addToast({
             title: event.data.title,
             body: event.data.body,
             sessionId: event.data.sessionId,
             url: event.data.url
         })
-    }, [addToast, selectedSessionId])
-
-    const eventSubscription = useMemo(() => {
-        if (selectedSessionId) {
-            // `all` keeps the sidebar live while a chat is open; the hub still sends message events only
-            // for `sessionId`, so message traffic is unchanged.
-            return { all: true, sessionId: selectedSessionId }
-        }
-        if (selectedGroupId) {
-            // Group pages also need session lifecycle events to keep member status fresh.
-            // Keep groupId filter for group events, but subscribe to all session updates.
-            return { all: true, groupId: selectedGroupId }
-        }
-        return { all: true }
-    }, [selectedSessionId, selectedGroupId])
+    }, [addToast])
 
     const { subscriptionId } = useSSE({
-        enabled: Boolean(api && token),
+        enabled: !companionOnly && Boolean(api && token),
         token: token ?? '',
         baseUrl,
-        api,
-        subscription: eventSubscription,
-        onConnect: handleSseConnect,
-        onDisconnect: handleSseDisconnect,
-        onEvent: handleSseEvent,
         onToast: handleToast
     })
 
     useVisibilityReporter({
         api,
         subscriptionId,
-        enabled: Boolean(api && token)
+        enabled: !companionOnly && Boolean(api && token)
     })
 
     // Loading auth source
@@ -338,6 +164,7 @@ function AppInner() {
     if (!authSource) {
         return (
             <LoginPrompt
+                illustration={companionOnly ? <H01 mode="idle" level={0} /> : undefined}
                 onLogin={setAccessToken}
                 baseUrl={baseUrl}
                 serverUrl={serverUrl}
@@ -358,13 +185,13 @@ function AppInner() {
                 setServerUrl={setServerUrl}
                 clearServerUrl={clearServerUrl}
                 requireServerUrl={REQUIRE_SERVER_URL}
-                error={authError ?? undefined}
+                fault={fault}
             />
         )
     }
 
-    // Authenticating (also covers the gap before useAuth effect starts)
-    if (isAuthLoading || (authSource && !token && !authError)) {
+    // Authenticating (also covers the gap before useAuth effect starts). A new try after a failure stays on its page.
+    if ((isAuthLoading && !authError) || (authSource && !token && !authError)) {
         return (
             <div className="h-full flex items-center justify-center p-4">
                 <LoadingState label={t('authorizing')} className="text-footnote" />
@@ -384,23 +211,14 @@ function AppInner() {
                     setServerUrl={setServerUrl}
                     clearServerUrl={clearServerUrl}
                     requireServerUrl={REQUIRE_SERVER_URL}
-                    error={authError ?? t('login.error.authFailed')}
+                    fault={fault ?? 'expired'}
                 />
             )
         }
 
-        if (authSource.type === 'accessToken') {
-            return (
-                <div className="p-4 space-y-3">
-                    <div className="text-base font-semibold">{t('login.title')}</div>
-                    <div className="text-footnote text-[var(--social-danger)]">
-                        {authError ?? t('login.error.authFailed')}
-                    </div>
-                    <div className="text-xs text-[var(--social-fg-muted)]">
-                        {t('login.error.networkHint')}
-                    </div>
-                </div>
-            )
+        // The server did not answer. The login is kept, and it goes on trying.
+        if (passes(fault) || authSource.type === 'accessToken') {
+            return <NoAnswer fault={fault ?? 'server'} busy={isAuthLoading} onRetry={retry} />
         }
 
         // Telegram auth failed
@@ -408,7 +226,7 @@ function AppInner() {
             <div className="p-4 space-y-3">
                 <div className="text-base font-semibold">{t('login.title')}</div>
                 <div className="text-footnote text-[var(--social-danger)]">
-                    {authError ?? t('login.error.authFailed')}
+                    {t('login.error.authFailed')}
                 </div>
                 <div className="text-xs text-[var(--social-fg-muted)]">
                     {t('login.error.telegramHint')}
@@ -417,31 +235,25 @@ function AppInner() {
         )
     }
 
+    // Set the token first: createSource asks /api/v2/me at once and must send it.
+    v2TokenRef.current = token
+    if (!v2SourceRef.current) {
+        v2SourceRef.current = createSource({ url: (p) => api.hubUrl(p), token: () => v2TokenRef.current })
+    }
+    const v2Source = v2SourceRef.current
+
+    if (companionOnly) {
+        return <AppContextProvider value={{ api, token, baseUrl }}><Outlet /></AppContextProvider>
+    }
+
     return (
         <AppContextProvider value={{ api, token, baseUrl }}>
-            <VoiceProvider>
-                <SyncingBanner isSyncing={isSyncing} />
-                <ReconnectingBanner
-                    isReconnecting={sseDisconnected && !isSyncing}
-                    reason={sseDisconnectReason}
-                />
-                <VoiceErrorBanner />
-                <OfflineBanner />
-                {isMobileLayout ? (
-                    <div className="h-full flex flex-col">
-                        <Outlet />
-                    </div>
-                ) : (
-                    <div className="flex h-full">
-                        <DesktopNavRail />
-                        <div className="flex h-full min-w-0 flex-1 flex-col">
-                            <Outlet />
-                        </div>
-                    </div>
-                )}
+            <SourceContext.Provider value={v2Source}>
+                <V2Live url={v2Url} token={token} />
+                <Outlet />
                 <ToastContainer />
-                <InstallPrompt />
-            </VoiceProvider>
+            </SourceContext.Provider>
+            <ReportImageViewer />
         </AppContextProvider>
     )
 }

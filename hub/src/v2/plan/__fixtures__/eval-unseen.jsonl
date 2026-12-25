@@ -1,0 +1,20 @@
+{"text": "产品页面的图加载不出来，处理一下", "segments": [{"text": "产品页面的图加载不出来，处理一下", "kind": "do", "who": "web"}]}
+{"text": "帮我把这个月的投诉分个类，看哪类最多", "segments": [{"text": "帮我把这个月的投诉分个类，", "kind": "do", "who": "support"}, {"text": "看哪类最多", "kind": "do", "who": "support"}]}
+{"text": "短视频文字太多了，海报那边也有一样的毛病，一起精简", "segments": [{"text": "短视频文字太多了，", "kind": "do", "who": "video"}, {"text": "海报那边也有一样的毛病，一起精简", "kind": "do", "who": "design"}]}
+{"text": "竞品价格对比表里我们自己的价格写错了", "segments": [{"text": "竞品价格对比表里我们自己的价格写错了", "kind": "do", "who": "line:L1"}]}
+{"text": "行吧，那就先这样", "segments": [{"text": "行吧，那就先这样", "kind": "ack"}]}
+{"text": "新员工入职的电脑你安排一下", "segments": [{"text": "新员工入职的电脑你安排一下", "kind": "do", "who": "boss"}]}
+{"text": "以后凡是退款超过五百的都要先问我", "segments": [{"text": "以后凡是退款超过五百的都要先问我", "kind": "rule"}]}
+{"text": "日活这周涨了还是跌了", "segments": [{"text": "日活这周涨了还是跌了", "kind": "question"}]}
+{"text": "合作方说合同里少了一个附件，补给他们", "segments": [{"text": "合作方说合同里少了一个附件，补给他们", "kind": "do", "who": "biz"}]}
+{"text": "官网上的价格是不是还没改过来", "segments": [{"text": "官网上的价格是不是还没改过来", "kind": "question"}]}
+{"text": "把上次活动海报的背景换成蓝色，再给公众号写一段配套的文案", "segments": [{"text": "把上次活动海报的背景换成蓝色，", "kind": "do", "who": "design"}, {"text": "再给公众号写一段配套的文案", "kind": "do", "who": "copy"}]}
+{"text": "这个剪得可以，节奏很舒服", "segments": [{"text": "这个剪得可以，节奏很舒服", "kind": "ack"}]}
+{"text": "让文案编辑想三个标题给我挑，报表先不急", "segments": [{"text": "让文案编辑想三个标题给我挑，", "kind": "do", "who": "copy"}, {"text": "报表先不急", "kind": "ack"}]}
+{"text": "用户说登录验证码收不到，好几个人都反馈了，尽快修", "segments": [{"text": "用户说登录验证码收不到，好几个人都反馈了，尽快修", "kind": "do", "who": "web"}]}
+{"text": "夏季活动落地页在苹果手机上错位了", "segments": [{"text": "夏季活动落地页在苹果手机上错位了", "kind": "do", "who": "line:L3"}]}
+{"text": "转化漏斗里再拆一层，按新老用户分开看", "segments": [{"text": "转化漏斗里再拆一层，按新老用户分开看", "kind": "do", "who": "data"}]}
+{"text": "不要再用那种夸张的词了，以后文案都平实一点", "segments": [{"text": "不要再用那种夸张的词了，以后文案都平实一点", "kind": "rule"}]}
+{"text": "你们谁在跟进报价的事", "segments": [{"text": "你们谁在跟进报价的事", "kind": "question"}]}
+{"text": "选题库里过期的都清掉，另外帮我约牙医，周六上午", "segments": [{"text": "选题库里过期的都清掉，", "kind": "do", "who": "video"}, {"text": "另外帮我约牙医，周六上午", "kind": "do", "who": "boss"}]}
+{"text": "品牌视觉那套规范找出来，给合作方也发一份", "segments": [{"text": "品牌视觉那套规范找出来，给合作方也发一份", "kind": "do", "who": "design"}]}

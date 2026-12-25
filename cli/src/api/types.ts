@@ -8,6 +8,7 @@ import {
 } from '@matemind/protocol/schemas'
 import type { ModelMode, PermissionMode } from '@matemind/protocol/types'
 import { z } from 'zod'
+import { InjectRoundSchema } from '@matemind/protocol/v2'
 import { UsageSchema } from '@/claude/types'
 
 export type Usage = z.infer<typeof UsageSchema>
@@ -39,7 +40,9 @@ export const MachineMetadataSchema = z.object({
     happyLibDir: z.string(),
     role: z.enum(['always-on', 'portable']).optional(),
     env: z.record(z.string(), z.string()).optional(),
-    fingerprint: z.string().optional()
+    fingerprint: z.string().optional(),
+    /** What it can run, with a login: 'claude,codex,gemini'. */
+    agents: z.string().optional()
 })
 
 export type MachineMetadata = z.infer<typeof MachineMetadataSchema>
@@ -132,13 +135,17 @@ export const MessageRouteContextSchema = z.object({
     taskId: z.string().optional(),
     traceId: z.string().optional(),
     source: z.string(),
-    targetSessionIds: z.array(z.string()).optional()
+    targetSessionIds: z.array(z.string()).optional(),
+    /** The group tasks of all messages that went into this one turn, when the queue merged several. */
+    mergedTaskIds: z.array(z.string()).optional()
 })
 
 export type MessageRouteContext = z.infer<typeof MessageRouteContextSchema>
 
 export const MessageMetaSchema = z.object({
     sentFrom: z.string().optional(),
+    /** Who made it when it is no words of the user, e.g. status-pack: the start context of a v2 line. */
+    source: z.string().optional(),
     /** The message carries inbound (external, untrusted) content; the session stays tainted from then on. */
     inbound: z.boolean().optional(),
     fallbackModel: z.string().nullable().optional(),
@@ -146,7 +153,9 @@ export const MessageMetaSchema = z.object({
     appendSystemPrompt: z.string().nullable().optional(),
     allowedTools: z.array(z.string()).nullable().optional(),
     disallowedTools: z.array(z.string()).nullable().optional(),
-    routeContext: MessageRouteContextSchema.optional()
+    routeContext: MessageRouteContextSchema.optional(),
+    /** v2 injection protocol: the round this message carries (roundId, binding version, items). */
+    round: InjectRoundSchema.optional()
 })
 
 export type MessageMeta = z.infer<typeof MessageMetaSchema>

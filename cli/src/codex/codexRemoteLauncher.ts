@@ -1,3 +1,4 @@
+import { hubStart } from '@/agent/utils/hubStart';
 import React from 'react';
 import { randomUUID } from 'node:crypto';
 
@@ -243,8 +244,10 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
         const mcpClient = this.mcpClient;
         const appServerClient = this.appServerClient;
         const appServerEventConverter = useAppServer ? new AppServerEventConverter() : null;
-        const baseInstructions = buildCodexSystemPrompt(session.path);
+        // Read when a thread starts: the identity from the hub comes with the first message.
+        const instructions = () => buildCodexSystemPrompt(session.path, hubStart.instructions);
         let turnInFlight = false;
+        let failureTold = false;
         let liveActivityActive = false;
         let liveActivityTimer: NodeJS.Timeout | null = null;
         const turnIdleWaiters: Array<() => void> = [];
@@ -782,6 +785,10 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
             } else if (msgType === 'task_failed') {
                 const error = asString(msg.error);
                 messageBuffer.addMessage(error ? `Task failed: ${error}` : 'Task failed', 'status');
+                // Without this the turn ended without a word: nobody saw that it failed, or why.
+                // Codex says it twice (error, then the end of the turn): told once.
+                if (!failureTold) session.sendCodexMessage({ type: 'error', message: `Codex failed: ${error ?? 'no reason given'}`.slice(0, 600) });
+                failureTold = true;
                 sendReady();
             }
 
@@ -797,6 +804,7 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
             }
 
             if (msgType === 'task_started') {
+                failureTold = false;
                 setTurnInFlight(true);
             }
             if (isTerminalTurnEvent) {
@@ -1207,7 +1215,7 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
                 mode,
                 mcpServers,
                 cliOverrides: session.codexCliOverrides,
-                baseInstructions,
+                baseInstructions: instructions(),
                 cwd: session.path
             });
 
@@ -1442,7 +1450,7 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
                             first,
                             mcpServers,
                             cliOverrides: session.codexCliOverrides,
-                            baseInstructions,
+                            baseInstructions: instructions(),
                             cwd: session.path
                         });
 

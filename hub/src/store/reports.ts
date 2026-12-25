@@ -176,6 +176,15 @@ export function listReportsByNamespace(
     return rows.map(toStoredReport)
 }
 
+/** Reports of these sessions updated since a time, newest first. */
+export function listReportsForSessions(db: Database, namespace: string, sessionIds: string[], since: number): StoredReport[] {
+    if (sessionIds.length === 0) return []
+    const rows = db.prepare(
+        `SELECT * FROM reports WHERE namespace = ? AND session_id IN (${sessionIds.map(() => '?').join(',')}) AND created_at >= ? ORDER BY created_at DESC LIMIT 500`
+    ).all(namespace, ...sessionIds, since) as DbReportRow[]
+    return rows.map(toStoredReport)
+}
+
 export function updateReport(
     db: Database,
     options: {

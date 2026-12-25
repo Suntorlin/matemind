@@ -76,13 +76,28 @@ The hub is the central service that connects everything:
 
 ### Web App
 
-A React-based PWA that provides the mobile interface:
+A React PWA for the phone and the desktop:
 
-- **Session List** - View all active and past sessions
-- **Chat Interface** - Send messages and view agent responses
-- **Permission Management** - Approve or deny tool access
-- **File Browser** - Browse project files and view git diffs
-- **Remote Spawn** - Start new sessions on any connected machine
+- **Inbox** - Say what you want; see what needs you
+- **Items (事项)** - Each piece of work, its reports and its open decisions
+- **Employees (员工)** - Who does the work, their rules and settings
+- **Me (我)** - Memory, schedules, the handover, runtime, gallery, settings
+
+## Work lines
+
+Everything that runs is a *line*: an item, a clone, a question from one employee to another, one run of a schedule. The hub has one scheduler. It starts a session for a line, sends it one round at a time, and collects what it delivers.
+
+```
+you ── inbox box ──► item ──► session on a machine ──► delivery ──► inbox ──► you
+                       ▲                                  │
+                       └────── memory at the start ◄──────┘
+```
+
+- A message is not lost when a session is offline. It waits, and the same round is sent again without doing the work twice.
+- You can pause a line. Everything below it pauses too.
+- When a line is stuck, a rule tries one repair. If that fails, you get one message.
+
+The full design is in [`docs/v2/ARCHITECTURE.md`](https://github.com/Suntorlin/matemind/blob/main/docs/v2/ARCHITECTURE.md) (in Chinese).
 
 ## Data Flow
 
@@ -104,10 +119,12 @@ A React-based PWA that provides the mobile interface:
 5. Web clients receive SSE update
          │
          ▼
-6. Session appears in mobile app
+6. Session appears under Items (事项)
 ```
 
 ### Permission Request Flow
+
+This applies to sessions that ask for permission. Employees do not ask by default.
 
 ```
 1. AI agent requests tool permission (e.g., file edit)
@@ -122,7 +139,7 @@ A React-based PWA that provides the mobile interface:
 4. User receives notification on phone
          │
          ▼
-5. User approves/denies in web app or Telegram
+5. User approves/denies in Telegram
          │
          ▼
 6. Hub relays decision to CLI via Socket.IO
@@ -159,7 +176,7 @@ Real-time bidirectional communication for:
 
 ### Hub ↔ Web: REST + SSE
 
-- **REST API** for actions (send message, approve permission)
+- **REST API** for actions (send message, answer a decision)
 - **SSE stream** for real-time updates (new messages, status changes)
 
 ### External Access: Tunnel
@@ -187,7 +204,7 @@ When working in local mode, you have the full terminal experience — it is nati
 Switch to remote mode when you need to step away:
 
 - Control via Web/PWA/Telegram from any device
-- Approve permissions on the go
+- Answer decisions on the go
 - Monitor progress while away from your desk
 - Session continues running on your local machine
 
@@ -218,6 +235,6 @@ Switch to remote mode when you need to step away:
 
 1. **Remote Control While Away** - Start a session at your desk, continue from your phone during commute or coffee break
 
-2. **Permission Approval** - AI requests file access, you get notified on phone, approve with one tap, session continues
+2. **Decisions** - An agent needs a choice, you get it in the inbox, you tap an option, the session continues
 
 3. **Multi-Device Collaboration** - View session progress on your phone while your desktop does the heavy lifting

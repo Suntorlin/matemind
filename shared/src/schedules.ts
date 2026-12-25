@@ -115,7 +115,7 @@ const scheduledTaskFields = {
     directory: z.string().trim().min(1),
     agent: z.enum(SCHEDULE_AGENTS),
     model: z.string().trim().min(1).max(100).nullable().optional(),
-    thinkEffort: z.enum(['auto', 'low', 'medium', 'high', 'max', 'xhigh']).nullable().optional(),
+    thinkEffort: z.enum(['auto', 'low', 'medium', 'high', 'max', 'xhigh', 'ultra', 'persistent']).nullable().optional(),
     permissionMode: z.string().trim().min(1).max(40).nullable().optional(),
     accountId: z.string().regex(/^[a-z0-9_-]{1,40}$/).nullable().optional(),
     worktree: z.boolean().optional(),
@@ -179,7 +179,8 @@ export function parseCron(expr: string): Cron {
         hour: parseField(hour, 0, 23),
         day: parseField(day, 1, 31),
         month: parseField(month, 1, 12),
-        weekday: parseField(weekday, 0, 6),
+        // 7 is also Sunday, as in standard cron.
+        weekday: new Set([...parseField(weekday, 0, 7)].map((d) => d % 7)),
         dayAny: day === '*',
         weekdayAny: weekday === '*'
     }
@@ -251,18 +252,59 @@ export function isValidTimezone(timezone: string): boolean {
 
 const MINUTE = 60_000
 
-/** The first minute after `after` that the cron matches in the timezone, or null when none comes within ~5 years. */
+/** Wall clock minus UTC at a whole minute, in ms. It changes only where the clocks change. */
+function offsetOf(at: number, wall: Wall): number {
+    return Date.UTC(wall.year, wall.month - 1, wall.day, wall.hour, wall.minute) - at
+}
+const offsetAt = (at: number, timezone: string) => offsetOf(at, wallClock(at, timezone))
+
+/** Longer than any change of the clocks. */
+const CLOCK_CHANGE_MS = 3 * 60 * MINUTE
+
+/**
+ * The first minute after `after` that the cron matches in the timezone, or null when none comes within ~5 years.
+ * Where the clocks change: a time that is left out runs as much later as the clocks jump (02:30 → 03:30), so no day is
+ * missed; a time that comes twice runs the first time only. A cron for every hour follows the real hours instead.
+ */
 export function nextCronTime(cron: Cron, timezone: string, after: number): number | null {
-    let at = Math.floor(after / MINUTE) * MINUTE + MINUTE
+    const everyHour = cron.hour.size === 24
+    const dayHit = (wall: Wall) => cron.month.has(wall.month) && (cron.dayAny && cron.weekdayAny
+        ? true
+        : cron.dayAny ? cron.weekday.has(wall.weekday)
+        : cron.weekdayAny ? cron.day.has(wall.day)
+        : cron.day.has(wall.day) || cron.weekday.has(wall.weekday))
+    const hit = (wall: Wall) => dayHit(wall) && cron.hour.has(wall.hour) && cron.minute.has(wall.minute)
+    const start = Math.floor(after / MINUTE) * MINUTE + MINUTE
+    let at = start
+    let offset = offsetAt(at - CLOCK_CHANGE_MS, timezone)
+    /** The time right after a change of the clocks: until when, and the offset before it. */
+    let change: { until: number; before: number; gap: boolean } | null = null
     // Hour steps over unmatched days keep this bounded: about 44k steps for five years.
     for (let steps = 0; steps < 60_000; steps++) {
-        const wall = wallClock(at, timezone)
-        const dayHit = cron.dayAny && cron.weekdayAny
-            ? true
-            : cron.dayAny ? cron.weekday.has(wall.weekday)
-            : cron.weekdayAny ? cron.day.has(wall.day)
-            : cron.day.has(wall.day) || cron.weekday.has(wall.weekday)
-        if (!cron.month.has(wall.month) || !dayHit || !cron.hour.has(wall.hour)) {
+        let wall = wallClock(at, timezone)
+        const now = offsetOf(at, wall)
+        if (now !== offset) {
+            let from = at
+            while (offsetAt(from - MINUTE, timezone) !== offset && at - from < CLOCK_CHANGE_MS) from -= MINUTE
+            change = { until: from + Math.abs(now - offset), before: offset, gap: now > offset }
+            offset = now
+            if (from > start && from < at) {
+                at = from
+                wall = wallClock(at, timezone)
+            }
+        }
+        if (change && at < change.until) {
+            if (change.gap) {
+                if (hit(wall) || (!everyHour && hit(wallOf(at + change.before)))) return at
+                at += MINUTE
+                continue
+            }
+            if (!everyHour) {
+                at = change.until
+                continue
+            }
+        }
+        if (!dayHit(wall) || !cron.hour.has(wall.hour)) {
             at += (60 - wall.minute) * MINUTE
             continue
         }
@@ -273,6 +315,53 @@ export function nextCronTime(cron: Cron, timezone: string, after: number): numbe
         return at
     }
     return null
+}
+
+/** The parts of a wall clock time held as if it were UTC. */
+function wallOf(local: number): Wall {
+    const d = new Date(local)
+    return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate(), hour: d.getUTCHours(), minute: d.getUTCMinutes(), weekday: d.getUTCDay() }
+}
+
+const LOCAL_TIME = /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})$/
+
+/** "2026-12-25T18:00" on the clocks of a timezone → the instant; null when there is no such date. A time the clocks leave out moves later, one that comes twice is the first. */
+export function localTimeToInstant(local: string, timezone: string): number | null {
+    const m = LOCAL_TIME.exec(local)
+    if (!m) return null
+    const [year, month, day, hour, minute] = m.slice(1).map(Number) as [number, number, number, number, number]
+    const wall = Date.UTC(year, month - 1, day, hour, minute), back = wallOf(wall)
+    if (back.month !== month || back.day !== day || back.hour !== hour || back.minute !== minute) return null
+    const before = offsetAt(wall - 24 * 60 * MINUTE, timezone), later = offsetAt(wall + 24 * 60 * MINUTE, timezone)
+    // The offset before the change first: it gives the first of two, and moves a missing time later.
+    if (offsetAt(wall - before, timezone) === before || offsetAt(wall - later, timezone) !== later) return wall - before
+    return wall - later
+}
+
+/** An instant on the clocks of a timezone: "2026-12-25T18:00". */
+export function instantToLocalTime(at: number, timezone: string): string {
+    const w = wallClock(at, timezone)
+    return `${w.year}-${pad(w.month)}-${pad(w.day)}T${pad(w.hour)}:${pad(w.minute)}`
+}
+
+/** When a v2 schedule runs, as its `cron` text says it: five cron fields, `@once <time>` or `@manual`. */
+export type ScheduleTiming = { kind: 'repeat'; cron: Cron } | { kind: 'once'; at: number } | { kind: 'manual' }
+
+/** Reads the `cron` text of a v2 schedule. `@once` takes an ISO time, or a wall clock time (2026-12-25T18:00) in the timezone. Throws when it cannot be read. */
+export function parseTiming(text: string, timezone: string): ScheduleTiming {
+    const t = text.trim()
+    if (t === '@manual') return { kind: 'manual' }
+    const once = /^@once\s+(\S.*)$/.exec(t)?.[1]
+    if (once === undefined) return { kind: 'repeat', cron: parseCron(t) }
+    const at = localTimeToInstant(once, timezone) ?? (/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:?\d{2})$/.test(once) ? Date.parse(once) : NaN)
+    if (!Number.isFinite(at)) throw new Error(`Bad time: ${once}`)
+    return { kind: 'once', at }
+}
+
+/** When a v2 schedule runs next after `after`; null when it never does again. Throws like parseTiming. */
+export function nextTiming(text: string, timezone: string, after: number): number | null {
+    const t = parseTiming(text, timezone)
+    return t.kind === 'manual' ? null : t.kind === 'once' ? (t.at > after ? t.at : null) : nextCronTime(t.cron, timezone, after)
 }
 
 /** When the task should next run after `after`; null when its schedule never runs again. */

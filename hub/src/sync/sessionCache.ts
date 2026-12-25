@@ -10,6 +10,7 @@ export class SessionCache {
     private readonly lastBroadcastAtBySessionId: Map<string, number> = new Map()
     private readonly todoBackfillAttemptedSessionIds: Set<string> = new Set()
     private thinkingEndListener: ((sessionId: string) => void) | null = null
+    private busyListener: ((sessionId: string, event: 'start' | 'end', at: number) => void) | null = null
 
     constructor(
         private readonly store: Store,
@@ -18,6 +19,11 @@ export class SessionCache {
     }
 
     /** Called when a session stops thinking, which is the end of a turn. */
+    /** Called when a session starts or stops thinking, with the time the session reported. */
+    setBusyListener(listener: (sessionId: string, event: 'start' | 'end', at: number) => void): void {
+        this.busyListener = listener
+    }
+
     setThinkingEndListener(listener: (sessionId: string) => void): void {
         this.thinkingEndListener = listener
     }
@@ -120,8 +126,6 @@ export class SessionCache {
             return parsed.success ? parsed.data : undefined
         })()
 
-        const storedGuard = this.store.guards.get(sessionId)
-
         const session: Session = {
             id: stored.id,
             namespace: stored.namespace,
@@ -141,7 +145,6 @@ export class SessionCache {
             teamState,
             permissionMode: existing?.permissionMode,
             modelMode: existing?.modelMode,
-            guard: storedGuard ? { status: storedGuard.status, reason: storedGuard.reason, updatedAt: storedGuard.updatedAt } : undefined
         }
 
         this.sessions.set(sessionId, session)
@@ -213,7 +216,11 @@ export class SessionCache {
             })
         }
 
+        if (!wasThinking && session.thinking) {
+            this.busyListener?.(session.id, 'start', t)
+        }
         if (wasThinking && !session.thinking) {
+            this.busyListener?.(session.id, 'end', t)
             this.thinkingEndListener?.(session.id)
         }
     }
@@ -236,6 +243,7 @@ export class SessionCache {
         this.publisher.emit({ type: 'session-updated', sessionId: session.id, data: { active: false, thinking: false } })
 
         if (wasThinking) {
+            this.busyListener?.(session.id, 'end', t)
             this.thinkingEndListener?.(session.id)
         }
     }

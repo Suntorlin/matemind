@@ -405,7 +405,7 @@ EOF
 }
 
 clone_or_update_matemind_repo() {
-    log "Step 8/11 - Clone or update matemind/matemind in ${MATEMIND_DIR}"
+    log "Step 8/11 - Clone or update the repository in ${MATEMIND_DIR}"
     ensure_dir "$PROJECTS_DIR"
 
     if [[ -d "${MATEMIND_DIR}/.git" ]]; then
@@ -420,11 +420,11 @@ clone_or_update_matemind_repo() {
         return 0
     fi
 
-    if git clone git@github.com:matemind/matemind.git "$MATEMIND_DIR"; then
+    if git clone git@github.com:Suntorlin/matemind.git "$MATEMIND_DIR"; then
         log "Cloned via SSH."
     else
         warn "SSH clone failed; falling back to HTTPS."
-        git clone https://github.com/matemind/matemind.git "$MATEMIND_DIR"
+        git clone https://github.com/Suntorlin/matemind.git "$MATEMIND_DIR"
     fi
 }
 

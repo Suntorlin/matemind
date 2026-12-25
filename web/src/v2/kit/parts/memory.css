@@ -1,0 +1,68 @@
+/* 记忆: the three stages, the tree, one entry that opens in place. Dense: one entry is one line of 48. Tokens only. */
+/* The stages share the bar of the page with the search box, so here the search box takes the room that is left. */
+.m-barhead:has(.m-stages) > .m-barhead__find { flex: none; } .m-barhead:has(.m-stages) > .m-barhead__end { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.m-barhead__end > .m-search { flex: 0 1 420px; min-width: 0; }
+.m-stages { display: inline-flex; align-items: center; border-radius: var(--radius-control); corner-shape: var(--corner); background: var(--bg-fill); }
+.m-stage { position: relative; min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; gap: 8px; padding: 0 16px; border: 0; border-radius: var(--radius-control); corner-shape: var(--corner); background: none; color: var(--fg-secondary); white-space: nowrap; cursor: pointer; }
+.m-stage:hover { color: var(--fg-primary); }
+.m-stage[aria-pressed="true"] { color: var(--fg-primary); font-weight: 500; }
+.m-stage[aria-pressed="true"]::before { content: ""; position: absolute; inset: 4px; border-radius: var(--radius-chip); corner-shape: var(--corner); background: var(--bg-surface); box-shadow: var(--shadow-1); }
+.m-stage > span { position: relative; }
+.m-stages__to { display: inline-grid; place-items: center; width: 16px; min-height: 44px; color: var(--fg-secondary); cursor: help; } .m-stages__to svg { width: 12px; height: 12px; }
+.m-stages__why { padding: 4px 12px; font-size: 13px; line-height: 20px; } .m-stages__why b { font-weight: 500; }
+
+.m-rule { width: 100%; min-height: var(--row-h); display: flex; align-items: center; gap: 12px; padding: 0 8px; border: 0; border-radius: var(--radius-chip); corner-shape: var(--corner); background: none; color: inherit; text-align: start; }
+button.m-rule { cursor: pointer; }
+button.m-rule:hover { background: var(--bg-fill); }
+.m-rule__t { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; } .m-rule__tag { flex: none; }
+.m-cell { flex: none; width: 48px; display: inline-flex; align-items: center; gap: 4px; color: var(--fg-secondary); font-size: 13px; line-height: 20px; white-space: nowrap; font-variant-numeric: tabular-nums; } .m-cell[data-k="last"] { width: 76px; }
+.m-cell svg { width: 14px; height: 14px; flex: none; } button .m-cell svg { color: var(--fg-tertiary); }
+.m-rule--head { min-height: 32px; } .m-rule--head .m-cell { cursor: help; }
+
+.m-branch__h { width: calc(100% + 16px); margin-inline: -8px; min-height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 0; border-radius: var(--radius-chip); corner-shape: var(--corner); background: none; color: inherit; text-align: start; cursor: pointer; }
+.m-branch__h:hover { background: var(--bg-fill); }
+.m-branch__n { flex: none; width: 208px; display: flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; font-weight: 500; }
+.m-branch__n .m-note { font-weight: 400; } .m-branch__n .m-chev { flex: none; width: 12px; height: 12px; color: var(--fg-secondary); transition: transform .16s; }
+.m-branch__h[aria-expanded="true"] .m-chev { transform: rotate(180deg); }
+.m-branch__p { flex: 1; min-width: 0; }
+.m-branch__dot { flex: none; width: 8px; height: 8px; margin: 8px; border-radius: 50%; corner-shape: round; background: var(--border-strong); }
+.m-branch__b { margin: 0 0 16px 12px; padding-inline-start: 12px; border-inline-start: 1px solid var(--border-hairline); } .m-branch__b > .m-link { padding-inline: 8px; }
+.m-twig { padding: 12px 8px 4px; }
+.m-search + .m-fail, .m-fail + .m-fail { margin-top: 8px; }
+
+.m-rule__open { margin-block: 4px; padding-bottom: 8px; border-radius: var(--radius-chip); corner-shape: var(--corner); background: var(--bg-fill); animation: m-fade .2s; }
+.m-rule__top { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-items: start; padding-inline-start: 8px; }
+.m-rule__open .m-iconbtn svg { transform: rotate(180deg); width: 14px; height: 14px; }
+.m-rule__more { padding: 0 8px; }
+.m-rule__line { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 24px; }
+.m-facts { flex: 1 1 320px; display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: 13px; line-height: 20px; }
+.m-facts > div { display: inline-flex; align-items: center; gap: 8px; min-width: 0; } .m-facts dt { flex: none; color: var(--fg-secondary); } .m-facts svg { display: block; width: 14px; height: 14px; }
+.m-facts .m-link { margin-block: -12px; font-size: 13px; text-decoration: underline; text-underline-offset: 4px; }
+.m-rule__acts { flex: none; display: flex; align-items: center; gap: 24px; font-size: 13px; } .m-rule__acts .m-link { font-size: 13px; }
+.m-rule__acts .m-iconbtn { margin-inline: -12px; color: var(--fg-secondary); } .m-rule__acts .m-iconbtn svg { transform: none; width: 18px; height: 18px; } .m-rule__acts .m-iconbtn[aria-pressed="true"] { color: var(--fg-primary); } .m-rule__acts .m-iconbtn[aria-pressed="true"] svg { fill: currentColor; }
+.m-rule__old { overflow-wrap: anywhere; }
+
+.m-long { display: block; width: 100%; min-height: 48px; margin-inline-start: -8px; padding: 12px 8px; border: 0; border-radius: var(--radius-chip); corner-shape: var(--corner); background: none; resize: none; overflow: hidden; field-sizing: content; overflow-wrap: anywhere; cursor: text; }
+.m-long:hover { background: var(--bg-fill); }
+.m-long:focus { background: var(--bg-surface); }
+.m-long__hint { margin-top: 4px; visibility: hidden; } .m-long__hint[data-on] { visibility: visible; }
+
+.m-long[aria-invalid] { box-shadow: inset 0 0 0 1.5px var(--status-caution); }
+.m-long__over { margin-top: 4px; font-size: 13px; line-height: 20px; color: var(--status-caution); }
+.m-long__moved { padding: 12px 0 4px; font-size: 13px; line-height: 20px; color: var(--status-caution); overflow-wrap: anywhere; } .m-long__moved span { display: block; color: var(--fg-secondary); }
+.m-long__do { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px; }
+/* Changes that wait on this device. */
+.m-unsaved { margin-bottom: 16px; padding: 0 16px; border-radius: var(--radius-control); corner-shape: var(--corner); background: var(--bg-fill); }
+.m-unsaved > li { display: flex; align-items: center; gap: 12px; min-height: var(--row-h); } .m-unsaved .m-note, .m-unsaved .m-link { flex: none; } .m-unsaved__t { flex: 1; min-width: 0; }
+
+/* The night's changes, one line each: what happened as a picture, the text, take it back. */
+.m-change { display: flex; align-items: center; } .m-rows > .m-change { border-top: 0; }
+.m-change__go { flex: 1; min-width: 0; min-height: 44px; margin-inline-start: -8px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 0; border-radius: var(--radius-chip); corner-shape: var(--corner); background: none; color: inherit; text-align: start; } .m-change svg { flex: none; width: 14px; height: 14px; color: var(--fg-secondary); }
+button.m-change__go { cursor: pointer; } button.m-change__go:hover { background: var(--bg-fill); }
+
+@media (max-width: 760px) {
+  .m-barhead:has(.m-stages) > .m-barhead__find { flex: 1 0 100%; justify-content: flex-start; }
+  .m-barhead__end > .m-search { flex: 1; } .m-stage { padding: 0 12px; }
+  .m-rule { gap: 8px; } .m-cell { width: 44px; } .m-cell--wide { display: none; }
+  .m-branch__n { width: 156px; } .m-branch__b { margin-inline-start: 0; padding-inline-start: 0; border: 0; }
+}

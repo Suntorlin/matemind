@@ -1,0 +1,121 @@
+/* 我 and the pages under it. Only what kit.css does not have: a switch, segments, a line with controls, a fold, the gallery wall, the overview. */
+.m-switch { display: inline-grid; place-items: center end; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--radius-control); corner-shape: var(--corner); background: none; cursor: pointer; }
+.m-switch i { position: relative; width: 36px; height: 20px; border-radius: var(--radius-full); corner-shape: round; background: var(--border-strong); transition: background .16s; }
+.m-switch i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; corner-shape: round; background: var(--bg-reading); transition: transform .16s var(--ease-out); }
+.m-switch[aria-checked="true"] i { background: var(--action-primary-bg); } .m-switch[aria-checked="true"] i::after { transform: translateX(16px); }
+.m-switch[disabled] { opacity: .5; pointer-events: none; }
+
+/* The track is 32 high and the chosen part slides on it, 2 inside, so both corners share one centre (10 and 8). */
+.m-seg { --on: var(--bg-surface); position: relative; display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: 32px; margin-block: 4px; border-radius: var(--radius-control); corner-shape: var(--corner); background: var(--bg-fill); }
+.m-seg::before { content: ""; position: absolute; inset-block: 2px; inset-inline-start: 2px; width: calc((100% - 4px) / var(--n)); border-radius: var(--radius-chip); corner-shape: var(--corner); background: var(--on); box-shadow: var(--shadow-1); transform: translateX(calc(var(--i) * 100%)); transition: transform .24s var(--ease-out); }
+.m-seg button { position: relative; min-width: 64px; height: 32px; padding: 0 12px; border: 0; border-radius: var(--radius-chip); corner-shape: var(--corner); background: none; color: var(--fg-secondary); font-size: 13px; line-height: 20px; white-space: nowrap; cursor: pointer; transition: color .16s; }
+.m-seg button::after { content: ""; position: absolute; inset: -6px 0; }
+.m-seg button:hover, .m-seg button[aria-checked="true"] { color: var(--fg-primary); } .m-seg button[aria-checked="true"] { font-weight: 500; }
+/* On a dark page the surface is darker than the track, so there the chosen part is the lighter one. */
+[data-theme="dark"] .m-seg { --on: color-mix(in srgb, var(--fg-primary) 20%, var(--bg-surface)); }
+
+.m-doors { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0 32px; border-bottom: 1px solid var(--border-hairline); }
+.m-doors > li { border-top: 1px solid var(--border-hairline); } .m-row > svg { width: 18px; height: 18px; color: var(--fg-secondary); }
+.m-fail + .m-doors { margin-top: 16px; }
+
+.m-crow { display: flex; align-items: center; gap: 12px; min-height: var(--row-h); } .m-crow > .m-av, .m-nobody { flex: none; }
+.m-nobody { width: 24px; height: 24px; border: 1.5px dashed var(--border-strong); border-radius: 50%; corner-shape: round; }
+.m-crow__open { flex: 1; min-width: 0; min-height: 44px; display: flex; align-items: baseline; gap: 12px; margin-inline-start: -8px; padding: 12px 8px; border: 0; border-radius: var(--radius-chip); corner-shape: var(--corner); background: none; color: inherit; text-align: start; cursor: pointer; }
+.m-crow__flag { flex: none; white-space: nowrap; }
+.m-crow__open:hover { background: var(--bg-fill); } .m-crow__open:active { background: var(--bg-fill-hover); }
+.m-crow__value { flex: none; width: 176px; } .m-crow__value .m-inline { margin: 0; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.m-crow__end { flex: none; min-width: 44px; display: flex; align-items: center; justify-content: flex-end; color: var(--fg-secondary); }
+/* Short lines in two columns: the time and the switch stay near the words, and twice as many show. */
+.m-rows--two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--gap-section); align-items: start; } .m-rows--two > li:nth-child(2) { border-top: 0; }
+.m-crow--quiet .m-rowtitle { color: var(--fg-secondary); font-weight: 400; }
+.m-crow--fresh { margin-inline: -8px; padding-inline: 8px; border-radius: var(--radius-chip); corner-shape: var(--corner); animation: m-fresh 3s ease-out; }
+@keyframes m-fresh { 0%, 60% { background: var(--bg-fill-hover); } }
+.m-crow + .m-fail { margin-bottom: 8px; }
+
+.m-fold { list-style: none; } .m-fold > summary { cursor: pointer; list-style: none; } .m-fold > summary::-webkit-details-marker { display: none; }
+.m-fold > summary:hover { background: var(--bg-fill); } .m-fold > summary:active { background: var(--bg-fill-hover); }
+.m-fold__chev { transition: transform .16s var(--ease-out); } .m-fold[open] > summary .m-fold__chev { transform: rotate(180deg); }
+.m-fold__in { padding-bottom: 16px; } .m-fold__in--lead { padding-inline-start: 36px; }
+
+
+.m-gear { display: flex; align-items: center; gap: 0 24px; min-height: var(--row-h); border-top: 1px solid var(--border-hairline); white-space: nowrap; overflow: hidden; } .m-gear > .m-stat { min-width: 48px; font-size: 15px; } .m-gear > .m-stat svg { width: 16px; height: 16px; }
+.m-gear__i { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: var(--fg-secondary); overflow: hidden; text-overflow: ellipsis; } .m-gear__i::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; corner-shape: round; box-shadow: inset 0 0 0 1.5px var(--border-strong); }
+.m-gear__i[data-ok] { color: var(--fg-primary); } .m-gear__i[data-ok]::before { background: var(--status-positive); box-shadow: none; }
+
+.m-row__end > .m-link { justify-content: flex-end; }
+.m-links { display: flex; flex-wrap: wrap; gap: 0 24px; }
+.m-links__say { display: inline-flex; align-items: center; min-height: 44px; }
+.m-verbatim { max-height: 40dvh; overflow: auto; padding: 16px; border-radius: var(--radius-control); corner-shape: var(--corner); background: var(--bg-fill); white-space: pre-wrap; overflow-wrap: anywhere; }
+:where(.m-sheet > .m-heading + :is(p, .m-field)) { margin-top: 16px; }
+.m-sheet > .m-kv { margin: 16px 0; align-items: baseline; } .m-sheet .m-kv dd { min-width: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 1100px) { .m-rows--two { grid-template-columns: minmax(0, 1fr); } .m-rows--two > li:nth-child(2) { border-top: 1px solid var(--border-hairline); } .m-doors { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 760px) {
+  .m-doors { grid-template-columns: minmax(0, 1fr); border-bottom: 0; } .m-doors > li:first-child { border-top: 0; }
+  .m-crow__open .m-row__t { flex-shrink: 1; }
+  .m-crow { gap: 8px; } .m-crow__open { gap: 8px; padding-inline-end: 0; } .m-crow__open .m-row__n { display: none; }
+  .m-crow__value { width: 80px; font-size: 13px; color: var(--fg-secondary); } .m-crow__value .m-inline { padding: 0; } .m-crow__end { min-width: 0; } .m-crow__value:lang(en) { width: 116px; } .m-crow__value + .m-crow__end .m-switch { margin-inline-start: -8px; }
+  .m-fold__in--lead { padding-inline-start: 0; } .m-gear__i { display: none; } .m-gear > .m-stat { min-width: 0; }
+}
+
+/* gallery */
+/* The prints are shared components styled with utility classes, which live in a cascade layer. The kit reset is outside
+   any layer, so it would always win (a dark button with dark text). Inside the wall the reset steps back,
+   with no weight, so any class still wins (the serif titles, the kit's own controls). */
+:where(.m-app) :where(.m-shared, .gallery-wall) :where(h1, h2, h3, p, ul, ol, dl, dd, button, input) { margin: revert-layer; padding: revert-layer; font: revert-layer; letter-spacing: revert-layer; color: revert-layer; list-style: revert-layer; }
+.m-posters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 56px 24px; }
+.m-workbar { flex: none; display: flex; align-items: center; min-height: 48px; padding: 0 24px; }
+.m-app .gallery-wall { background: var(--bg-reading); }
+@media (max-width: 1100px) { .m-posters { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 760px) { .m-posters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 16px; } .m-workbar { padding: 0 var(--gutter); } }
+
+/* ------------------------------------------------------------- 任务总览 */
+.m-counts { display: flex; flex-wrap: wrap; gap: 0 4px; }
+.m-count1 { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; padding: 0 8px; border: 0; border-radius: var(--radius-control); corner-shape: var(--corner); background: none; cursor: pointer; } .m-count1:hover { background: var(--bg-fill); } .m-count1:active { background: var(--bg-fill-hover); }
+.m-board { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--gap-section); align-items: start; }
+.m-board__side { grid-column: 2; grid-row: 1; display: grid; gap: var(--gap-section); } .m-board__main { grid-column: 1; grid-row: 1; min-width: 0; container: board / inline-size; }
+
+.m-pair figcaption { display: flex; align-items: center; gap: 12px; min-height: 44px; margin-bottom: 8px; } .m-pair figcaption .m-rowtitle { color: var(--fg-secondary); font-size: 13px; }
+.m-pair__k { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; } .m-pair__k::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--k); }
+.m-pair [data-k="a"] { --k: var(--fg-tertiary); } .m-pair [data-k="b"] { --k: var(--fg-primary); }
+.m-pair__plot { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.m-pair__d { display: grid; justify-items: center; border-radius: var(--radius-chip); corner-shape: var(--corner); } .m-pair__d:hover { background: var(--bg-fill); }
+.m-pair__d > div { width: 100%; height: 92px; display: flex; align-items: flex-end; justify-content: center; gap: 4px; border-bottom: 1px solid var(--border-hairline); }
+.m-pair__d > .m-note { font-size: 12px; font-variant-numeric: tabular-nums; } .m-pair__d:last-child > .m-note { color: var(--fg-primary); }
+.m-pair__c { width: 18px; display: grid; justify-items: center; } .m-pair__c i { width: 14px; border-radius: 4px 4px 0 0; background: var(--k); }
+.m-pair__n { font-size: 11px; line-height: 16px; color: var(--fg-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.m-pair__why summary { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; list-style: none; cursor: pointer; } .m-pair__why summary::-webkit-details-marker { display: none; } .m-pair__why svg { width: 12px; height: 12px; } .m-pair__why[open] svg { transform: rotate(180deg); }
+
+.m-load { width: 100%; border-collapse: collapse; font-size: 15px; line-height: 20px; font-variant-numeric: tabular-nums; }
+.m-load th { font-weight: 500; text-align: start; padding: 0; } .m-load td { padding: 0 8px; text-align: end; white-space: nowrap; }
+.m-load thead button { width: 100%; min-height: 44px; display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 0 8px; border: 0; background: none; color: var(--fg-secondary); font-size: 13px; line-height: 20px; white-space: nowrap; cursor: pointer; } .m-load thead button:hover { color: var(--fg-primary); }
+/* A date that is a heading: 今天 is 「today」 in a line. */
+.m-section__h h2:lang(en)::first-letter { text-transform: uppercase; }
+/* English words are longer: a head may take two lines. */
+.m-load:lang(en) thead button { white-space: normal; text-align: end; line-height: 16px; padding-inline: 4px; } .m-load:lang(en) .m-load__who button { text-align: start; }
+.m-load thead svg { width: 14px; height: 14px; flex: none; } .m-load thead .m-load__dir { width: 10px; height: 10px; margin-inline-start: -4px; visibility: hidden; }
+.m-load [aria-sort] button { color: var(--fg-primary); } .m-load [aria-sort] .m-load__dir { visibility: visible; } .m-load [aria-sort="ascending"] .m-load__dir { transform: rotate(180deg); }
+.m-load .m-load__who button { justify-content: flex-start; padding-inline-start: 0; }
+.m-load tbody tr { position: relative; height: var(--row-h); border-top: 1px solid var(--border-hairline); } .m-load tbody tr:hover { background: var(--bg-fill); }
+.m-load tbody th a { display: flex; align-items: center; gap: 12px; min-height: 47px; } .m-load tbody th a::after { content: ""; position: absolute; inset: 0; } .m-load tbody th a span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-load tbody th a:focus-visible { box-shadow: none; } .m-load tbody th a:focus-visible::after { border-radius: var(--radius-chip); corner-shape: var(--corner); box-shadow: var(--focus-ring); }
+.m-load td > svg { display: none; } .m-load td[data-zero] { color: var(--fg-tertiary); } .m-load td[data-tone="wait"] { color: var(--status-caution); font-weight: 500; }
+.m-load .m-load__last { color: var(--fg-secondary); font-size: 13px; }
+.m-load .m-load__bar { width: 22%; } .m-load td.m-load__bar > span { display: grid; grid-template-columns: minmax(0, 1fr) 24px; align-items: center; gap: 8px; padding-inline-start: 16px; }
+.m-load__track { height: 8px; border-radius: 4px; background: var(--bg-fill); } .m-load__track i { display: block; height: 100%; border-radius: 4px; background: var(--fg-secondary); }
+.m-faces { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; min-height: var(--row-h); border-top: 1px solid var(--border-hairline); } .m-faces a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; color: var(--fg-secondary); } .m-faces a:hover { color: var(--fg-primary); }
+
+/* Not wide enough for a bar that says something (a small window, a large 字号): the number alone. */
+@container board (max-width: 800px) { .m-load .m-load__bar { width: auto; } .m-load td.m-load__bar > span { display: block; padding: 0; } .m-load__track { display: none; } }
+@media (min-width: 761px) { @container board (max-width: 700px) { .m-load .m-load__when, .m-load .m-load__last { display: none; } .m-load td, .m-load thead button { padding-inline: 4px; } } }
+@media (max-width: 1100px) { .m-board { grid-template-columns: minmax(0, 1fr); gap: 24px; } .m-board__side { grid-column: 1; grid-template-columns: 1fr 1fr; gap: var(--gap-section); } .m-board__main { grid-row: 2; } .m-load .m-load__bar { width: 16%; } }
+@media (max-width: 760px) {
+  .m-count1 { padding: 0 8px; } .m-board__side { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .m-load, .m-load tbody { display: block; }
+  /* The heads say in words what the pictures in the lines mean, and they sort. One line that moves sideways. */
+  .m-load thead { display: block; overflow-x: auto; margin-inline: calc(-1 * var(--gutter)); padding-inline: var(--gutter); } .m-load thead tr { display: flex; width: max-content; } .m-load thead button { gap: 4px; padding: 0 8px; } .m-load .m-load__who button { padding-inline-start: 0; } .m-load thead .m-load__bar { width: auto; }
+  .m-load tbody tr { display: flex; align-items: center; gap: 12px; } .m-load tbody th { flex: 1; min-width: 0; } .m-load tbody th a { gap: 8px; }
+  .m-load td { display: inline-flex; align-items: center; gap: 4px; padding: 0; color: var(--fg-secondary); font-size: 13px; } .m-load td > svg { display: block; width: 14px; height: 14px; } .m-load td[data-zero], .m-load .m-load__last, .m-load td.m-load__bar { display: none; }
+  .m-faces { gap: 0 12px; }
+}

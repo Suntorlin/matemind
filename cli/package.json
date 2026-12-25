@@ -5,11 +5,11 @@
   "author": "Kirill Dubovitskiy & weishu",
   "license": "AGPL-3.0-only",
   "type": "module",
-  "homepage": "https://github.com/matemind/matemind",
-  "bugs": "https://github.com/matemind/matemind/issues",
+  "homepage": "https://github.com/Suntorlin/matemind",
+  "bugs": "https://github.com/Suntorlin/matemind/issues",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/matemind/matemind.git",
+    "url": "git+https://github.com/Suntorlin/matemind.git",
     "directory": "cli"
   },
   "publishConfig": {

@@ -3,7 +3,6 @@ import type { Database } from 'bun:sqlite'
 import {
     addGroupMember,
     addGroupMessage,
-    addGroupTask,
     clearGroupEmployee,
     createGroup,
     deleteGroup,
@@ -13,18 +12,13 @@ import {
     getGroupMembersByNamespace,
     getGroupMessageByNamespace,
     getGroupMessages,
-    getGroupTasks,
     getGroupsByNamespace,
     getActiveTaskNamespaces,
     getGroupNote,
-    getGroupTaskByDedupeKey,
-    hasGroupTaskForTargetSession,
-    getGroupTaskByNamespace,
     removeGroupMember,
     replaceGroupSession,
     updateGroup,
     updateGroupNote,
-    updateGroupTaskStatus,
     updateTaskFields,
     type TaskFieldsPatch
 } from './groups'
@@ -44,7 +38,6 @@ import type {
     StoredGroupMember,
     StoredGroupMessage,
     StoredGroupNote,
-    StoredGroupTask
 } from './types'
 
 export class GroupStore {
@@ -175,10 +168,6 @@ export class GroupStore {
         return getGroupMessages(this.db, groupId, namespace, limit, beforeSeq)
     }
 
-    getGroupTasks(groupId: string, namespace: string, limit?: number): StoredGroupTask[] {
-        return getGroupTasks(this.db, groupId, namespace, limit)
-    }
-
     getGroupNote(groupId: string, namespace: string): StoredGroupNote | null {
         return getGroupNote(this.db, groupId, namespace)
     }
@@ -190,52 +179,6 @@ export class GroupStore {
         updatedBy?: string | null
     }): StoredGroupNote {
         return updateGroupNote(this.db, options)
-    }
-
-    addGroupTask(options: {
-        groupId: string
-        namespace: string
-        traceId: string
-        source: string
-        targetSessionId: string
-        command: string
-        status?: 'pending' | 'enqueued' | 'running' | 'completed' | 'failed' | 'expired' | 'canceled' | 'manual_done'
-        dedupeKey?: string | null
-        expiresAt?: number | null
-    }): StoredGroupTask {
-        return addGroupTask(this.db, options)
-    }
-
-    getGroupTaskByNamespace(groupId: string, taskId: string, namespace: string): StoredGroupTask | null {
-        return getGroupTaskByNamespace(this.db, groupId, taskId, namespace)
-    }
-
-    getGroupTaskByDedupeKey(groupId: string, namespace: string, dedupeKey: string): StoredGroupTask | null {
-        return getGroupTaskByDedupeKey(this.db, groupId, namespace, dedupeKey)
-    }
-
-    hasGroupTaskForTargetSession(
-        groupId: string,
-        namespace: string,
-        targetSessionId: string,
-        excludeTaskId?: string
-    ): boolean {
-        return hasGroupTaskForTargetSession(this.db, {
-            groupId,
-            namespace,
-            targetSessionId,
-            ...(excludeTaskId ? { excludeTaskId } : {})
-        })
-    }
-
-    updateGroupTaskStatus(options: {
-        groupId: string
-        taskId: string
-        namespace: string
-        status: 'pending' | 'enqueued' | 'running' | 'completed' | 'failed' | 'expired' | 'canceled' | 'manual_done'
-        error?: string | null
-    }): StoredGroupTask | null {
-        return updateGroupTaskStatus(this.db, options)
     }
 
     getConversationTurns(

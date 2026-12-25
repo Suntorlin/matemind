@@ -1,0 +1,17 @@
+/* Spaces design system (tokens and components), then the kit. */
+@import "./tokens.css";
+@import "./components.css";
+@import "../kit/kit.css";
+@import "../kit/parts/gate.css";
+@import "../kit/parts/home.css";
+@import "../kit/parts/read.css";
+@import "../kit/parts/items.css";
+@import "../kit/parts/together.css";
+@import "../kit/parts/steps.css";
+@import "../kit/parts/memory.css";
+@import "../kit/parts/me.css";
+@import "../kit/parts/staff.css";
+@import "../kit/parts/settings.css";
+@import "../kit/parts/tools.css";
+@import "../kit/parts/schedules.css";
+@import "../kit/parts/notes.css";

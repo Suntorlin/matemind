@@ -54,7 +54,15 @@ function createService(
     return new GroupService(
         store,
         publisher,
-        options?.dispatchTask ?? (async () => {}),
+        // v2: an @ is one route through the lines context; the tests read it as one payload per target.
+        async (route) => {
+            for (const targetSessionId of route.targetSessionIds) {
+                await (options?.dispatchTask ?? (async () => {}))({
+                    groupId: route.groupId, namespace: route.namespace, taskId: route.messageId, traceId: route.messageId,
+                    source: route.senderLabel, targetSessionId, command: route.text
+                })
+            }
+        },
         options?.executeNoteRefresh,
         options?.resolveSessionRoutingState
     )
@@ -216,7 +224,7 @@ describe('GroupService createGroup', () => {
         expect(reply.message.quotedMessageId).toBe(referenced.message.id)
         expect(reply.message.quotedMessage?.text).toBe('需要保留的引用上下文')
         expect(reply.message.quotedMessage?.actorName).toBe('Worker')
-        expect(reply.createdTasks).toHaveLength(1)
+        expect(reply.routedTo).toHaveLength(1)
         expect(dispatched).toHaveLength(1)
         expect(dispatched[0]?.targetSessionId).toBe(worker.id)
         expect(dispatched[0]?.command).toContain('> Worker: 需要保留的引用上下文')
@@ -277,8 +285,8 @@ describe('GroupService createGroup', () => {
         })
 
         expect(result.message.type).toBe('chat')
-        expect(result.createdTasks).toHaveLength(1)
-        expect(result.createdTasks[0]?.targetSessionId).toBe(worker.id)
+        expect(result.routedTo).toHaveLength(1)
+        expect(result.routedTo[0]).toBe(worker.id)
         expect(dispatched).toHaveLength(1)
         expect(dispatched[0]?.targetSessionId).toBe(worker.id)
         expect(dispatched[0]?.command).toContain('@AgentB')
@@ -293,9 +301,9 @@ describe('GroupService createGroup', () => {
         store.groups.addGroupMember({ groupId: created.group.id, namespace: 'default', sessionId: lead.id, role: 'lead' })
 
         const all = await service.addTimelineMessage({ groupId: created.group.id, namespace: 'default', type: 'command', payload: { text: '@all 开工' } })
-        expect(all.createdTasks.map((task) => task.targetSessionId)).toEqual([worker.id])
+        expect(all.routedTo).toEqual([worker.id])
         const direct = await service.addTimelineMessage({ groupId: created.group.id, namespace: 'default', type: 'command', payload: { text: '看一下' }, targetSessionIds: [lead.id] })
-        expect(direct.createdTasks.map((task) => task.targetSessionId)).toEqual([lead.id])
+        expect(direct.routedTo).toEqual([lead.id])
     })
 
     it('excludes origin session from @all dispatch targets', async () => {
@@ -349,7 +357,7 @@ describe('GroupService createGroup', () => {
             payload: { text: '@all 请同步进展' }
         })
 
-        const taskTargets = result.createdTasks.map((task) => task.targetSessionId).sort()
+        const taskTargets = result.routedTo.sort()
         expect(taskTargets).toEqual([workerA.id, workerB.id].sort())
         expect(taskTargets).not.toContain(origin.id)
 
@@ -404,147 +412,12 @@ describe('GroupService createGroup', () => {
             payload: { text: '@all 请同步进展' }
         })
 
-        const taskTargets = result.createdTasks.map((task) => task.targetSessionId)
+        const taskTargets = result.routedTo
         expect(taskTargets).toEqual([worker.id])
 
         const dispatchedTargets = dispatched.map((entry) => entry.targetSessionId)
         expect(dispatchedTargets).toEqual([worker.id])
         expect(dispatchedTargets).not.toContain(origin.id)
-    })
-
-    it('injects target session identity context into dispatched task command', async () => {
-        const store = new Store(':memory:')
-        const worker = store.sessions.getOrCreateSession(
-            'session-context-worker',
-            { path: '/repo/context-worker' },
-            null,
-            'default'
-        )
-        const dispatched: Array<{ command: string; targetSessionId: string }> = []
-        const service = createService(store, {
-            dispatchTask: async (payload) => {
-                dispatched.push({
-                    command: payload.command,
-                    targetSessionId: payload.targetSessionId
-                })
-            },
-            resolveSessionRoutingState: (sessionId) => (sessionId === worker.id ? { active: true } : null)
-        })
-
-        const created = service.createGroup({
-            namespace: 'default',
-            name: 'Identity Context Group',
-            sessionMemberIds: [worker.id]
-        })
-
-        const result = await service.addTimelineMessage({
-            groupId: created.group.id,
-            namespace: 'default',
-            type: 'command',
-            source: 'user:web',
-            targetSessionIds: [worker.id],
-            payload: { text: `@${worker.id} 请处理重试逻辑` }
-        })
-
-        expect(result.createdTasks).toHaveLength(1)
-        expect(dispatched).toHaveLength(1)
-        expect(dispatched[0]?.targetSessionId).toBe(worker.id)
-        expect(dispatched[0]?.command).toContain('[MATEMIND_GROUP_TASK_CONTEXT]')
-        expect(dispatched[0]?.command).toContain('Group Note Markdown Path: (disabled: in-memory store)')
-        expect(dispatched[0]?.command).toContain(`Your Matemind Session ID (self): ${worker.id}`)
-        expect(dispatched[0]?.command).toContain(`@${worker.id} 请处理重试逻辑`)
-    })
-
-    it('injects group task context only on first dispatched message per target session', async () => {
-        const store = new Store(':memory:')
-        const worker = store.sessions.getOrCreateSession(
-            'session-context-once-worker',
-            { path: '/repo/context-once-worker' },
-            null,
-            'default'
-        )
-        const dispatched: Array<{ command: string; targetSessionId: string }> = []
-        const service = createService(store, {
-            dispatchTask: async (payload) => {
-                dispatched.push({
-                    command: payload.command,
-                    targetSessionId: payload.targetSessionId
-                })
-            },
-            resolveSessionRoutingState: (sessionId) => (sessionId === worker.id ? { active: true } : null)
-        })
-
-        const created = service.createGroup({
-            namespace: 'default',
-            name: 'Identity Context Once Group',
-            sessionMemberIds: [worker.id]
-        })
-
-        const first = await service.addTimelineMessage({
-            groupId: created.group.id,
-            namespace: 'default',
-            type: 'command',
-            source: 'user:web',
-            targetSessionIds: [worker.id],
-            payload: { text: `@${worker.id} 第一条任务` }
-        })
-        const second = await service.addTimelineMessage({
-            groupId: created.group.id,
-            namespace: 'default',
-            type: 'command',
-            source: 'user:web',
-            targetSessionIds: [worker.id],
-            payload: { text: `@${worker.id} 第二条任务` }
-        })
-
-        expect(first.createdTasks).toHaveLength(1)
-        expect(second.createdTasks).toHaveLength(1)
-        expect(dispatched).toHaveLength(2)
-        expect(dispatched[0]?.targetSessionId).toBe(worker.id)
-        expect(dispatched[1]?.targetSessionId).toBe(worker.id)
-        expect(dispatched[0]?.command).toContain('[MATEMIND_GROUP_TASK_CONTEXT]')
-        expect(dispatched[1]?.command).not.toContain('[MATEMIND_GROUP_TASK_CONTEXT]')
-        expect(dispatched[1]?.command).toContain(`@${worker.id} 第二条任务`)
-    })
-
-    it('keeps slash command text unchanged when dispatching task', async () => {
-        const store = new Store(':memory:')
-        const worker = store.sessions.getOrCreateSession(
-            'session-slash-worker',
-            { path: '/repo/slash-worker' },
-            null,
-            'default'
-        )
-        const dispatched: Array<{ command: string; targetSessionId: string }> = []
-        const service = createService(store, {
-            dispatchTask: async (payload) => {
-                dispatched.push({
-                    command: payload.command,
-                    targetSessionId: payload.targetSessionId
-                })
-            },
-            resolveSessionRoutingState: (sessionId) => (sessionId === worker.id ? { active: true } : null)
-        })
-
-        const created = service.createGroup({
-            namespace: 'default',
-            name: 'Slash Command Group',
-            sessionMemberIds: [worker.id]
-        })
-
-        const result = await service.addTimelineMessage({
-            groupId: created.group.id,
-            namespace: 'default',
-            type: 'command',
-            source: 'user:web',
-            targetSessionIds: [worker.id],
-            payload: { text: '/status' }
-        })
-
-        expect(result.createdTasks).toHaveLength(1)
-        expect(dispatched).toHaveLength(1)
-        expect(dispatched[0]?.targetSessionId).toBe(worker.id)
-        expect(dispatched[0]?.command).toBe('/status')
     })
 
     it('does not dispatch user-origin chat mentions', async () => {
@@ -575,7 +448,7 @@ describe('GroupService createGroup', () => {
             payload: { text: `@${worker.id} 这是一条普通聊天` }
         })
 
-        expect(result.createdTasks).toHaveLength(0)
+        expect(result.routedTo).toHaveLength(0)
         expect(dispatched).toHaveLength(0)
     })
 
@@ -605,15 +478,6 @@ describe('GroupService createGroup', () => {
             source: 'user:web',
             targetSessionIds: [worker.id],
             payload: { text: '@session-worker finish dashboard api migration' }
-        })
-        store.groups.addGroupTask({
-            groupId: created.group.id,
-            namespace: 'default',
-            traceId: 'trace-1',
-            source: 'user:web',
-            targetSessionId: worker.id,
-            command: 'finish dashboard api migration',
-            status: 'running'
         })
 
         const refreshResult = await service.refreshGroupNote({
@@ -784,15 +648,6 @@ describe('GroupService createGroup', () => {
             source: 'user:web',
             payload: { text: 'before delete' }
         })
-        store.groups.addGroupTask({
-            groupId: created.group.id,
-            namespace: 'default',
-            traceId: 'trace-delete',
-            source: 'user:web',
-            targetSessionId: session.id,
-            command: 'cleanup',
-            status: 'pending'
-        })
         service.updateGroupNote({
             groupId: created.group.id,
             namespace: 'default',
@@ -805,7 +660,6 @@ describe('GroupService createGroup', () => {
         expect(store.groups.getGroupByNamespace(created.group.id, 'default')).toBeNull()
         expect(store.groups.getGroupMembersByNamespace(created.group.id, 'default')).toHaveLength(0)
         expect(store.groups.getGroupMessages(created.group.id, 'default')).toHaveLength(0)
-        expect(store.groups.getGroupTasks(created.group.id, 'default')).toHaveLength(0)
         expect(store.groups.getGroupNote(created.group.id, 'default')).toBeNull()
 
         const removed = events.find((event) => event.type === 'group-removed' && event.groupId === created.group.id)
@@ -846,7 +700,7 @@ describe('GroupService employee mentions', () => {
         })
 
         // The mention resolved to the offline employee session; waking it is the dispatcher's job.
-        expect(result.createdTasks.map((task) => task.targetSessionId)).toEqual([main.id])
+        expect(result.routedTo).toEqual([main.id])
         expect(dispatched).toHaveLength(1)
         expect(dispatched[0]?.targetSessionId).toBe(main.id)
 
@@ -861,6 +715,47 @@ describe('GroupService employee mentions', () => {
             actorSessionId: 'user',
             payload: { text: '@路人 在吗' }
         })
-        expect(miss.createdTasks).toHaveLength(0)
+        expect(miss.routedTo).toHaveLength(0)
+    })
+})
+
+describe('GroupService: code and quotations address nobody', () => {
+    // As sessions wrote them when they explained the count rule.
+    const TODAY = [
+        '1. **@ 多人怎么算**：@ 几个人就算几条。@all 按群里的人数算，发消息的人自己不算。群里不 @ 人的普通消息不计数，也不会被拦。',
+        '- 每 @ 一个人算一条，和 ask、tell 合在一起数。@all 按群里人数算，不算发消息的人自己。',
+    ]
+    function setup() {
+        const store = new Store(':memory:')
+        const origin = store.sessions.getOrCreateSession('echo-o', { path: '/repo/o', name: 'Origin' }, null, 'default')
+        const others = [0, 1, 2].map((i) => store.sessions.getOrCreateSession(`echo-w${i}`, { path: `/repo/w${i}`, name: `W${i}` }, null, 'default'))
+        const service = createService(store, { resolveSessionRoutingState: () => ({ active: true }) })
+        const group = service.createGroup({ namespace: 'default', name: 'Echo', sessionMemberIds: [origin.id, ...others.map((s) => s.id)] }).group
+        const base = { groupId: group.id, namespace: 'default' }
+        const sessionChat = (text: string) => service.addTimelineMessage({ ...base, type: 'chat', source: `session:${origin.id}`, actorSessionId: origin.id, actorName: 'Origin', payload: { text } })
+        const userCommand = (text: string) => service.addTimelineMessage({ ...base, type: 'command', source: 'user:web', payload: { text } })
+        return { origin, others, sessionChat, userCommand }
+    }
+
+    it("today's rule sentences from a session reach nobody", async () => {
+        const t = setup()
+        for (const text of TODAY) expect((await t.sessionChat(text)).routedTo).toEqual([])
+    })
+
+    it('a session reaches everybody only when the message starts so; a named one wherever it stands', async () => {
+        const t = setup()
+        expect((await t.sessionChat('@all 开工')).routedTo.sort()).toEqual(t.others.map((s) => s.id).sort())
+        expect((await t.sessionChat('今晚发版，@all 看一下')).routedTo).toEqual([])
+        expect((await t.sessionChat('结论在报告里，@W1 你看一下')).routedTo).toEqual([t.others[1]!.id])
+    })
+
+    it('a user broadcasting still reaches every member; quoted or coded mentions do not', async () => {
+        const t = setup()
+        expect((await t.userCommand('今晚发版，@all 看一下')).routedTo).toHaveLength(4)
+        expect((await t.userCommand('他说「@all 按群里人数算」，对吗')).routedTo).toEqual([])
+        expect((await t.userCommand('规则原文是 "@all counts every member"')).routedTo).toEqual([])
+        expect((await t.userCommand('> @all 按群里人数算\n这句是架构师写的')).routedTo).toEqual([])
+        expect((await t.userCommand('用 `@all` 要省着点，例如\n```\n@all 开工\n```')).routedTo).toEqual([])
+        expect((await t.userCommand('『@W0』是名字，@W2 你来')).routedTo).toEqual([t.others[2]!.id])
     })
 })

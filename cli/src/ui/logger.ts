@@ -188,7 +188,7 @@ class Logger {
           timestamp: new Date().toISOString(),
           level,
           message: `${message} ${args.map(a => 
-            typeof a === 'object' ? JSON.stringify(a, null, 2) : String(a)
+            typeof a === 'object' ? safeJson(a, 2) : String(a)
           ).join(' ')}`,
           source: 'cli',
           platform: process.platform
@@ -200,9 +200,9 @@ class Logger {
   }
 
   private logToFile(prefix: string, message: string, ...args: unknown[]): void {
-    const logLine = `${prefix} ${message} ${args.map(arg => 
-      typeof arg === 'string' ? arg : JSON.stringify(arg)
-    ).join(' ')}\n`
+    const logLine = redactLogLine(`${prefix} ${message} ${args.map(arg => 
+      typeof arg === 'string' ? arg : safeJson(arg)
+    ).join(' ')}`) + '\n'
     
     // Send to remote server if configured
     if (this.dangerouslyUnencryptedServerLoggingUrl) {
@@ -228,6 +228,23 @@ class Logger {
       // In production, fail silently to avoid disturbing Claude session
     }
   }
+}
+
+/** Keys whose value is a secret wherever they stand (an AxiosError carries its request headers in toJSON). */
+const SECRET_KEY = /^(?:authorization|proxy-authorization|cookie|set-cookie|x-api-key|api[-_]?key|token|access[-_]?token|refresh[-_]?token|cli[-_]?api[-_]?token|password|secret)$/i
+export function safeJson(value: unknown, space?: number): string {
+  try {
+    return JSON.stringify(value, (key, v) => (key && SECRET_KEY.test(key) && v != null && v !== '' ? '[redacted]' : v), space) ?? String(value)
+  } catch {
+    return String(value)
+  }
+}
+/** What a key name does not catch: a bearer token or a token in a URL inside some text. */
+export function redactLogLine(line: string): string {
+  return line
+    .replace(/(\b(?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]{8,}/g, '$1[redacted]')
+    .replace(/([?&](?:token|access_token|key|api_key|apikey|secret|password)=)[^&\s#"'\\]+/gi, '$1[redacted]')
+    .replace(/\bsk-ant-[a-z0-9]+-[A-Za-z0-9_-]{20,}/g, 'sk-ant-[redacted]')
 }
 
 // Will be initialized immideately on startup

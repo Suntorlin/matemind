@@ -24,6 +24,7 @@ import { localZone, nextWords, scheduleWhen, ONCE } from './scheduleTime'
 import { nextTiming } from '@matemind/protocol/schedules'
 import { arrangeStaff, counted } from './model'
 import { createDeskMock, DESK_REPORTS } from './deskMock'
+import { demoPicture } from './picturesMock'
 import { BACKGROUND_MARK, type ItemGroup } from '@matemind/protocol/v2'
 import { cutBackground, withGroups } from './together'
 
@@ -593,6 +594,8 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
         },
         async reportAsset(_reportId, assetId) {
             if (assetId === 'gone') throw new SourceError('这张图不在了', 'not_found')
+            const drawn = demoPicture(assetId)
+            if (drawn) return delay(new Blob([drawn], { type: 'image/svg+xml' }), ms)
             const hue = [...assetId].reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 360, 7)
             return delay(new Blob([`<svg xmlns="http://www.w3.org/2000/svg" width="720" height="960"><rect width="720" height="960" fill="hsl(${hue} 55% 60%)"/><text x="60" y="160" font-size="88" fill="#fff" font-family="sans-serif">${assetId.replace(/[^\w-]/g, '')}</text></svg>`], { type: 'image/svg+xml' }), ms)
         },

@@ -11,11 +11,9 @@ The first mate for your AI coding agents.
 
 **[Try the live demo →](https://suntorlin.github.io/matemind/)** It runs in your browser with demo data; no install, no AI calls. <!-- public-safety: allow -->
 
-![Matemind on the phone: the inbox, one item with a decision to make, and the handover of last night](docs/assets/screenshots/phones-en.png)
+![Say what you want, go through what waits, read the report and pick one](docs/assets/screenshots/demo-en.gif)
 
-![Matemind on the desktop: the list of items, a report, and the decisions on the right](docs/assets/screenshots/desktop-en.png)
-
-<sub>Screenshots use demo data.</sub>
+<sub>Recorded in the live demo. All data is made up.</sub>
 
 > **English and Chinese.** Matemind starts in the language of your browser. Change it in Me → Settings → Language. In English, two parts are not ready yet: a request is not split up (all of it goes to the supervisor, who hands it out), and phone notifications are in Chinese.
 
@@ -26,9 +24,75 @@ You see only the two ends: a box where you say what you want, and an inbox with 
 
 Matemind runs on your own machines. You control it from a phone or a browser.
 
+## When it helps
+
+<table>
+<tr><td width="50%" valign="top">
+
+**You think of something and do not want to manage it**
+
+Write one line and go on with your day. An employee takes it. Work that fits nobody goes to the supervisor.
+
+<img alt="One line in the box, above the inbox" src="docs/assets/screenshots/scene-say-en.png">
+
+</td><td width="50%" valign="top">
+
+**You want to pick, not to write**
+
+The employee brings the options, the reason and a recommendation. You press one button, or write your own answer.
+
+<img alt="The report on the left, the decision on the right" src="docs/assets/screenshots/scene-review-en.png">
+
+</td></tr>
+<tr><td width="50%" valign="top">
+
+**It worked all night, and you have five minutes**
+
+The handover says what is done, what is stuck, what was settled without you, and what was sent back.
+
+<img alt="The handover of last night" src="docs/assets/screenshots/scene-handover-en.png">
+
+</td><td width="50%" valign="top">
+
+**The same job comes back every week**
+
+Say who does what and when. If a run fails, the page says why.
+
+<img alt="Schedules, with the result of the last run" src="docs/assets/screenshots/scene-schedules-en.png">
+
+</td></tr>
+</table>
+
+**You are not at your desk.** The same inbox is on your phone: read the report, decide, send a note back.
+
+![Matemind on the phone: the inbox, one item with a decision to make, and the handover of last night](docs/assets/screenshots/phones-en.png)
+
+### Things to say
+
+| Say this | What happens |
+|---|---|
+| Fix the login bug and show me the test results | An employee works in its folder and hands in a report |
+| In Schedules: every Monday at 9:00, sum up last week's sign-ups | It runs on time. It has an owner and a time zone |
+| Make three versions of the banner, and suggest one | A report with the three, and one decision for you |
+| Always ask me before you spend money | A rule, with your own words as the source |
+| ⌘K: What is stuck right now? | Xiaoha reads the work of all employees and answers |
+
 ## Features
 
-### Say what you want
+| You want | Matemind does |
+|---|---|
+| Less to manage | One box for everything. Each item has one owner, and a supervisor for the rest. |
+| Fewer questions | Only five kinds of things reach the inbox. Each question comes with options. |
+| To trust the result | Reports with evidence. Mark a passage, write a note, send it back. |
+| Work that does not stop | It sees stuck work, tries one repair, and tells you once if that does not help. |
+| Not to repeat yourself | Rules with your own words, for everybody, one employee or one topic. |
+| Your choice of model | Claude, Codex or Gemini, for each employee or each item. Several accounts and machines. |
+| Your data at home | The hub, the files and the database are on your machines. The models run at their providers. |
+
+<details>
+<summary><b>All features</b></summary>
+
+#### Say what you want
 
 - **One box.** Write one thing, or many things in one message. Matemind splits them into items and shows the plan. You change the plan before the work starts.
 - **Items.** Each piece of work is an item with one owner. You can put a new item aside for later, pause it, or give it to another employee.
@@ -36,7 +100,7 @@ Matemind runs on your own machines. You control it from a phone or a browser.
 - **Employees.** Add an employee with a name and one sentence about the job. Each employee has a folder, rules and a memory. An employee can split work into clones that run at the same time.
 - **Xiaoha**, named 小哈. Your overseer. Press ⌘K and ask how things are going. It reads the work of all employees and answers you. It takes no work itself.
 
-### Decide less
+#### Decide less
 
 - **Inbox.** Only five kinds of things reach you: decisions, finished work, a broken rule, a fault that Matemind could not repair, and the daily digest.
 - **Decisions with options.** An agent asks with the `ask_user` tool. You get options, and one of them can be the recommendation. When none of them fits, you write your own answer. It goes back to the session that waits.
@@ -45,35 +109,37 @@ Matemind runs on your own machines. You control it from a phone or a browser.
 - **Handover.** In the morning you see what was finished overnight, what was decided without you, and what was sent back.
 - **Gallery.** Put good reports on a wall. Show one to other people with its share link.
 
-### Keep watch
+#### Keep watch
 
 - **Rules that repair.** Matemind sees when work is stuck, when a session is gone, or when a schedule did not run. It tries one repair. If the problem stays, it tells you once.
 - **Activity page.** See which sessions run, on which machine, and what they wait for. Pause one, or open its terminal and files.
 - **Schedules.** Write who does what and when, for example “every Monday at 9:00”. Cron also works. Each schedule has a time zone.
 - **Task overview.** Per employee: what waits for you, what runs, and what was delivered in the last 7 days.
 
-### Remember
+#### Remember
 
 - Say "always do it like this" and Matemind keeps the rule, with your own words as the source.
 - Each memory has an address: everybody, one employee, or one topic. At the start of work, an employee gets the rules that match.
 - What an agent proposes stays a candidate until it proves useful. Candidates expire after 30 days.
 - The memory page shows what is used, what was merged at night, and lets you undo it.
 - Known limit: the `memory_search` and `memory_propose` tools of agents still use the memory store of the first version. The memory page and the rules at the start of work use the new one.
-- An optional judge model sorts new memories (`JEV_API_KEY` or `OPENROUTER_API_KEY`). It sends the text of the memory to that provider and costs money. Without a key, Matemind uses its built-in rules only.
+- An optional judge model sorts new memories (`JEV_API_KEY` or `OPENROUTER_API_KEY`). It sends the text of the memory to that provider and costs money. Without a key, only what you say with words like “always”, “never” or “from now on” becomes a rule.
 
-### Models, accounts and machines
+#### Models, accounts and machines
 
 - **Claude, Codex and Gemini.** Pick the model and the thinking level for an employee, for one item, or for one message box.
 - **Several Claude accounts.** Add accounts per machine, see the quota that is left, and set the order. Matemind can go to the next account when one is used up.
 - **Several machines.** Each machine runs its own runner. All runners connect to one hub. Give each machine its own `MATEMIND_HOME`; a copied folder has the same machine ID.
 - **Usage.** Settings shows token totals and cost estimates from the local Claude and Codex logs.
 
-### Also included
+#### Also included
 
 - **Terminal sessions.** `matemind`, `matemind codex`, `matemind cursor`, `matemind gemini` and `matemind opencode` start the official CLI and connect the session to the hub. Continue on the phone, then press space twice in the terminal to take it back. Employees use only Claude, Codex and Gemini.
 - **Web app on the phone.** Install it as a PWA (Progressive Web App) and turn on notifications.
 - **Voice, optional.** Talk to Xiaoha in the browser. You must supply a Gemini API key. See [Voice Assistant](docs/guide/voice-assistant.md).
 - **Telegram, optional.** Get notifications and answer permission requests in Telegram.
+
+</details>
 
 ## Before you start: permissions
 

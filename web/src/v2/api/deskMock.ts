@@ -51,7 +51,8 @@ export function createDeskMock(ids: { employees: string[]; reports: string[]; it
         ['封面字数能不能到 8 个', '你定过，不超过 6 个', 'ruled'], ['用哪个时区算「昨天」', '你定过，北京时间', 'ruled'],
     ].map(([question, how, reason], i) => ({ id: `h${i}`, question, how, reason: reason as HeldAsk['reason'], employeeId: e(i), at: now - (i + 3) * H }))
     const take = (id: string) => { const a = open.find((x) => x.id === id); if (!a) throw new SourceError('这件事已经定过了', 'not_found'); open = open.filter((x) => x !== a); gone.set(id, a); return a }
-    const names: [RegExp, number, string][] = [[/封面|海报/, 0, '插画和海报归它'], [/页面|排版|按钮/, 1, '页面和视觉归它'], [/上线|网站|分享/, 2, '云朵桌面版归它']]
+    /** By their place in EMPLOYEES of mock.ts; who fits nobody goes to 主管. */
+    const names: [RegExp, number, string][] = [[/封面|海报|插画/, 5, '插画和海报归它'], [/书讯|促销/, 3, '书讯和促销归它'], [/页面|排版|按钮/, 1, '页面和视觉归它'], [/上线|网站|分享/, 2, '云朵桌面版归它']], boss = 7
     return {
         asks: () => wait(open),
         asksOfItem: async (itemId, reports) => wait([...open, ...gone.values()].filter((a) => a.reportId && (reports.includes(a.reportId) || (a.lineId === itemId && itemId !== '-'))).map((a) => ({ ...a, old: false, answer: gone.has(a.id) ? said.get(a.id) ?? '定过了' : null }))),
@@ -79,7 +80,7 @@ export function createDeskMock(ids: { employees: string[]; reports: string[]; it
                 else if (/[？?吗呢]$/.test(t)) parts.push({ ...base, kind: 'question' })
                 else if (/^(以后|都要|不要再|永远)/.test(t)) parts.push({ ...base, kind: 'rule' })
                 else {
-                    const hit = names.find(([re]) => re.test(t)), who = employeeId ?? (hit ? e(hit[1]) : e(5))
+                    const hit = names.find(([re]) => re.test(t)), who = employeeId ?? e(hit?.[1] ?? boss)
                     const same = parts.find((p) => p.kind === 'do' && p.employeeId === who)
                     if (same) { same.points = [...(same.points.length ? same.points : [same.title]), t]; same.title = `${same.points[0]}，等 ${same.points.length} 处`; same.segments.push(i) }
                     else parts.push({ ...base, kind: 'do', employeeId: who, reason: employeeId ? '你指定的' : hit?.[2] ?? '没有对上哪位员工，先给主管' })
@@ -108,7 +109,7 @@ export function createDeskMock(ids: { employees: string[]; reports: string[]; it
             if (gone) groups.splice(groups.indexOf(g), 1)
             return wait(gone ? null : g)
         },
-        runPlan: (parts) => wait({ failed: [], started: parts.map((p) => ({ partId: p.id, lineId: p.kind === 'do' ? p.lineId ?? ids.items[0] ?? null : null, memoryId: p.kind === 'rule' ? 'm-new' : null })) }),
+        runPlan: (parts) => wait({ failed: [], started: parts.map((p, i) => ({ partId: p.id, lineId: p.kind === 'do' ? p.lineId ?? ids.items[i] ?? null : null, memoryId: p.kind === 'rule' ? 'm-new' : null })) }),
         overview: () => {
             const today = new Date(); today.setHours(0, 0, 0, 0)
             const counts = [[1, 2, 1, 0, 12, 20, 0.1], [1, 1, 0, 0, 9, 18, 0.4], [0, 1, 0, 1, 7, 9, 2], [1, 3, 0, 0, 21, 14, 0.2], [0, 0, 2, 0, 3, 6, 26], [0, 1, 0, 0, 4, 11, 5]]

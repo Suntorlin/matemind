@@ -1,3 +1,4 @@
+import { inTwo } from '@/i18n/runtime'
 import { useState, type ReactNode } from 'react'
 import { useDeleteSchedule, useEditSchedule, useRerunSchedule, useRestoreSchedule } from '../api/hooks'
 import type { Schedule, ScheduleChange, ScheduleWas } from '../api/model'
@@ -73,7 +74,7 @@ export function useScheduleActions(options: { onOpen: (s: Schedule) => void; onS
             void each(l, async (s) => { last.push(await edit.mutateAsync([s.id, { paused: !on }, {}])) }).then(({ did, rest }) => {
                 const said = did.length > 1 || list.length > 1 ? `${did.length} 个定时${on ? `打开了${last.every((s) => s.held) ? `，${HELD}` : ''}` : '暂停了'}` : on ? `打开了，${nextOf(last[0]!)}` : '暂停了'
                 toast(`${said}${stay.length ? `。${off}` : ''}${rest}`, undo(() => each(did, (s) => edit.mutateAsync([s.id, { paused: on }, {}]))))
-            }, (e) => toast(`没${on ? '打开' : '暂停'}：${why(e)}`, ...(saysNo(e) ? [] : [{ label: '再试', run: () => actions.turn(list, on) }])))
+            }, (e) => toast(`没${on ? inTwo('打开', 'Turning it on') : inTwo('暂停', 'Pausing it')}：${why(e)}`, ...(saysNo(e) ? [] : [{ label: '再试', run: () => actions.turn(list, on) }])))
         },
         runNow: async (s: Schedule) => { const no = lacks(s); if (no) throw new SourceError(no, 'invalid_input'); await rerun.mutateAsync([s.id]); toast('开始做了') },
         remove: setDeleting,

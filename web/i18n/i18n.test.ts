@@ -53,6 +53,6 @@ describe('the build step', () => {
         expect(out("const a = `${x ? '是' : '否'}，好`")).toBe('const a = __t("{0}，好", (x ? __t("是") : __t("否")))')
     })
     it('leaves keys, types, patterns, what is looked for, and what is marked', () => {
-        for (const code of ["const a = { 好: 1, '坏': 2 }", "type A = '好' | '坏'", 'const a = /好/.test(b)', "b.startsWith('好')", "b.replace('好', '')", "const a = '好' // i18n: raw", "// i18n: raw file\nconst a = '好'"]) expect([code, out(code)]).toEqual([code, undefined])
+        for (const code of ["const a = { 好: 1, '坏': 2 }", "type A = '好' | '坏'", 'const a = /好/.test(b)', "b.startsWith('好')", "b.replace('好', '')", "const a = '好' // i18n: raw", "// i18n: raw file\nconst a = '好'", "const a = inTwo('打开', 'Open')"]) expect([code, out(code)]).toEqual([code, undefined])
     })
 })

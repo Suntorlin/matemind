@@ -1,3 +1,4 @@
+import { inTwo } from '@/i18n/runtime'
 import { useEffect, useMemo, useReducer, useState, type ReactNode } from 'react'
 import { useMinuteClock } from '@/hooks/useMinuteClock'
 import { useDiscardNote, useItems, useNote, useSource } from '../api/hooks'
@@ -39,7 +40,7 @@ export function NewNote(props: { onLeave: () => void }) {
 export function useHandOver(i: Item, give: ReturnType<typeof useItemActions>['give']) {
     const staff = useStaffChoices(), people = useEmployeeMap()
     const [state, setState] = useState<{ to: string; error?: unknown } | null>(null)
-    const handed = isHanded(i, people), owner = people.get(i.employeeId ?? '')?.name ?? '员工'
+    const handed = isHanded(i, people), owner = people.get(i.employeeId ?? '')?.name ?? inTwo('员工', 'the employee')
     // The owner of now first: for work that came from before, that is most often the answer.
     const own = staff.find((s) => s.value === i.employeeId)
     const options = own ? [{ ...own, sub: handed ? undefined : '现在归这一位' }, ...staff.filter((s) => s !== own)] : staff

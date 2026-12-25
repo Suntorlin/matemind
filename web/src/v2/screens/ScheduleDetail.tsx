@@ -1,3 +1,4 @@
+import { inTwo } from '@/i18n/runtime'
 import { useEffect, useRef, useState } from 'react'
 import { useScheduleRuns } from '../api/hooks'
 import type { Schedule, ScheduleChange } from '../api/model'
@@ -52,9 +53,9 @@ export function ScheduleDetail(props: { s: Schedule; act: ScheduleActions; onClo
     const start = () => { setError(null); act.runNow(s).then(props.onClose, (e) => setError({ what: '没开始', e, again: saysNo(e) ? undefined : start })) }
     return (
         <Sheet title={s.what} onClose={props.onClose} foot={<><Button kind="ghost" onClick={props.onClose}>关上</Button>{s.held ? null : <Button kind="primary" busy={act.starting} onClick={start}>现在做一次</Button>}</>}
-            head={<PlanHead end={<>{canTurn(s) ? <Switch on={!s.paused} label={s.paused ? '暂停' : '开着'} busy={act.turning} onChange={(on) => act.turn([s], on)} /> : null}<IconButton label="更多" onClick={(e) => act.open(s, e.currentTarget)}><IconMore /></IconButton></>}><InlineEdit wrap value={s.what} label="名字" onSave={rename} /></PlanHead>}>
+            head={<PlanHead end={<>{canTurn(s) ? <Switch on={!s.paused} label={s.paused ? inTwo('暂停', 'Paused') : '开着'} busy={act.turning} onChange={(on) => act.turn([s], on)} /> : null}<IconButton label="更多" onClick={(e) => act.open(s, e.currentTarget)}><IconMore /></IconButton></>}><InlineEdit wrap value={s.what} label="名字" onSave={rename} /></PlanHead>}>
             <KV items={[
-                ['谁', <Pick key="who" label="谁来做" value={s.employeeId} show={who?.name ?? '没指定员工'} options={staff} onPick={(id) => put({ employeeId: id }, `交给${staff.find((x) => x.value === id)?.label ?? '员工'}了`)} />],
+                ['谁', <Pick key="who" label="谁来做" value={s.employeeId} show={who?.name ?? '没指定员工'} options={staff} onPick={(id) => put({ employeeId: id }, `交给${staff.find((x) => x.value === id)?.label ?? inTwo('员工', 'the employee')}了`)} />],
                 ['什么时候', <When key="when" s={s} act={act} zone />],
                 ['下一次', nextLine(s)],
                 ...(s.targetLineId ? [['在哪做', '它的主对话里'] as [string, string]] : []),

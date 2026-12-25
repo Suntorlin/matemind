@@ -309,7 +309,7 @@ function one(date: RegExpExecArray | null, near: string | undefined, [h, min]: [
         at = day(y)
         if (!date[1] && (at === null || now - at > 90 * 86_400_000)) at = day(y + 1)
     } else {
-        const n = near === '大后天' ? 3 : near === '后天' ? 2 : /明/.test(near!) ? 1 : 0
+        const n = near === '大后天' ? 3 : near === '后天' ? 2 : /明/.test(near!) ? 1 : 0 // i18n: raw
         at = localTimeToInstant(new Date((dayOf(today) + n) * 86_400_000).toISOString().slice(0, 10) + clock, timezone)
     }
     if (at === null) return { error: '没有这一天' }

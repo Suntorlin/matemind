@@ -1,3 +1,4 @@
+import { inTwo } from '@/i18n/runtime'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '@/api/client'
@@ -258,7 +259,7 @@ function Preview(props: { api: ApiClient; session: Session }) {
     return (
         <PageBox>
             <AddressBar value={typed} onChange={(v) => { setTyped(v); setBad('') }} onOpen={() => open(typed)}>
-                {typed.trim() !== (shown ?? '') ? <Button small submit kind="primary" busy={save.isPending}>{typed.trim() ? '打开' : '清掉'}</Button> : shown ? <IconButton label="重新打开" onClick={() => setN(n + 1)}><IconReload /></IconButton> : null}
+                {typed.trim() !== (shown ?? '') ? <Button small submit kind="primary" busy={save.isPending}>{typed.trim() ? inTwo('打开', 'Open') : '清掉'}</Button> : shown ? <IconButton label="重新打开" onClick={() => setN(n + 1)}><IconReload /></IconButton> : null}
                 {shown ? <IconButton label="在新标签里打开" onClick={() => window.open(shown, '_blank', 'noopener')}><IconOut /></IconButton> : null}
                 {old.length ? <Pick look="pill" label="以前打开过的" value="" icon={<IconClock />} show={phone ? '' : '以前的'} options={old.map((u) => ({ value: u, label: u.replace(/^https?:\/\//, '').replace(/\/$/, '') }))} onPick={open} /> : null}
             </AddressBar>

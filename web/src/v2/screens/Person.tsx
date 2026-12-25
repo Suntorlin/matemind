@@ -1,3 +1,4 @@
+import { inTwo } from '@/i18n/runtime'
 import { modelName, resolveModel } from '@matemind/protocol/v2'
 import { ROLE_MAX } from '@matemind/protocol/v2'
 import { useEffect, useState } from 'react'
@@ -191,7 +192,7 @@ function Leave(props: { e: EmployeeDetail }) {
 function OnOff(props: { e: EmployeeDetail }) {
     const { e } = props, pause = usePauseItem()
     if (e.pauseReason === 'trial') return <>暂停，等你放开试用</>
-    if (!e.mainConversationId) return <>{e.pauseReason ? '暂停' : '开着'}</>
+    if (!e.mainConversationId) return <>{e.pauseReason ? inTwo('暂停', 'Paused') : '开着'}</>
     const set = (off: boolean) => !online() ? toast('没改成：现在没有网络') : pause.mutateAsync([e.mainConversationId!, off]).then(() => toast(off ? `${e.name}暂停了，手上的事也暂停着` : `${e.name}开着了`, { label: '撤回', run: () => void set(!off) }), (x) => toast(`没改成：${why(x)}`))
     return <Switch label={`${e.name}开着`} on={!e.pauseReason} busy={pause.isPending} onChange={(on) => void set(!on)} />
 }

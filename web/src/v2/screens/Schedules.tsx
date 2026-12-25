@@ -1,3 +1,4 @@
+import { inTwo } from '@/i18n/runtime'
 import { useEffect, useRef, useState } from 'react'
 import { nextTiming } from '@matemind/protocol/schedules'
 import { useCreateSchedule, useEmployeeTimezone, useEmployees, useSchedules } from '../api/hooks'
@@ -14,7 +15,7 @@ const SEARCH_FROM = 12, NOBODY = '-', NONE: Schedule[] = []
 /** On, off and expired. 定时 and 我 both show these, so the numbers cannot differ. */
 export function scheduleStats(all: Schedule[]): StatOf[] {
     const live = all.filter((s) => !s.past), on = live.filter((s) => !s.paused).length
-    return [{ icon: IconRepeat, n: on, label: live.some((s) => s.held) ? '打开了，放开后才做' : '开着' }, { icon: IconPause, n: live.length - on, label: '暂停' }, { icon: IconClock, n: all.length - live.length, label: '过期了' }]
+    return [{ icon: IconRepeat, n: on, label: live.some((s) => s.held) ? '打开了，放开后才做' : '开着' }, { icon: IconPause, n: live.length - on, label: inTwo('暂停', 'Paused') }, { icon: IconClock, n: all.length - live.length, label: '过期了' }]
 }
 
 /** Said once for the whole page. A few people may be left out of the trial. */
@@ -89,7 +90,7 @@ function Line(props: { s: Schedule; act: ScheduleActions; fresh?: boolean; onOpe
     return (
         <ControlRow id={s.id} who={known ? s.employeeId : null} state={s.state} quiet={s.past} fresh={props.fresh} title={s.what} flag={isBlank(s) && !s.past ? ['还没写要做什么', '没内容'] : undefined} note={[otherClock(s.timezone) && s.kind !== 'manual' ? zoneName(s.timezone!) : '', s.last === '还没做过' ? '' : s.last].filter(Boolean).join('，')} onOpen={props.onOpen} onMore={(from) => act.open(s, from)}
             value={<When s={s} act={act} />}
-            end={canTurn(s) ? <Switch on={!s.paused} label={`${s.what}，${s.paused ? '暂停' : '开着'}`} busy={act.turning} onChange={(on) => act.turn([s], on)} /> : ''} />
+            end={canTurn(s) ? <Switch on={!s.paused} label={`${s.what}，${s.paused ? inTwo('暂停', 'Paused') : '开着'}`} busy={act.turning} onChange={(on) => act.turn([s], on)} /> : ''} />
     )
 }
 

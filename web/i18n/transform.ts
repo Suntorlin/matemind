@@ -46,7 +46,7 @@ export function transform(code: string, file: string): { code: string; map: unkn
         if (ts.isLiteralTypeNode(p) || ts.isImportDeclaration(p) || ts.isExportDeclaration(p) || ts.isEnumMember(p) || ts.isTaggedTemplateExpression(p)) return true
         if ((ts.isPropertyAssignment(p) || ts.isPropertySignature(p) || ts.isMethodDeclaration(p)) && p.name === n) return true
         if (ts.isElementAccessExpression(p) && p.argumentExpression === n) return true
-        if ((ts.isNewExpression(p) || ts.isCallExpression(p)) && p.expression.getText(src) === 'RegExp') return true
+        if ((ts.isNewExpression(p) || ts.isCallExpression(p)) && /^(?:RegExp|inTwo)$/.test(p.expression.getText(src))) return true
         if (ts.isCallExpression(p) && ts.isPropertyAccessExpression(p.expression)) {
             const name = p.expression.name.text
             if (LOOKS_FOR.test(name)) return true

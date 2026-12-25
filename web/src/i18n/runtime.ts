@@ -21,6 +21,9 @@ export function t(key: string, ...args: unknown[]): string {
     return args.length ? fill(text, args) : text
 }
 
+/** For a word of two meanings: 打开 is 「Turn on」 at a switch and 「Open」 at an item. The dictionary has the common one; this says the other one in its place. */
+export const inTwo = (zh: string, english: string) => (words ? english : zh)
+
 const told = new Set<string>()
 /** A refusal of the hub that was put in English: it may stand in front of the user too. */
 export const tell = (text: string) => { if (words) told.add(text); return text }

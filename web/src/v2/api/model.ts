@@ -3,6 +3,7 @@
  * Pages read only these shapes. A DataSource (mock or hub) fills them.
  * The hub contracts live in shared/src/v2; the hub source maps them to these shapes.
  */
+import { inTwo } from '@/i18n/runtime'
 import type { ItemGroup, RunWith } from '@matemind/protocol/v2'
 import type { Work } from './steps'
 
@@ -633,7 +634,7 @@ export function counted(tree: { paused?: boolean }[]): string {
 
 /** The state of a held line or employee, whatever the reason: always 「暂停」. */
 export function pauseText(_reason?: string | null): string {
-    return '暂停'
+    return inTwo('暂停', 'Paused')
 }
 
 /**
@@ -662,7 +663,7 @@ export const isUnstarted = (reason?: string | null) => reason === 'draft' || rea
 export function pauseLine(reason?: string | null, migrated = false): string {
     // A line moved from v1 sits under a draft hold too: it is not 「先记下」. Only the page says so, the database stays.
     const why = pauseWhy(migrated && reason === 'draft' ? 'migrated' : reason)
-    return why ? `暂停：${why.replace(/[。.]$/, '')}` : '暂停'
+    return why ? `暂停：${why.replace(/[。.]$/, '')}` : inTwo('暂停', 'Paused')
 }
 
 /** How the hub starts the title of a 遗留问题, and how many days it has waited. */

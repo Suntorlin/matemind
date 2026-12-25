@@ -1,3 +1,4 @@
+import { inTwo } from '@/i18n/runtime'
 import { useEffect, useState } from 'react'
 import { useEmployees, useHandover, useItems, useMemorySearch, useRunPlan } from '../api/hooks'
 import { matterLine, useMatters } from '../api/matters'
@@ -68,7 +69,7 @@ function Search(props: { onClose: () => void }) {
             const r = await run.mutateAsync([[{ id: ASK, kind: 'question', title: q, points: [], employeeId: null, reason: '', lineId: null, segments: [0] }], []])
             keepAsk(''); props.onClose()
             const { note, lineId } = r.started[0] ?? {}
-            toast(note ? `问小哈了。${note}` : '问小哈了，答案会出现在事项里', ...(lineId ? [{ label: '打开', run: () => go(P.item(lineId)) }] : []))
+            toast(note ? `问小哈了。${note}` : '问小哈了，答案会出现在事项里', ...(lineId ? [{ label: inTwo('打开', 'Open'), run: () => go(P.item(lineId)) }] : []))
         } catch { /* said under the list; the words stay */ if (navigator.onLine) keepAsk('') } finally { going-- }
     }
     return (

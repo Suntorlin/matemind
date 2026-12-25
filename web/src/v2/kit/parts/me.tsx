@@ -1,3 +1,4 @@
+import { inTwo } from '@/i18n/runtime'
 import { useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type SVGProps } from 'react'
 import type { AgentState } from '../../api/model'
 import { Avatar } from '../Avatar'
@@ -14,7 +15,7 @@ export const IconLeft = (p: SVGProps<SVGSVGElement>) => <svg {...line} {...p}><p
 
 /** On or off, one click. The picture says which; the words are for a screen reader and the tooltip. */
 export function Switch(props: { on: boolean; label: string; busy?: boolean; onChange: (on: boolean) => void }) {
-    return <button type="button" role="switch" aria-checked={props.on} aria-label={props.label} title={props.on ? '开着' : '暂停'} className="m-switch" disabled={props.busy} onClick={() => props.onChange(!props.on)}><i aria-hidden="true" /></button>
+    return <button type="button" role="switch" aria-checked={props.on} aria-label={props.label} title={props.on ? '开着' : inTwo('暂停', 'Paused')} className="m-switch" disabled={props.busy} onClick={() => props.onChange(!props.on)}><i aria-hidden="true" /></button>
 }
 
 /** Places to go: an icon, a name and its counts, one line each. Four columns, so all of them show at a glance. */
@@ -76,7 +77,7 @@ export function Cut<T>(props: { items: T[]; all?: boolean; two?: boolean; label:
     return (
         <>
             <ul className={`m-rows${props.two ? ' m-rows--two' : ''}`} aria-label={props.label}>{(long ? props.items.slice(0, 15) : props.items).map(props.children)}</ul>
-            {long ? <button type="button" className="m-link" onClick={() => setMore(true)}>还有 {props.items.length - 15} {props.unit} ›</button> : null}
+            {long ? <button type="button" className="m-link" onClick={() => setMore(true)}>{`还有 ${props.items.length - 15} ${props.unit} ›`}</button> : null}
         </>
     )
 }

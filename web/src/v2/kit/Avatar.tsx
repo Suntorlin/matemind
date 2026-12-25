@@ -1,3 +1,4 @@
+import { inTwo } from '@/i18n/runtime'
 import { useMemo } from 'react'
 import { TEXTURES } from '../textures'
 import { TEXTURES_ORDER, type AgentState, type Employee, type Texture } from '../api/model'
@@ -12,7 +13,7 @@ export function useEmployeeMap(): Map<string, Employee> {
 /** An employee's name; 「你」 when there is no employee. */
 export function useEmployeeName(id: string | null | undefined): string {
     const map = useEmployeeMap()
-    return id ? map.get(id)?.name ?? goneStaff.get(id) ?? '员工' : '你'
+    return id ? map.get(id)?.name ?? goneStaff.get(id) ?? inTwo('员工', 'the employee') : '你'
 }
 
 function textureOf(id: string): Texture {
@@ -29,7 +30,7 @@ export function Avatar(props: { id: string | null; state?: AgentState; size?: Av
     const texture = props.id ? e?.texture ?? textureOf(props.id) : 'iris'
     const size = props.size ?? 36
     return (
-        <span className={`m-av${size === 36 ? '' : ` m-av--${size}`}`} data-s={props.id ? props.state ?? e?.state ?? 'off' : undefined} role="img" aria-label={props.id ? e?.name ?? goneStaff.get(props.id) ?? '员工' : '你'} style={{ backgroundImage: `url(${TEXTURES[`${texture}:`]})` }}><i /></span>
+        <span className={`m-av${size === 36 ? '' : ` m-av--${size}`}`} data-s={props.id ? props.state ?? e?.state ?? 'off' : undefined} role="img" aria-label={props.id ? e?.name ?? goneStaff.get(props.id) ?? inTwo('员工', 'the employee') : '你'} style={{ backgroundImage: `url(${TEXTURES[`${texture}:`]})` }}><i /></span>
     )
 }
 

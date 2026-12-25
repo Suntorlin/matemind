@@ -1,3 +1,4 @@
+import { inTwo } from '@/i18n/runtime'
 import { useState } from 'react'
 import { useEmployees, useOverview } from '../api/hooks'
 import type { Overview } from '../api/desk'
@@ -8,7 +9,7 @@ type Counts = Omit<Overview['employees'][number], 'employeeId'>
 type Person = Counts & { id: string; name: string; load: number }
 const NONE: Counts = { asks: 0, running: 0, held: 0, noted: 0, stuck: 0, delivered: 0, memories: 0, lastAt: null }
 const COLS: (LoadCol & { key: keyof Counts })[] = [
-    { key: 'asks', label: '要你定', icon: IconAsk, tone: 'wait' }, { key: 'running', label: '在做', icon: IconRun }, { key: 'held', label: '暂停', icon: IconPause }, { key: 'noted', label: '先记下', icon: IconNote },
+    { key: 'asks', label: '要你定', icon: IconAsk, tone: 'wait' }, { key: 'running', label: '在做', icon: IconRun }, { key: 'held', label: inTwo('暂停', 'Paused'), icon: IconPause }, { key: 'noted', label: '先记下', icon: IconNote },
     { key: 'stuck', label: '卡住', icon: IconStuck, tone: 'wait' }, { key: 'delivered', label: '7 天交付', icon: IconDone }, { key: 'memories', label: '记忆', icon: IconMemory },
 ]
 
@@ -38,7 +39,7 @@ export function OverviewPage() {
                 <BarHead back={{ to: P.me, label: '我' }} title="任务总览" counts={t ? <CountLinks label="现在" items={[
                         { icon: IconAsk, n: t.asks, label: '要你定', tone: 'wait', onClick: () => go(P.review()) },
                         { icon: IconRun, n: t.running, label: '在做', onClick: () => go(P.items) },
-                        { icon: IconPause, n: t.held, label: '暂停', onClick: () => go(P.items) },
+                        { icon: IconPause, n: t.held, label: inTwo('暂停', 'Paused'), onClick: () => go(P.items) },
                         { icon: IconNote, n: t.noted, label: '先记下', onClick: () => go(P.items) },
                         { icon: IconStuck, n: t.stuck, label: '卡住', tone: 'wait', onClick: () => go(P.runtime) },
                         { icon: IconDone, n: t.delivered, label: '近 7 天交付', onClick: () => setSort({ key: 'delivered', down: true }) },

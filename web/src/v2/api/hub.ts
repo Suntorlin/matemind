@@ -1,4 +1,4 @@
-import { fromHub, hubInEnglish, tell } from '@/i18n/runtime'
+import { fromHub, hubInEnglish, inTwo, tell } from '@/i18n/runtime'
 import type { Work } from './steps'
 import { API_V2_BASE, V2_ROUTES, cannotRun, modelName, type V2Body, type V2Response, type V2RouteName } from '@matemind/protocol/v2'
 import type {
@@ -744,7 +744,7 @@ export function plainEvent(e: Resp<'opsEvents'>['items'][number], names: EventNa
         case 'delivered': return `${line}：交了${d.late ? '，迟了' : ''}`
         case 'rebound': return `${line}：${word('rebound', d.reason, '换了会话接着做')}`
         case 'spawn': return `${line}：${word('spawn', d.status, '会话有变动')}`
-        case 'heal': return `系统自己修${d.ok ? '好了' : '，没修好'}：${rule}`
+        case 'heal': return `系统自己修${d.ok ? inTwo('好了', '') : '，没修好'}：${rule}`
         case 'rule_hit': return rule
         case 'user_message': return `你给「${line}」发了消息`
         case 'user_decision': return /[\u4e00-\u9fff]/.test(String(d.choice ?? '')) ? `你定了：${String(d.choice)}` : '你定了一件事'
@@ -1036,7 +1036,7 @@ export function createHubSource(link: HubLink): DataSource {
                     id: n.line.id,
                     employeeId: n.spec.employeeId ?? base.employeeId ?? '',
                     state: lineState(n.line.status, isHeld(n)),
-                    say: n === r.tree ? `${r.item.employeeName ?? '员工'}的主对话` : lineTitle(n.spec, n.line.kind, ''),
+                    say: n === r.tree ? `${r.item.employeeName ?? inTwo('员工', 'the employee')}的主对话` : lineTitle(n.spec, n.line.kind, ''),
                     ctx: n.spec.goal ?? '',
                     when: when(n.line.updatedAt),
                     quiet: n.line.status === 'closed',
@@ -1319,7 +1319,7 @@ export function createHubSource(link: HubLink): DataSource {
             const tree: RunTreeItem[] = lines.roots.map((r) => {
                 const held = isHeld(r)
                 const emp = r.spec.employeeId ?? ''
-                const who = emp ? n.get(emp) ?? '员工' : ''
+                const who = emp ? n.get(emp) ?? inTwo('员工', 'the employee') : ''
                 const title = lineTitle(r.spec, r.line.kind, who)
                 const state = lineState(r.line.status, held)
                 return {
@@ -1331,7 +1331,7 @@ export function createHubSource(link: HubLink): DataSource {
                     paused: held,
                     pauseReason: held ? (r as { pauseReason?: string }).pauseReason : undefined,
                     ...(r.line.kind === 'main' || r.line.kind === 'key' ? { resident: true } : {}),
-                    kids: [{ id: r.line.id, kind: '对话' as const, employeeId: emp, text: `${n.get(emp) ?? '员工'}的主对话`, last: `最近：${when(r.line.updatedAt)}`, time: when(r.line.createdAt), sessionId: r.line.currentSessionId, paused: held }, ...treeKids(r, emp)],
+                    kids: [{ id: r.line.id, kind: '对话' as const, employeeId: emp, text: `${n.get(emp) ?? inTwo('员工', 'the employee')}的主对话`, last: `最近：${when(r.line.updatedAt)}`, time: when(r.line.createdAt), sessionId: r.line.currentSessionId, paused: held }, ...treeKids(r, emp)],
                 }
             })
             const stuckItem = tree.find((t) => t.state === 'stuck' || t.kids.some((k) => k.error))
@@ -1405,7 +1405,7 @@ export function createHubSource(link: HubLink): DataSource {
             // 在做 = not paused; paused lines are counted apart (21 「在做」 were all paused).
             const held = lines ? lines.roots.filter(isHeld).length : 0
             const active = lines ? lines.roots.length - held : 0
-            const nameOf = (id: string | null | undefined) => (id ? n.get(id) ?? '员工' : '')
+            const nameOf = (id: string | null | undefined) => (id ? n.get(id) ?? inTwo('员工', 'the employee') : '')
             return {
                 name: me.name,
                 // One plain sentence about today, never instance or version numbers. Nothing with 0.

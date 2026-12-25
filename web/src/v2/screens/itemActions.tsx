@@ -1,3 +1,4 @@
+import { inTwo } from '@/i18n/runtime'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useCloseItem, useCreateGroup, useDispatch, useMarkItems, usePauseItem, useRenameItem, useReopenItem, useSnoozeWork, useTakeBackItem, useUpdateGroup } from '../api/hooks'
 import type { ItemGroup } from '../api/desk'
@@ -130,7 +131,7 @@ export function useItemActions(options: { onSelect?: (i: Item) => void; onLeave?
             // What it stood still for. Handed over already: nothing of its own, so 撤回 must not turn it into a thing only written down.
             const hold = isUnstarted(i.pauseReason) ? i.pauseReason! : handed ? null : 'draft'
             await give.mutateAsync([{ text: i.title, employeeId, attachments: [], itemId: i.id }])
-            say(`交给${e?.name ?? '员工'}了${e?.pauseReason ? '。员工还暂停着，放开后开工' : ''}`, isNote(i) ? () => takeBack.mutateAsync([i.id, was, hold]) : undefined, handed ? `撤回了，还是给${people.get(was ?? '')?.name ?? '原来那位'}` : '撤回了，还在「先记下的」里')
+            say(`交给${e?.name ?? inTwo('员工', 'the employee')}了${e?.pauseReason ? '。员工还暂停着，放开后开工' : ''}`, isNote(i) ? () => takeBack.mutateAsync([i.id, was, hold]) : undefined, handed ? `撤回了，还是给${people.get(was ?? '')?.name ?? '原来那位'}` : '撤回了，还在「先记下的」里')
         },
     }
     const snoozeEntries = (l: Item[]): MenuEntry[] => [...snoozes().map((s) => ({ label: s.label, end: s.at < SNOOZE_FOREVER ? dayClock(s.at) : undefined, onPick: () => actions.snooze(l, s.at) })), { label: '自己选时间', icon: undefined, onPick: () => setTiming(l), gap: true }]

@@ -1,3 +1,4 @@
+import { inTwo } from '@/i18n/runtime'
 import { useRef, useState, type ReactNode } from 'react'
 import { Button, Field, TextButton } from '../Controls'
 import { IconDown } from '../Icons'
@@ -44,7 +45,7 @@ export function Pairs(props: { items: (false | null | undefined | [name: string,
 /** A value that must not be read over the shoulder. Hidden until the user asks, and hidden again on the next visit. */
 export function Masked(props: { value: string; name: string }) {
     const [seen, setSeen] = useState(false)
-    return <span className="m-masked"><span className="m-masked__v">{seen ? props.value || '（空）' : '••••••••'}</span><TextButton label={`${seen ? '遮住' : '显示'} ${props.name}`} onClick={() => setSeen(!seen)}>{seen ? '遮住' : '显示'}</TextButton></span>
+    return <span className="m-masked"><span className="m-masked__v">{seen ? props.value || '（空）' : '••••••••'}</span><TextButton label={`${seen ? '遮住' : inTwo('显示', 'Show')} ${props.name}`} onClick={() => setSeen(!seen)}>{seen ? '遮住' : inTwo('显示', 'Show')}</TextButton></span>
 }
 
 /** A long text to read and change: as tall as the window lets it be. */

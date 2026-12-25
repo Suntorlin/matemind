@@ -1,3 +1,4 @@
+import { inTwo } from '@/i18n/runtime'
 import type { ReactNode } from 'react'
 import { useGallery } from '@/hooks/queries/useGallery'
 import { countPhases } from '@/components/gallery/galleryModel'
@@ -15,7 +16,7 @@ export function MePage() {
         <Page nav="me" title="我">
             <Body>
                 <BarHead lead={<Avatar id={null} />} title={me.data?.name ?? '我'} stats={t ? [
-                    { icon: IconAsk, n: t.asks, label: '要你定', tone: 'wait' }, { icon: IconRun, n: t.running, label: '在做' }, { icon: IconPause, n: t.held, label: '暂停' }, { icon: IconNote, n: t.noted, label: '先记下' }, { icon: IconStuck, n: t.stuck, label: '卡住', tone: 'wait' },
+                    { icon: IconAsk, n: t.asks, label: '要你定', tone: 'wait' }, { icon: IconRun, n: t.running, label: '在做' }, { icon: IconPause, n: t.held, label: inTwo('暂停', 'Paused') }, { icon: IconNote, n: t.noted, label: '先记下' }, { icon: IconStuck, n: t.stuck, label: '卡住', tone: 'wait' },
                 ] : undefined} />
                 {me.isError && !me.data ? <Fail what="名字和数没取到" error={me.error} onRetry={() => { void me.refetch(); void board.refetch() }} /> : null}
                 <Places delivered={t?.delivered ?? 0} />

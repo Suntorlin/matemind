@@ -1,3 +1,4 @@
+import { inTwo } from '@/i18n/runtime'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useMinuteClock } from '@/hooks/useMinuteClock'
 import { useItems } from '../api/hooks'
@@ -29,7 +30,7 @@ export function ItemsPage() {
     return (
         <Page nav="items" title="事项">
             <Body>
-                <BarHead title="事项" stats={[{ icon: IconAsk, n: g.you.length, label: '要你定', tone: 'wait' }, { icon: IconRun, n: g.busy.length, label: '在做' }, { icon: IconNote, n: g.notes.length, label: '先记下' }, { icon: IconPause, n: g.paused.length + g.handed.length, label: '暂停' }]}
+                <BarHead title="事项" stats={[{ icon: IconAsk, n: g.you.length, label: '要你定', tone: 'wait' }, { icon: IconRun, n: g.busy.length, label: '在做' }, { icon: IconNote, n: g.notes.length, label: '先记下' }, { icon: IconPause, n: g.paused.length + g.handed.length, label: inTwo('暂停', 'Paused') }]}
                     end={<Button small label="记一件新的，先不开工" onClick={() => setAdding(!adding)}>记一件</Button>}>
                     {items.length > SEARCH_FROM ? <SearchBox value={find} onChange={setFind} placeholder="找一件事，或者一位员工" /> : null}
                     <Pick look="pill" label="怎么看" value={view} options={VIEWS} onPick={(v) => setView(v as View)} />

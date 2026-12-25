@@ -1,3 +1,4 @@
+import { inTwo } from '@/i18n/runtime'
 import { useRef, useState } from 'react'
 import { Button, IconButton, type Choice } from '../Controls'
 import { IconBrain, IconCheck, IconDown } from '../Icons'
@@ -22,7 +23,7 @@ export function RunMenu(props: { words: string; look?: 'val' | 'pill'; model: st
                 <button key={m.value} type="button" role="option" aria-selected={props.model === m.value} data-autofocus={props.model === m.value ? '' : undefined} className="m-menu__item" onClick={() => props.onModel(m.value)}>
                     <span className="m-menu__b">{m.label}</span>{m.end ? <span className="m-note">{m.end}</span> : null}{props.model === m.value ? <IconCheck /> : null}
                 </button>
-            ))}{more ? <button type="button" className="m-menu__item m-soft" onClick={() => setAll(true)}><span className="m-menu__b">更早的版本</span><span className="m-note">{more} 个</span></button> : null}</div>
+            ))}{more ? <button type="button" className="m-menu__item m-soft" onClick={() => setAll(true)}><span className="m-menu__b">更早的版本</span><span className="m-note">{more} {inTwo('个', 'more')}</span></button> : null}</div>
             <div className="m-runpick__e"><span className="m-note">想多深。越高越慢，也越费额度</span><Segments label="思考" value={props.effort} options={props.efforts} onPick={props.onEffort} /></div>
             {own ? <div className="m-runpick__a">
                 <button type="button" className="m-menu__item" aria-expanded={who} onClick={() => setWho(!who)}><span className="m-menu__b">账号</span><span className="m-note m-clamp1">{now?.label}</span><IconDown className={who ? 'm-chev m-chev--up' : 'm-chev'} /></button>

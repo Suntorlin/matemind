@@ -1,3 +1,4 @@
+import { inTwo } from '@/i18n/runtime'
 import { useState } from 'react'
 import { useDismissInbox, useHome, useOpsEvents, useOverview, usePauseItem, useRuntime, useUndoDecision } from '../api/hooks'
 import { isSystemIssue, OPEN_ISSUE, type InboxEntry, type RunTreeItem, type Runtime } from '../api/model'
@@ -15,7 +16,7 @@ export function RuntimePage() {
             <Body>
                 <BarHead back={{ to: P.me, label: '我' }} title="运行情况" stats={ready ? [
                     { icon: IconStuck, n: ready.stuck.length + ready.other.length + ready.bad.length, label: '要你管', tone: 'wait' }, { icon: IconLeft, n: ready.own.length, label: '遗留问题' },
-                    ...(t ? [{ icon: IconRun, n: t.running, label: '在做' }, { icon: IconPause, n: t.held, label: '暂停' }, { icon: IconNote, n: t.noted, label: '先记下' }] : []),
+                    ...(t ? [{ icon: IconRun, n: t.running, label: '在做' }, { icon: IconPause, n: t.held, label: inTwo('暂停', 'Paused') }, { icon: IconNote, n: t.noted, label: '先记下' }] : []),
                 ] : undefined}
                     note={ready ? (ready.stuck.length + ready.other.length + ready.bad.length ? '' : '没有卡住的，不用你管') : undefined} />
                 <Cols side={<Recent />}>
@@ -94,13 +95,13 @@ function Thing(props: { t: RunTreeItem; main?: string; trial: Set<string>; open?
     const now = !t.paused ? t.now : t.pauseReason === props.main ? '' : /[「“][a-z_]+[」”]/.test(t.now) ? '单独暂停的' : t.now.replace(/^(?:暂停|Paused)[：:]?\s*/, '')
     // On trial the hub says no to 继续 every time, so there is nothing to try again.
     const shut = (t.paused && (t.pauseReason === 'trial' || props.trial.has(t.employeeId))) || (pause.error as { code?: string } | null)?.code === 'paused'
-    const title = t.resident && name ? name : t.title, own = t.resident ? numbers(t.employeeId).filter((x) => ['在做', '暂停', '先记下'].includes(x.label)) : []
+    const title = t.resident && name ? name : t.title, own = t.resident ? numbers(t.employeeId).filter((x) => ['在做', inTwo('暂停', 'Paused'), '先记下'].includes(x.label)) : []
     const session = t.kids.find((k) => k.sessionId)?.sessionId
     const last = t.kids[0]?.last.replace(/^(?:最近：|Last: )/, '') ?? ''
     return (
         <Fold who={t.employeeId || null} state={t.paused ? 'off' : t.state} title={title} note={now} stats={t.resident ? own : helpers ? [{ icon: IconStaff, n: helpers, label: '帮手' }] : undefined} end={t.paused ? last : ''} open={props.open}>
             <Rows label={`${t.title}下面的对话和分身`}>
-                {t.kids.map((k) => <Row key={k.id} small title={k.text.trim()} note={k.error ?? `${k.kind}，${k.last.replace(/^(?:最近：|Last: )/, '最近一次 ')}`} end={k.paused ? '暂停' : k.time} />)}
+                {t.kids.map((k) => <Row key={k.id} small title={k.text.trim()} note={k.error ?? `${k.kind}，${k.last.replace(/^(?:最近：|Last: )/, '最近一次 ')}`} end={k.paused ? inTwo('暂停', 'Paused') : k.time} />)}
             </Rows>
             <Links>
                 <TextButton onClick={() => go(P.item(t.itemId))}>{t.resident ? '打开对话 ›' : '打开这件事 ›'}</TextButton>

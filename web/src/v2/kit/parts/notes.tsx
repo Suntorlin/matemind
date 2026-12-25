@@ -376,7 +376,7 @@ export function NotesLine(props: { sets: NoteSet[]; onOpen?: (s: NoteSet) => voi
                 </div>
             ))}</div> : null}
             <div className="m-notes__bar">
-                <button type="button" className="m-link" aria-expanded={open} onClick={() => setOpen(!open)}><IconSay />{count} 条批注{open ? <IconDown /> : <IconUp />}</button>
+                <button type="button" className="m-link" aria-expanded={open} onClick={() => setOpen(!open)}><IconSay />{`${count} 条批注`}{open ? <IconDown /> : <IconUp />}</button>
                 {open ? <TextButton onClick={() => remove(sets, `${count} 条批注都删了`)}>清空</TextButton> : null}
             </div>
         </div>

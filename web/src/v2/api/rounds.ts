@@ -1,3 +1,4 @@
+import { inTwo } from '@/i18n/runtime'
 import type { Turn } from './model'
 
 /** A conversation as pages: one question a page, with the answers and the reports that came of it. */
@@ -23,7 +24,7 @@ const SYSTEM = /^\[(?:Matemind|HAQI)(?:_\w+| [^\]]*)\]\s*/ // HAQI: before the M
 function senderOf(raw: string): string {
     if (raw === 'hub') return '系统'
     const label = /（([\s\S]*)）$/.exec(raw)?.[1] ?? ''
-    if (label.startsWith('⏰')) return '定时'
+    if (label.startsWith('⏰')) return inTwo('定时', 'Schedule')
     const name = label.replace(/^[\p{Extended_Pictographic}\u{FE0F}\u{200D}\s]+/u, '').split(' · ')[0]!.trim()
     if (/^(规划|执行|合并)$/.test(name)) return `任务${name}`
     // A date or an id is no name.

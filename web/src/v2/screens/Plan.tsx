@@ -1,3 +1,4 @@
+import { inTwo } from '@/i18n/runtime'
 import { isOwnWork as isOwn, linesOf } from '@matemind/protocol/v2'
 import { useEffect, useRef, useState } from 'react'
 import { useArchiveMemory, useCloseItem, useCreateGroup, useDiscardNote, useDispatch, useGroups, usePlan, useRunPlan, useSource, useTakeBackMessage, useUpdateGroup } from '../api/hooks'
@@ -107,10 +108,10 @@ export function useCompose() {
     /** One thing started. Added to older work: which one, and a way out of it. */
     const tell = (b: Begun, from: Sent) => {
         const { part, done } = b, line = done.lineId, undo = undoOf([b], box(from)), old = joined(b)
-        const who = part.employeeId ? staff.current.get(part.employeeId)?.name ?? '员工' : '主管'
+        const who = part.employeeId ? staff.current.get(part.employeeId)?.name ?? inTwo('员工', 'the employee') : '主管'
         // Why the 主管 has it is always said: nobody was sure, or the user refused someone.
         const unsure = /^(.+?)(?:，先给主管|, so the supervisor takes it first)$/.exec(part.reason)?.[1]
-        const run = runWords(part.with), toOpen = line ? [{ label: '打开', run: () => go(P.item(line)) }] : []
+        const run = runWords(part.with), toOpen = line ? [{ label: inTwo('打开', 'Open'), run: () => go(P.item(line)) }] : []
         if (part.kind === 'question') return toast(`问小哈了。${done.note ?? '答案会出现在事项里'}`, ...toOpen, ...(undo ? [{ label: '撤回', run: () => void undo() }] : []))
         toast([`交给${who}了${run ? `，用 ${run}` : ''}${old ? `，并进「${part.lineTitle ?? '手上那件'}」` : unsure ? `：${unsure}` : ''}`, done.note ?? (old || unsure ? '' : part.reason)].filter(Boolean).join('。'),
             ...toOpen,

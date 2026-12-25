@@ -1,3 +1,4 @@
+import { inTwo } from '@/i18n/runtime'
 import { useMemo } from 'react'
 import { useIsHandbook, useKeepHandbook } from '@/hooks/queries/useGallery'
 import { useAsks, useAsksOfItem, useDispatch, useReopenAsk, useReply, useReport } from '../api/hooks'
@@ -54,7 +55,7 @@ function Say(props: { report: Report }) {
     const r = props.report, reply = useReply(), start = useDispatch(), go = useGo(), people = useEmployeeMap(), sets = useNoteSets([r.id])
     if (nobody(r)) return null
     // The one who wrote it was removed: the 主管 takes what is said about it.
-    const gone = !r.itemId && people.size > 0 && !people.has(r.employeeId!), to = gone ? [...people.values()].find((e) => e.position === 'supervisor') : people.get(r.employeeId ?? ''), name = to?.name ?? '员工'
+    const gone = !r.itemId && people.size > 0 && !people.has(r.employeeId!), to = gone ? [...people.values()].find((e) => e.position === 'supervisor') : people.get(r.employeeId ?? ''), name = to?.name ?? inTwo('员工', 'the employee')
     // 批注 name their report themselves.
     const send = async (text: string, files: Attachment[], noted?: true) => {
         // It opens or goes to another page, so it cannot wait here: the words stay in the box.

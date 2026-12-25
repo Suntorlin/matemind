@@ -1,3 +1,4 @@
+import { inTwo } from '@/i18n/runtime'
 import { useEffect, useMemo, useState } from 'react'
 import { useArchiveMemory, useEditMemory, useMemory, useMemoryEntry, useMemorySearch, useMemoryStages, useRevertMemory, useSource } from '../api/hooks'
 import type { MemoryStages } from '../api/desk'
@@ -156,7 +157,7 @@ function Tree(props: { all: Entry[]; q: string; name: string; stage: StageKey; v
     const hits = useMemo(() => (q ? all.filter((m) => matches(m, q)) : all), [all, q])
     const staff = useEmployeeMap()
     const [folded, setFolded] = useState<Record<string, boolean>>({}), [full, setFull] = useState<Record<string, boolean>>({})
-    const tree = useMemo(() => branches(hits, view, (id) => staff.get(id)?.name ?? '员工', (a, b) => staffOrder(staff.get(a), staff.get(b))), [hits, view, staff])
+    const tree = useMemo(() => branches(hits, view, (id) => staff.get(id)?.name ?? inTwo('员工', 'the employee'), (a, b) => staffOrder(staff.get(a), staff.get(b))), [hits, view, staff])
     const cells = useMemo(() => cellsFor(all, stage), [all, stage])
     const domains = useMemo(() => new Map(all.flatMap((m) => { const d = domainOf(m); return d ? [[m.coordinates?.domain ?? d, d] as const] : [] })), [all])
     if (!all.length) return <Empty title={EMPTY[stage][0]}>{EMPTY[stage][1]}</Empty>
@@ -253,7 +254,7 @@ function Keeper(props: { m: Entry; fact: boolean; domains: Map<string, string>; 
     const { m, fact } = props, staff = useEmployeeMap(), edit = useEditMemory()
     const verb = fact ? '用' : '守', who = ownerOf(m), domain = m.coordinates?.domain
     const rest = Object.keys(m.coordinates ?? {}).filter((k) => !['user', 'employee', 'domain'].includes(k))
-    const mixed = (who && domain) || rest.length ? `只有${who ? staff.get(who)?.name ?? '员工' : '你'}做${rest.length ? '这件事' : ` ${domainOf(m)} `}时${verb}` : null
+    const mixed = (who && domain) || rest.length ? `只有${who ? staff.get(who)?.name ?? inTwo('员工', 'the employee') : '你'}做${rest.length ? '这件事' : ` ${domainOf(m)} `}时${verb}` : null
     const now = mixed ? 'now' : who ? `e:${who}` : domain ? `d:${domain}` : 'team'
     const options: Choice[] = [
         ...(mixed ? [{ value: 'now', label: mixed }] : []),

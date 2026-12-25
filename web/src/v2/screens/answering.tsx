@@ -1,7 +1,7 @@
 import { fromHub } from '@/i18n/runtime'
 import { useRef, useState } from 'react'
 import { useAnswerAsk, useMarkAsks, useReopenAsk } from '../api/hooks'
-import type { Ask as AskItem, Marked } from '../api/desk'
+import type { Ask as AskItem, Lost, Marked } from '../api/desk'
 import { byAdvice } from '../api/matters'
 import { keep as keepOut, online, takeOut, useFlush, useWaits, type Answer, type Say } from '../api/outbox'
 import { Button, IconAsk, IconLock, IconStar, Stats, choicesHeld, plain, returnDraft, saysNo, toast, orAgain, why } from '../kit'
@@ -15,7 +15,7 @@ export { online }
  */
 type Kept = { was?: Done; out: Answer | Say; done?: (r: { stillOpen?: boolean } | void) => boolean | void; failed?: (error: unknown) => void }
 /** One question answered in this run, with how to take it back. */
-export type Done = { ask: AskItem; said: string; optionId?: string; note?: string; memoryId?: string; /** Decided on another page or device: what was picked there is not known here. */ elsewhere?: boolean; /** The question is not in its report any more: put away, with nothing to take back. */ gone?: boolean }
+export type Done = { ask: AskItem; said: string; optionId?: string; note?: string; memoryId?: string; /** Decided on another page or device: what was picked there is not known here. */ elsewhere?: boolean; /** The question is not in its report any more: put away, with nothing to take back. */ gone?: boolean; /** gone, and the user sent their choice to the employee as a sentence. */ told?: boolean }
 
 /** The hub refused because the question has an answer already. Another try cannot help; taking that answer back can. */
 export const decidedElsewhere = (e: unknown) => (e as { code?: string } | null)?.code === 'invalid_transition'
@@ -96,7 +96,7 @@ export const sameOptions = (a: AskItem, b: AskItem) => a.options.length === b.op
 
 /* ------------------------------------------- answers on a page that stays (事项、报告) */
 /** Answers asks where they stand. An answered one keeps its place and says 你定了, with 撤回, until the user leaves. */
-export function useAnswers() {
+export function useAnswers(/** A question that is not there any more, and what was picked or written for it. */ onLost?: (a: AskItem, lost: Lost, pick?: string) => void) {
     const answer = useAnswerAsk(), reopen = useReopenAsk(), mark = useMarkAsks()
     const [settled, setSettled] = useState<Map<string, Done>>(new Map()), [flying, setFlying] = useState(0)
     /** What did not work, by question: it is said right under that question. */
@@ -112,6 +112,8 @@ export function useAnswers() {
     /** Answered on another page before this one: it stands as decided, and another try cannot help. Anything else is said under the question. */
     const fell = (d: Done, error: unknown) => {
         if (decidedElsewhere(error)) { const was = doneElsewhere(d.ask); keep(d.ask.id, was); toast(ELSEWHERE, { label: '撤回那次', run: () => void undo([was]) }); return 'elsewhere' }
+        const e = error as { code?: string; lost?: Lost } | null
+        if (e?.code === 'not_found' && onLost) { keep(d.ask.id, null); onLost(d.ask, e.lost ?? { why: why(error) }, d.note ? undefined : d.said); return { error } }
         keep(d.ask.id, null); fault([d.ask.id], { error, again: () => void take([d]) }); return { error }
     }
     const post = async (d: Done) => {
@@ -146,6 +148,8 @@ export function useAnswers() {
     }
     return {
         settled, errors, busy: flying > 0, arrange,
+        /** Every question this page has shown. */
+        shown: () => [...seen.current.values()],
         /** twins: the same question in other reports of the page. One answer settles them all. */
         pick: (a: AskItem, optionId: string, twins: AskItem[] = []) => {
             const said = a.options.find((o) => o.id === optionId)?.label ?? ''

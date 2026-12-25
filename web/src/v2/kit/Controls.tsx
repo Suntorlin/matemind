@@ -89,14 +89,14 @@ export function Field(props: { label: string; value: string; onChange: (v: strin
 }
 
 /** draft: the name the words are kept under until they are taken. said: decided so before. onSay: false or a rejection = not taken, the words stay. */
-export type Own = { draft: string; said?: string; onSay: (text: string) => Promise<unknown> }
+export type Own = { draft: string; said?: string; onSay: (text: string) => Promise<unknown>; /** The button, when the words do not decide but go to the employee. */ go?: string; /** The user was writing in this box when the page put another in its place. */ focus?: boolean }
 
 /** From here on the box says how much room is left. */
 const NEAR_MAX = 200
 
 /** 都不是，我说……: opens a box in its own place (none of the options was what they wanted). Enter decides, Shift+Enter breaks the line, Esc closes it and keeps the words. */
 function OwnWords(props: { own: Own; /** Its number key, 0 = none. */ n: number; disabled?: boolean }) {
-    const { own, n, disabled } = props, [text, setText] = useState(() => draftIn(own.draft)), [open, setOpen] = useState(() => !!draftIn(own.draft)), [busy, setBusy] = useState(false), area = useRef<HTMLTextAreaElement>(null), took = useRef(false)
+    const { own, n, disabled } = props, [text, setText] = useState(() => draftIn(own.draft)), [open, setOpen] = useState(() => !!draftIn(own.draft)), [busy, setBusy] = useState(false), area = useRef<HTMLTextAreaElement>(null), took = useRef(!!own.focus)
     useAutoGrow(area, text)
     const show = () => { if (!text && own.said) setText(own.said); took.current = true; setOpen(true) }
     useEffect(() => { if (open && took.current) { const el = area.current; el?.focus(); el?.setSelectionRange(el.value.length, el.value.length) } }, [open])
@@ -123,9 +123,9 @@ function OwnWords(props: { own: Own; /** Its number key, 0 = none. */ n: number;
     if (!open) return <button type="button" className="m-opt m-opt--own" aria-expanded={false} aria-pressed={own.said ? true : undefined} disabled={disabled} onClick={() => { if (!choicesHeld()) show() }}><span className="m-opt__t">{own.said ? `你说：${own.said}` : '都不是，我说……'}</span>{n ? <kbd className="m-kbd">{n}</kbd> : null}</button>
     return (
         <form className="m-sayown" onSubmit={(e) => { e.preventDefault(); void send() }}>
-            <textarea ref={area} rows={1} value={text} aria-label="都不是，我说" placeholder="写你要的，回车就定" onChange={(e) => write(e.target.value)} onBlur={() => { if (!text.trim() && !busy) setOpen(false) }}
+            <textarea ref={area} rows={1} value={text} aria-label="都不是，我说" placeholder={own.go ? '写你要的，回车就发' : '写你要的，回车就定'} onChange={(e) => write(e.target.value)} onBlur={() => { if (!text.trim() && !busy) setOpen(false) }}
                 onKeyDown={(e) => { if (e.nativeEvent.isComposing) return; if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setOpen(false) } if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send() } }} />
-            <Button small submit busy={busy} disabled={!text.trim() || left < 0 || disabled}>就这么定</Button>
+            <Button small submit busy={busy} disabled={!text.trim() || left < 0 || disabled}>{own.go ?? '就这么定'}</Button>
             {left <= NEAR_MAX ? <span className={`m-note m-num${left < 0 ? ' m-sayown__over' : ''}`} role="status">{left < 0 ? `多了 ${-left} 字，最多 ${ANSWER_NOTE_MAX} 字` : `还能写 ${left} 字`}</span> : null}
         </form>
     )

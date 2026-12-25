@@ -620,6 +620,7 @@ export const SseV2EventSchema = z.discriminatedUnion('type', [
     z.object({ type: z.literal('message'), lineId: z.string(), messageId: z.string() }),
     z.object({ type: z.literal('delivery'), lineId: z.string(), deliveryId: z.string() }),
     z.object({ type: z.literal('memory'), memoryId: z.string(), action: z.string() }),
+    z.object({ type: z.literal('report'), reportId: z.string() }), // written or changed: a page may show it, and its questions
     z.object({ type: z.literal('employee'), employeeId: z.string() }),
     z.object({ type: z.literal('ops'), eventId: z.number().int() }),
     z.object({ type: z.literal('ping'), at: z.number().int() }),

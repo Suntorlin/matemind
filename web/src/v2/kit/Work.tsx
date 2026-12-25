@@ -171,12 +171,13 @@ export function NoDock(props: { left?: string; children: ReactNode }) {
  * One question to the user: the question with its small tools at the end of the line (依据 and `tools`), one line of why, the options.
  * Answered = one line, 「question → answer」 with `foot`. onOpen: see Options.
  */
-export function Ask(props: { decision: Decision; why?: string; refs?: Jump[]; tools?: ReactNode; onPick: (optionId: string) => void; keys?: boolean; busy?: boolean; quiet?: boolean; chosen?: string; onOpen?: () => void; foot?: ReactNode; /** None of the options: the words of the user decide. */ own?: Own }) {
+export function Ask(props: { decision: Decision; why?: string; refs?: Jump[]; tools?: ReactNode; onPick: (optionId: string) => void; keys?: boolean; busy?: boolean; quiet?: boolean; chosen?: string; onOpen?: () => void; foot?: ReactNode; /** None of the options: the words of the user decide. */ own?: Own; /** What the user should know before they choose. */ hint?: string }) {
     const d = props.decision
     if (d.answer) return <section className="m-ask" aria-label={d.question}><Settled question={d.question} answer={d.answer} end={props.foot} /></section>
     return (
         <section className="m-ask" aria-label={d.question}>
             <div className="m-ask__h"><h2>{d.question}</h2>{props.refs?.length || props.tools ? <span className="m-ask__tools">{props.refs?.length ? <Refs list={props.refs} /> : null}{props.tools}</span> : null}</div>
+            {props.hint ? <p className="m-note m-ask__hint">{props.hint}</p> : null}
             {props.why ? <p className={`m-note${props.onOpen ? ' m-clamp1' : ''}`} title={props.why}>{props.why}</p> : null}
             <Options options={d.options} onPick={props.onPick} keys={props.keys} disabled={props.busy} quiet={props.quiet} chosen={props.chosen} onOpen={props.onOpen} own={props.own} />
             {props.foot}

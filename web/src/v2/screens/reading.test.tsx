@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Outlet, RouterProvider, createMemoryHistory, createRootRoute, createRouter } from '@tanstack/react-router'
 import { SourceContext } from '../api/hooks'
-import type { Marked } from '../api/desk'
+import type { Ask as AskOf, AskFate, Marked } from '../api/desk'
 import { createMockSource } from '../api/mock'
 import { SourceError, type DataSource } from '../api/source'
 import { Ask, Contents, Markdown, ReportBody, ReportView, clearToast } from '../kit'
@@ -17,8 +17,10 @@ function open(path: string, change: Partial<DataSource> = {}) {
     const root = createRootRoute({ component: () => <SourceContext.Provider value={source}><Outlet /></SourceContext.Provider> })
     const router = createRouter({ routeTree: root.addChildren([...v2Routes(root)]), history: createMemoryHistory({ initialEntries: [path] }) })
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: 0 } } })}><RouterProvider router={router as any} /></QueryClientProvider>)
-    return { source, router }
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: 0 } } })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    render(<QueryClientProvider client={qc}><RouterProvider router={router as any} /></QueryClientProvider>)
+    return { source, router, qc }
 }
 const say = (label: string, text: string) => { const box = screen.getByLabelText(label); fireEvent.change(box, { target: { value: text } }); fireEvent.keyDown(box, { key: 'Enter' }) }
 /** A user who looks before the next click. The tests of a double click use fireEvent itself. */
@@ -260,7 +262,8 @@ describe('过一遍', () => {
             expect(within(line).queryByRole('button')).toBeNull()
         })
         it('先放着 goes on as well, says what happened, and the end does not list it as put off', async () => {
-            open('/review?a=report%3Acover%3A0', { markAsks: without('report:cover:0'), asks: async () => (await createMockSource({ latency: 0 }).asks()).slice(0, 1) })
+            const box = { now: (await createMockSource({ latency: 0 }).asks()).slice(0, 1) }, mark = without('report:cover:0')
+            open('/review?a=report%3Acover%3A0', { markAsks: async (l, m) => { box.now = []; return mark(l, m) }, asks: async () => box.now })
             await head('冬季橱窗用哪张海报？')
             press({ key: 's' })
             await head('过完了')
@@ -269,13 +272,113 @@ describe('过一遍', () => {
             expect(screen.queryByRole('list', { name: '先放着的' })).toBeNull()
             expect(screen.queryByRole('button', { name: /撤回/ })).toBeNull()
         })
-        it('an answer to it says who changed what, offers no 重试, and one tap puts it away', async () => {
-            open('/review', { markAsks: without('report:cover:0'), answerAsk: async () => { throw new SourceError(`${WHY}，你的选择没记下`, 'not_found') } })
+        const SAID = '你 18:56 在《毛绒风格》里选了「奶油米」', GONE = new SourceError(`${WHY}，你的选择没记下`, 'not_found', { why: WHY, said: SAID })
+        const Q1 = '冬季橱窗用哪张海报？', region = (q = Q1) => within(screen.getByRole('region', { name: q }))
+        it('an answer to it says who changed what and what the user said elsewhere; no 重试; the choice goes out with one press', async () => {
+            const reply = vi.fn(async () => {}), answerAsk = vi.fn(async () => { throw GONE })
+            open('/review', { answerAsk, reply })
             click(await screen.findByRole('button', { name: /用 B/ }))
-            expect(await screen.findByRole('alert')).toHaveTextContent(`没定成：${WHY}，你的选择没记下。`)
+            await waitFor(() => expect(screen.getByRole('region', { name: Q1 })).toHaveTextContent(`${WHY}。${SAID}。你刚选的「用 B」没记下`))
             expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
-            click(screen.getByRole('button', { name: '收起这题' }))
+            expect(region().queryByRole('group', { name: '选一个' })).toBeNull()
+            expect(reply).not.toHaveBeenCalled() // never by itself
+            click(region().getByRole('button', { name: /^告诉.+我选这个$/ }))
             await screen.findByText('第 2 件，共 5 件')
+            expect(reply).toHaveBeenCalledExactlyOnceWith('i-x', '《冬季橱窗的 3 张海报，推荐 B》「冬季橱窗用哪张海报？」我选「用 B」', [], expect.any(String))
+            expect(answerAsk).toHaveBeenCalledTimes(1)
+        })
+        it('下一件 goes on and sends nothing; 我要改 opens the options again, and the own words', async () => {
+            const reply = vi.fn(async () => {})
+            open('/review', { answerAsk: async () => { throw GONE }, reply })
+            click(await screen.findByRole('button', { name: /用 B/ }))
+            await waitFor(() => region().getByRole('button', { name: '我要改' }))
+            click(region().getByRole('button', { name: '我要改' }))
+            click(region().getByRole('button', { name: '用 C' }))
+            expect(screen.getByRole('region', { name: Q1 })).toHaveTextContent('你刚选的「用 C」没记下')
+            click(region().getByRole('button', { name: '下一件' }))
+            await screen.findByText('第 2 件，共 5 件')
+            expect(reply).not.toHaveBeenCalled()
+        })
+        /** The hub changes while the page is open: `now` is the list from then on. */
+        const changing = async (state: Partial<AskFate> = {}) => {
+            const base = await createMockSource({ latency: 0 }).asks(), box = { now: base }
+            const askStates = vi.fn(async (ids: string[]): Promise<AskFate[]> => ids.map((id) => ({ id, state: 'gone', lost: { why: WHY, said: SAID }, ...state })))
+            const run = open('/review', { asks: async () => box.now, askStates })
+            await head(Q1)
+            return { ...run, base, askStates, change: async (l: AskOf[]) => { box.now = l; await act(async () => { await run.qc.invalidateQueries({ queryKey: ['v2'] }) }) } }
+        }
+        it('the page follows by itself: the question the user looks at says why, others fold with the reason, new ones come in', async () => {
+            const t = await changing()
+            t.source.answerAsk = async () => {}
+            const [cover, h0, , h2] = t.base as [AskOf, AskOf, AskOf, AskOf]
+            await t.change([{ ...cover, id: 'report:cover:9', question: '封面上写几个字？' }, h0, ...t.base.slice(3)])
+            await waitFor(() => expect(screen.getByRole('region', { name: Q1 })).toHaveTextContent(`${WHY}。${SAID}`))
+            expect(region().queryByRole('button', { name: /用 B/ })).toBeNull()
+            expect(screen.getByRole('heading', { name: '封面上写几个字？' })).toBeInTheDocument()
+            click(region().getByRole('button', { name: '下一题' }))
+            await waitFor(() => expect(screen.getByRole('group', { name: `${Q1}你定了：${WHY}` })).toBeInTheDocument())
+            press({ key: '1' })
+            await head(h0.question)
+            expect(screen.getByRole('group', { name: `老用户也一起换吗？你定了：${WHY}` })).toBeInTheDocument()
+            expect(screen.getByRole('heading', { name: h2.question })).toBeInTheDocument()
+        })
+        it('asked again a moment later: it is open again, with its options', async () => {
+            const t = await changing()
+            await t.change(t.base.slice(1))
+            await waitFor(() => expect(region().queryByRole('button', { name: /用 B/ })).toBeNull())
+            await t.change(t.base)
+            await waitFor(() => expect(region().getByRole('button', { name: /用 B/ })).toBeInTheDocument())
+        })
+        it('words begun in its box are still there, still under the cursor, and go to the employee', async () => {
+            const reply = vi.fn(async () => {}), t = await changing()
+            t.source.reply = reply
+            click(region().getByRole('button', { name: /^都不是，我说/ }))
+            fireEvent.change(region().getByLabelText('都不是，我说'), { target: { value: '背景调深一点' } })
+            expect(region().getByLabelText('都不是，我说')).toHaveFocus()
+            await t.change(t.base.slice(1))
+            await waitFor(() => expect(screen.getByRole('region', { name: Q1 })).toHaveTextContent(WHY))
+            const box = region().getByLabelText('都不是，我说')
+            expect(box).toHaveValue('背景调深一点'); expect(box).toHaveFocus()
+            fireEvent.click(region().getByRole('button', { name: '发过去' }))
+            await screen.findByText('第 2 件，共 5 件')
+            expect(reply).toHaveBeenCalledExactlyOnceWith('i-x', '《冬季橱窗的 3 张海报，推荐 B》「冬季橱窗用哪张海报？」：背景调深一点', [], expect.any(String))
+        })
+        it('words in the box of the page go to the employee too, not as an answer', async () => {
+            const reply = vi.fn(async () => {}), answerAsk = vi.fn(async () => {}), t = await changing()
+            Object.assign(t.source, { reply, answerAsk })
+            await t.change(t.base.slice(1))
+            await waitFor(() => expect(screen.getByRole('region', { name: Q1 })).toHaveTextContent(WHY))
+            say('问一句，或者说怎么改', '用 B，字大一点')
+            await screen.findByText('第 2 件，共 5 件')
+            expect(reply).toHaveBeenCalledWith('i-x', expect.stringMatching(/：用 B，字大一点$/), [], expect.any(String)); expect(answerAsk).not.toHaveBeenCalled()
+        })
+        it('a send that fails says so, and the choice stays', async () => {
+            open('/review', { answerAsk: async () => { throw GONE }, reply: async () => { throw new SourceError('服务器没响应') } })
+            click(await screen.findByRole('button', { name: /用 B/ }))
+            await waitFor(() => region().getByRole('button', { name: /^告诉/ }))
+            click(region().getByRole('button', { name: /^告诉/ }))
+            await waitFor(() => expect(status()).toHaveTextContent('没发出去：连不上服务器。你选的还在这里'))
+            expect(screen.getByRole('region', { name: Q1 })).toHaveTextContent('你刚选的「用 B」没记下')
+        })
+        it('answered in another tab meanwhile: it folds with that answer, and nothing says it is gone', async () => {
+            const t = await changing({ state: 'answered', answer: '用 C', lost: undefined })
+            await t.change(t.base.slice(1))
+            await screen.findByRole('button', { name: '在别处定过了，撤回那次' })
+            expect(screen.queryByText(new RegExp(WHY))).toBeNull()
+        })
+        it('put off, or gone into a newer report: it stays as it is', async () => {
+            const t = await changing({ state: 'open', lost: undefined })
+            await t.change(t.base.slice(1))
+            await waitFor(() => expect(t.askStates).toHaveBeenCalled())
+            expect(region().getByRole('button', { name: /用 B/ })).toBeInTheDocument()
+        })
+        it('the same question answered in another report: it says so beside the question, which can still be answered', async () => {
+            const at = new Date(); at.setHours(0, 5, 0, 0)
+            const [one, ...rest] = await createMockSource({ latency: 0 }).asks(), said = { reportId: 'r', title: '毛绒风格', answer: '奶油米', picked: true, at: at.getTime() }
+            open('/review', { asks: async () => [{ ...one!, said }, ...rest] })
+            await head(Q1)
+            expect(region().getByText('你 00:05 在《毛绒风格》里选了「奶油米」')).toBeInTheDocument()
+            expect(region().getByRole('button', { name: /用 B/ })).toBeEnabled()
         })
         it('answered in another tab: 不用定了 goes on too, and the way back to that answer stays', async () => {
             open('/review', { markAsks: async (l) => ({ gone: [], decided: l }) })
@@ -304,6 +407,17 @@ describe('过一遍', () => {
             click(within(screen.getByRole('region', { name: two[1]!.question })).getAllByRole('button').find((b) => b.className.includes('m-opt'))!)
             await waitFor(() => expect(status()).toHaveTextContent(`没定成：${WHY}，你的选择没记下`))
             expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+        })
+        it('on the page of a report it stays in sight when it goes, with what was picked, until 收起', async () => {
+            const all = (await createMockSource({ latency: 0 }).asks()).filter((a) => a.reportId === 'r-home').slice(0, 2), box = { now: all }, reply = vi.fn(async () => {})
+            open('/r/r-home', { asks: async () => box.now, asksOfItem: async () => [], reply, answerAsk: async () => { box.now = all.slice(1); throw GONE } })
+            const q = all[0]!.question
+            await screen.findByRole('region', { name: q })
+            click(region(q).getAllByRole('button').find((b) => b.className.includes('m-opt'))!)
+            await waitFor(() => expect(screen.getByRole('region', { name: q })).toHaveTextContent(`${WHY}。${SAID}。你刚选的「换成新版」没记下`))
+            click(region(q).getByRole('button', { name: '收起' }))
+            await waitFor(() => expect(screen.queryByRole('region', { name: q })).toBeNull())
+            expect(screen.getByRole('region', { name: all[1]!.question })).toBeInTheDocument()
         })
     })
 

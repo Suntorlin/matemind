@@ -231,6 +231,23 @@ describe('outbox topics', () => {
     })
 })
 
+describe('a report that changes', () => {
+    test('the stream says so once, with its number', async () => {
+        const { v2StreamResponse } = await import('./events/stream')
+        const rows = [{ id: 'R1', at: Date.now() + 5 }], asked: number[] = []
+        const res = v2StreamResponse({ append: () => null, readAfter: () => [] }, () => 0, { pollMs: 5, reports: (since) => { asked.push(since); return rows.filter((r) => r.at > since) } })
+        const reader = res.body!.getReader(), text = new TextDecoder()
+        await reader.read()
+        const said = text.decode((await reader.read()).value)
+        expect(said).toBe('event: report\ndata: {"type":"report","reportId":"R1"}\n\n')
+        const { SseV2EventSchema } = await import('@matemind/protocol/v2')
+        expect(SseV2EventSchema.safeParse(JSON.parse(said.split('data: ')[1]!)).success).toBe(true)
+        await Bun.sleep(30)
+        expect(asked.length).toBeGreaterThan(2); expect(asked.at(-1)).toBe(rows[0]!.at) // asked for newer ones only
+        await reader.cancel()
+    })
+})
+
 describe('inbox dedupe', () => {
     test('a repeated put fills in line and employee on the open item, and never overwrites them', async () => {
         const { bootV2 } = await import('./boot')

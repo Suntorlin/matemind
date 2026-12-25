@@ -142,9 +142,11 @@ describe('the user arranges the wall', () => {
             await settle('PCABZX')
             const drag = async (name: string, by: number) => {
                 const link = screen.getByRole('link', { name: new RegExp(`^${name}`) }), i = wall().indexOf(name)
-                const to = (type: 'mouseDown' | 'mouseMove' | 'mouseUp', x: number) => act(async () => { fireEvent[type](type === 'mouseDown' ? link : document, { button: 0, clientX: i * 100 + 50 + x, clientY: 40 }); await new Promise((r) => setTimeout(r, 20)) })
-                await to('mouseDown', 0); if (Math.abs(by) > 4) await to('mouseMove', Math.sign(by) * 6); await to('mouseMove', by); await to('mouseUp', by)
-                const click = fireEvent.click(link)
+                const to = (type: 'mouseDown' | 'mouseMove', x: number) => act(async () => { fireEvent[type](type === 'mouseDown' ? link : document, { button: 0, clientX: i * 100 + 50 + x, clientY: 40 }); await new Promise((r) => setTimeout(r, 20)) })
+                await to('mouseDown', 0); if (Math.abs(by) > 4) await to('mouseMove', Math.sign(by) * 6); await to('mouseMove', by)
+                // As a browser does it: the click comes with the mouse up. The drag swallows it for 50 ms only, and a busy machine waits longer.
+                let click = true
+                await act(async () => { fireEvent.mouseUp(document, { button: 0, clientX: i * 100 + 50 + by, clientY: 40 }); click = fireEvent.click(link) })
                 await act(async () => { await new Promise((r) => setTimeout(r, 80)) })
                 return click
             }

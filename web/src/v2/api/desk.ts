@@ -7,6 +7,10 @@ export type { Ask, Handover, HeldAsk, ItemAsk, ItemGroup, MemoryStages, Overview
 export type ItemMarks = { pinned?: boolean | number; archived?: boolean; snoozedUntil?: number | null }
 /** What the user does with questions other than answer them. open: takes either back. */
 export type AskMark = { op: 'close' } | { op: 'later'; until: number } | { op: 'open' }
+/** Why a question is not there any more: who changed what and when. said: what the user answered to the same question in another report. */
+export type Lost = { why: string; said?: string }
+/** open: it is still asked (it went into another one, or this list is old). lost: with gone. */
+export type AskFate = { id: string; state: 'open' | 'answered' | 'closed' | 'later' | 'gone'; answer?: string; lost?: Lost }
 /** The questions the mark had nothing to do for. gone: not there any more; why: who changed what and when, '' = not known. decided: answered meanwhile, the answer stands. */
 export type Marked = { gone: { id: string; why: string }[]; decided: string[] }
 export type StartedPart = { partId: string; lineId: string | null; memoryId: string | null; note?: string; merged?: boolean; messageId?: string }
@@ -27,6 +31,8 @@ export interface DeskSource {
     /** An option, the user's own words, or both. stillOpen: the words were kept, but the question still needs an option. */
     answerAsk(id: string, answer: { optionId?: string; note?: string }, requestId?: string): Promise<{ stillOpen?: true } | void>
     reopenAsk(id: string): Promise<void>
+    /** What became of questions a page still shows and asks() has no more. */
+    askStates(ids: string[]): Promise<AskFate[]>
     /** 先放着: not in asks() until their time. */
     asksLater(): Promise<Ask[]>
     /** One question or all of a report, in one go. It wakes nobody. A question that needs nothing any more is no failure: see Marked. */

@@ -1,15 +1,27 @@
 import { ANSWER_NOTE_MAX } from '@matemind/protocol/v2'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useAnswerAsk, useArchiveMemory, useConversation, useDispatch, useMuteAsk, useReopenAsk, useReply, useReport, useTakeBackMessage, useItem } from '../api/hooks'
+import { useAnswerAsk, useArchiveMemory, useAsks, useConversation, useDispatch, useMuteAsk, useReopenAsk, useReply, useReport, useTakeBackMessage, useItem } from '../api/hooks'
 import type { Ask as AskItem, Marked } from '../api/desk'
+import { saidWords } from '../api/hub'
 import { byAdvice, useMatters, type Matter } from '../api/matters'
 import { roundsOf } from '../api/rounds'
-import { Ask, Button, Clamp, Dock, Fail, FullScreen, Head, IconAsk, IconButton, IconDone, IconMute, IconPause, IconSay, Load, Markdown, P, Page, Row, Rows, Section, Settled, Slot, TextButton, Work, Xiaoha, choicesHeld, clearToast, jumpTo, listError, notesBack, parseReport, plain, refsFor, returnDraft, saysNo, toast, useBack, useEmployeeName, useNoteSets, orAgain, why } from '../kit'
+import { Ask, Button, Clamp, Dock, Fail, FullScreen, Head, IconAsk, IconButton, IconDone, IconMute, IconPause, IconSay, Load, Markdown, P, Page, Row, Rows, Section, Settled, Slot, TextButton, Work, Xiaoha, choicesHeld, clearToast, jumpTo, listError, notesBack, parseReport, plain, refsFor, returnDraft, saysNo, toast, useBack, useEmployeeMap, useEmployeeName, useNoteSets, orAgain, why } from '../kit'
 import { Advice, ELSEWHERE, KEPT, LockMark, adviceOf, answerOut, youSaid, decidedElsewhere, doneElsewhere, goneDone, keepForLater, online, takeKept, useKept, type Done } from './answering'
 import { DROPPED, aboutOld, useAskMarks } from './askMarks'
+import { LostQuestion, begun, lostOf, useFates, useTell, type LostAsk } from './lostAsk'
 import { HeldNote } from './heldNote'
 import { snoozes } from './itemActions'
 import { By, ReportArticle, Title, askDecision, isQuestion } from './reading'
+
+/** The matters as the hub has them now: their questions follow the report, their order and what is not there any more stay. The same list when nothing changed. */
+export function follow(queue: Matter[], live: AskItem[]): Matter[] {
+    const now = new Map(live.map((a) => [a.id, a]))
+    const next = queue.map((m) => {
+        const known = new Set(m.asks.map((a) => a.id)), asks = m.asks.map((a) => now.get(a.id) ?? a), more = m.reportId ? live.filter((a) => a.reportId === m.reportId && !known.has(a.id)) : []
+        return more.length || asks.some((a, n) => a !== m.asks[n]) ? { ...m, asks: [...asks, ...more] } : m
+    })
+    return next.some((m, n) => m !== queue[n]) ? next : queue
+}
 
 /** 过一遍: one report at a time, whole on the left, all its questions on the right. The order is fixed on entry. */
 export function ReviewPage(props: { ask?: string }) {
@@ -25,7 +37,7 @@ export function ReviewPage(props: { ask?: string }) {
 }
 
 function Run(props: { queue: Matter[]; start?: string; onExit: () => void }) {
-    const { queue } = props
+    const live = useAsks().data, [queue, setQueue] = useState(props.queue)
     const first = queue.find((m) => m.asks.some((a) => a.id === props.start)) ?? queue[0]
     const [at, setAt] = useState<string | null>(first?.id ?? null)
     // The question that has the number keys. turn counts the moves, so its slot scrolls to it; 0 = the page just opened.
@@ -34,27 +46,56 @@ function Run(props: { queue: Matter[]; start?: string; onExit: () => void }) {
     const answer = useAnswerAsk(), reopen = useReopenAsk(), mute = useMuteAsk(), forget = useArchiveMemory(), marks = useAskMarks()
     const i = queue.findIndex((m) => m.id === at), matter = queue[i]
     // Read by handlers that run after the screen has moved on.
-    const now = useRef({ done, later })
-    now.current = { done, later }
+    const now = useRef({ done, later, queue })
+    now.current = { done, later, queue }
     const isDone = (id: string) => now.current.done.some((d) => d.ask.id === id)
-    const matterOf = (a: AskItem) => queue.find((m) => m.asks.includes(a))!
+    const matterOf = (a: AskItem) => now.current.queue.find((m) => m.asks.some((x) => x.id === a.id))!
 
-    useEffect(() => { if (props.start && queue.length && !queue.some((m) => m.asks.some((a) => a.id === props.start))) toast('那件已经定过了') }, [props.start, queue])
+    useEffect(() => { if (props.start && queue.length && !queue.some((m) => m.asks.some((a) => a.id === props.start))) toast('那件已经定过了') }, [props.start]) // eslint-disable-line react-hooks/exhaustive-deps
 
     const goTo = (a: AskItem) => { setAt(matterOf(a).id); setHere((h) => ({ ask: a.id, turn: h.turn + 1 })) }
-    const after = <T,>(list: T[], x: T) => { const n = list.indexOf(x); return [...list.slice(n + 1), ...list.slice(0, n)] }
+    const after = <T extends { id: string }>(list: T[], x: T) => { const n = list.findIndex((y) => y.id === x.id); return [...list.slice(n + 1), ...list.slice(0, n)] }
     /** The next open question of this report; none left = the next report; none left = the list of results. */
     const next = (from: AskItem) => {
         const m = matterOf(from), more = after(m.asks, from).find((a) => !isDone(a.id))
         if (more) goTo(more); else nextMatter(m)
     }
     const nextMatter = (from: Matter) => {
-        const m = after(queue, from).find((x) => !now.current.later.includes(x.id) && x.asks.some((a) => !isDone(a.id)))
+        const m = after(now.current.queue, from).find((x) => !now.current.later.includes(x.id) && x.asks.some((a) => !isDone(a.id)))
         setAt(m?.id ?? null); setHere({ ask: m?.asks.find((a) => !isDone(a.id))?.id ?? null, turn: 0 })
     }
     const keep = (list: Done[]) => { now.current.done = list; setDone(list) }
     const record = (...ds: Done[]) => { keep([...now.current.done.filter((x) => !ds.some((d) => d.ask.id === x.ask.id)), ...ds]); setFailed(null) }
     const drop = (id: string) => keep(now.current.done.filter((d) => d.ask.id !== id))
+
+    // The employee changes the report while the user looks at it: the page follows. A question that went away says why
+    // and stays while the user is at it, or while it holds a choice or words of theirs; else it folds with the reason.
+    const [lost, setLost] = useState<Map<string, LostAsk>>(new Map()), { tell } = useTell(), people = useEmployeeMap()
+    const lose = (a: AskItem, l: Omit<LostAsk, 'ask'>) => setLost((m) => new Map(m).set(a.id, { ...m.get(a.id), ...l, ask: a }))
+    useEffect(() => {
+        if (!live) return
+        setQueue((q) => follow(q, live))
+        // It is asked again: whatever was said of its going is over.
+        const back = (id: string) => live.some((a) => a.id === id)
+        setLost((m) => ([...m.keys()].some(back) ? new Map([...m].filter(([id]) => !back(id))) : m))
+        if (now.current.done.some((d) => d.gone && !d.told && back(d.ask.id))) keep(now.current.done.filter((d) => !(d.gone && !d.told && back(d.ask.id))))
+    }, [live]) // eslint-disable-line react-hooks/exhaustive-deps
+    const missing = live ? queue.flatMap((m) => m.asks).filter((a) => !live.some((x) => x.id === a.id) && !done.some((d) => d.ask.id === a.id) && !sending.includes(a.id) && !lost.has(a.id)) : []
+    useFates(missing, (fates) => {
+        for (const f of fates) {
+            const a = missing.find((x) => x.id === f.id)
+            if (!a || isDone(a.id) || flying.current.has(a.id)) continue
+            if (f.state === 'gone') lose(a, f.lost ?? { why: '报告里没有这道题了' })
+            else if (f.state === 'closed') keep([...now.current.done, { ask: a, said: DROPPED }])
+            else if (f.state === 'answered') keep([...now.current.done, { ...doneElsewhere(a), ...(f.answer ? { said: f.answer } : {}) }])
+        }
+    })
+    useEffect(() => {
+        const over = [...lost.values()].filter((l) => !(at === matterOf(l.ask)?.id && here.ask === l.ask.id) && !l.pick && !begun(l.ask) && !isDone(l.ask.id))
+        if (over.length) keep([...now.current.done, ...over.map((l) => goneDone(l.ask, l.why))])
+    }, [lost, at, here.ask]) // eslint-disable-line react-hooks/exhaustive-deps
+    /** The user is through with it. told: their words went to the employee as a sentence. */
+    const closeLost = (a: AskItem, told?: string) => { const l = lost.get(a.id); record({ ...goneDone(a, told ? `发给他了：${plain(told, 40)}` : l?.why ?? ''), ...(told ? { told: true } : {}) }); next(a) }
 
     /** Writes of one question go out one after the other: a change of mind must not overtake the first answer. */
     const line = useRef(new Map<string, Promise<unknown>>())
@@ -90,6 +131,8 @@ function Run(props: { queue: Matter[]; start?: string; onExit: () => void }) {
     const landed = (d: Done) => (r: { stillOpen?: boolean } | void) => { if (r?.stillOpen) { drop(d.ask.id); goTo(d.ask); toast('记下了你的话。这件还要你选一个') } }
     const fell = (d: Done) => (error: unknown) => {
         if (decidedElsewhere(error)) { if (d.note) returnDraft(draftOf(d.ask), d.note); return elsewhere(d.ask) }
+        const gone = lostOf(error)
+        if (gone) { drop(d.ask.id); if (d.note) returnDraft(`own:${d.ask.id}`, d.note); lose(d.ask, { ...gone, pick: d.note ? undefined : d.said }); goTo(d.ask); return toast('有一个没定成，回到它了') }
         drop(d.ask.id); goTo(d.ask)
         if (d.note) returnDraft(draftOf(d.ask), d.note)
         setFailed({ id: d.ask.id, error, again: () => (d.note ? void say(d.ask, d.note).catch(() => undefined) : pick(d.ask, d.optionId!)) }); toast('有一个没定成，回到它了')
@@ -111,7 +154,7 @@ function Run(props: { queue: Matter[]; start?: string; onExit: () => void }) {
         next(a)
     }
     const takeAdvice = (m: Matter) => {
-        const ds = byAdvice(m.asks.filter((a) => !isDone(a.id) && !flying.current.has(a.id))).map(adviceOf)
+        const ds = byAdvice(m.asks.filter((a) => !isDone(a.id) && !lost.has(a.id) && !flying.current.has(a.id))).map(adviceOf)
         if (!ds.length) return
         ds.forEach(give)
         toast(online() ? `${ds.length} 个都按推荐定了` : `${ds.length} 个${KEPT}`, { label: '撤回', run: () => void undoAll(ds) })
@@ -122,11 +165,12 @@ function Run(props: { queue: Matter[]; start?: string; onExit: () => void }) {
     const say = async (a: AskItem, note: string) => {
         // The box of the dialogue at the bottom has no limit of its own, and here its words are an answer.
         if (note.length > ANSWER_NOTE_MAX) { toast(`多了 ${note.length - ANSWER_NOTE_MAX} 字，最多 ${ANSWER_NOTE_MAX} 字。字还在框里`); throw new Error('too long') }
+        if (lost.has(a.id)) { if (!(await tell(a, people.get(a.employeeId ?? '')?.name ?? '员工', { words: note }, a.lineId ?? null))) throw new Error('not sent'); return closeLost(a, note) }
         const was = stands(a), d: Done = { ask: a, said: youSaid(note), note }
         if (!online()) { give(d); next(a); return toast(KEPT, { label: '撤回', run: () => void undo(d) }) }
         let open = false
         setSaying(true)
-        try { open = (await post(d, was))?.stillOpen === true } catch (error) { if (decidedElsewhere(error)) { elsewhere(a, '这件在别处定过了。你的话还在框里'); throw error } if (was) drop(a.id); setFailed({ id: a.id, error, again: () => void say(a, note).catch(() => undefined) }); throw error } finally { setSaying(false) }
+        try { open = (await post(d, was))?.stillOpen === true } catch (error) { if (decidedElsewhere(error)) { elsewhere(a, '这件在别处定过了。你的话还在框里'); throw error } const gone = lostOf(error); if (gone) { drop(a.id); lose(a, gone); throw error } if (was) drop(a.id); setFailed({ id: a.id, error, again: () => void say(a, note).catch(() => undefined) }); throw error } finally { setSaying(false) }
         if (open) { drop(a.id); return toast('记下了你的话。这件还要你选一个') }
         record(d); next(a)
         toast('照你说的办', { label: '撤回', run: () => void undo(d) })
@@ -137,7 +181,7 @@ function Run(props: { queue: Matter[]; start?: string; onExit: () => void }) {
             const r = await mute.mutateAsync([a.id]), d: Done = { ask: a, said: '以后别问我', memoryId: r.memoryId }
             record(d); next(a)
             toast(`记成规矩了：${r.rule}`, { label: '撤回', run: () => void undo(d) })
-        } catch (error) { if (decidedElsewhere(error)) { elsewhere(a); next(a) } else setFailed({ id: a.id, error, again: () => void never(a) }) }
+        } catch (error) { const gone = lostOf(error); if (decidedElsewhere(error)) { elsewhere(a); next(a) } else if (gone) lose(a, gone); else setFailed({ id: a.id, error, again: () => void never(a) }) }
     }
     /** How a question stands that 不用定了 or 先放着 had nothing to do for. */
     const overOf = (l: AskItem[], r: Marked) => l.flatMap((a) => { const g = r.gone.find((x) => x.id === a.id); return g ? [goneDone(a, g.why)] : r.decided.includes(a.id) ? [doneElsewhere(a)] : [] })
@@ -171,7 +215,7 @@ function Run(props: { queue: Matter[]; start?: string; onExit: () => void }) {
     return (
         <FullScreen title="过一遍" onExit={props.onExit} center={`第 ${i + 1} 件，共 ${queue.length} 件`} end={<TextButton onClick={skip}>先放着<span className="m-desk-only"><kbd className="m-kbd">S</kbd></span></TextButton>}>
             {/* A picked option is still on its way when the next question shows: that must not lock the next one. */}
-            <One key={matter.id} matter={matter} done={done} here={here} busy={mute.isPending || saying} sending={sending} failed={failed} onOpen={calm(goTo)} onPick={pick} onAdvice={() => takeAdvice(matter)} onSay={say} onNever={calm((a: AskItem) => void never(a))} onUndo={calm((d: Done) => void undo(d))} onDrop={calm((l: AskItem[]) => void dropThem(l))} />
+            <One key={matter.id} matter={matter} lost={lost} onLost={closeLost} done={done} here={here} busy={mute.isPending || saying} sending={sending} failed={failed} onOpen={calm(goTo)} onPick={pick} onAdvice={() => takeAdvice(matter)} onSay={say} onNever={calm((a: AskItem) => void never(a))} onUndo={calm((d: Done) => void undo(d))} onDrop={calm((l: AskItem[]) => void dropThem(l))} />
         </FullScreen>
     )
 }
@@ -182,7 +226,7 @@ const calm = <A extends unknown[]>(f: (...a: A) => void) => (...a: A) => { if (!
 /** Words not sent yet stay with their question. */
 const draftOf = (a: AskItem) => `ask:${a.id}`
 
-function One(props: { matter: Matter; done: Done[]; here: { ask: string | null; turn: number }; busy: boolean; sending: string[]; failed: { id: string; error: unknown; again: () => void } | null; onOpen: (a: AskItem) => void; onPick: (a: AskItem, optionId: string) => void; onAdvice: () => void; onSay: (a: AskItem, note: string) => Promise<void>; onNever: (a: AskItem) => void; onUndo: (d: Done) => void; onDrop: (l: AskItem[]) => void }) {
+function One(props: { matter: Matter; done: Done[]; lost: Map<string, LostAsk>; onLost: (a: AskItem, told?: string) => void; here: { ask: string | null; turn: number }; busy: boolean; sending: string[]; failed: { id: string; error: unknown; again: () => void } | null; onOpen: (a: AskItem) => void; onPick: (a: AskItem, optionId: string) => void; onAdvice: () => void; onSay: (a: AskItem, note: string) => Promise<void>; onNever: (a: AskItem) => void; onUndo: (d: Done) => void; onDrop: (l: AskItem[]) => void }) {
     const m = props.matter, report = useReport(m.reportId ?? '', { enabled: !!m.reportId }), reply = useReply(), start = useDispatch(), sets = useNoteSets([m.reportId]), name = useEmployeeName(m.employeeId)
     const active = m.asks.find((a) => a.id === props.here.ask) ?? m.asks[0]!, many = m.asks.length > 1
     const [asked, setAsked] = useState<{ ask: AskItem; text: string; /** 批注, and where they went. */ noted?: string }[]>([]), [noTalk, setNoTalk] = useState(false)
@@ -208,7 +252,7 @@ function One(props: { matter: Matter; done: Done[]; here: { ask: string | null; 
         setAsked((l) => [...l, { ask: about, text }])
     }
     const saidOf = (a: AskItem) => props.done.find((d) => d.ask.id === a.id)
-    const open = m.asks.filter((a) => !saidOf(a))
+    const open = m.asks.filter((a) => !saidOf(a) && !props.lost.has(a.id)), left = m.asks.filter((a) => a !== active && !saidOf(a)).length
     return (
         <Work dock={<Dock draft={draftOf(active)} placeholder={many ? `说说「${plain(active.question, 12)}」` : '问一句，或者说怎么改'} onSend={send} busy={reply.isPending || start.isPending} notes={{ sets, about: active.question }} />} side={
             <>
@@ -216,16 +260,17 @@ function One(props: { matter: Matter; done: Done[]; here: { ask: string | null; 
                 <HeldNote line={m.lineId ?? report.data?.itemId} />
                 {aboutOld({ asks: open }) ? <p className="m-note">{aboutOld({ asks: open })}</p> : null}
                 {m.asks.map((a) => {
-                    const d = saidOf(a), on = a === active
+                    const d = saidOf(a), on = a === active, gone = d ? undefined : props.lost.get(a.id)
+                    if (gone) return <Slot key={a.id} here={on} turn={props.here.turn}>{on ? <LostQuestion lost={gone} line={m.lineId ?? report.data?.itemId} on={left ? '下一题' : '下一件'} onClose={() => props.onLost(a)} onTold={(t) => props.onLost(a, t)} /> : <Settled question={a.question} answer={gone.why} onOpen={() => props.onOpen(a)} />}</Slot>
                     return (
                         <Slot key={a.id} here={on} turn={props.here.turn}>
                             {d && (!on || d.gone) ? <Settled question={a.question} answer={d.said} onOpen={d.gone ? undefined : () => props.onOpen(a)} /> : (
-                                <Ask decision={askDecision(a)} why={a.why ?? undefined} refs={refs.get(a.id)?.map((r) => ({ label: r.label, onJump: () => jumpTo(r.id) }))} keys={on} quiet={!on} chosen={d?.optionId} onOpen={on ? undefined : () => props.onOpen(a)} onPick={(o) => props.onPick(a, o)} own={{ draft: `own:${a.id}`, said: d?.note, onSay: (t) => props.onSay(a, t) }} busy={props.busy || props.sending.includes(a.id)}
+                                <Ask decision={askDecision(a)} hint={!d && a.said ? saidWords(a.said) : undefined} why={a.why ?? undefined} refs={refs.get(a.id)?.map((r) => ({ label: r.label, onJump: () => jumpTo(r.id) }))} keys={on} quiet={!on} chosen={d?.optionId} onOpen={on ? undefined : () => props.onOpen(a)} onPick={(o) => props.onPick(a, o)} own={{ draft: `own:${a.id}`, said: d?.note, onSay: (t) => props.onSay(a, t) }} busy={props.busy || props.sending.includes(a.id)}
                                     tools={a.lock ? <LockMark ask={a} /> : on && !d && a.options.some((o) => o.recommended) ? <IconButton label="按推荐的做，以后别问我" onClick={() => props.onNever(a)} disabled={props.busy}><IconMute /></IconButton> : null}
                                     foot={d ? <TextButton onClick={() => props.onUndo(d)}>{d.elsewhere ? '在别处定过了，撤回那次' : d.optionId ? '撤回' : d.said === DROPPED ? `${DROPPED}，撤回` : `${plain(d.said, 24)}，撤回`}</TextButton>
                                         : on ? <TextButton disabled={props.busy || props.sending.includes(a.id)} onClick={() => props.onDrop([a])}>{DROPPED}</TextButton> : null} />
                             )}
-                            {props.failed?.id === a.id ? (props.failed.error as { code?: string } | null)?.code === 'not_found' ? <Fail what="没定成" error={props.failed.error} again="收起这题" onRetry={() => props.onDrop([a])} /> : <Fail what="没定成" error={props.failed.error} onRetry={saysNo(props.failed.error) ? undefined : props.failed.again} /> : null}
+                            {props.failed?.id === a.id ? <Fail what="没定成" error={props.failed.error} onRetry={saysNo(props.failed.error) ? undefined : props.failed.again} /> : null}
                         </Slot>
                     )
                 })}

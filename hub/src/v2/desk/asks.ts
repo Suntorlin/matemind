@@ -3,14 +3,14 @@
  * An answer always lands first (inbox item or report_ask_answers), then goes to the line that asked.
  * A stopped line keeps the message waiting; a frozen instance gets no message until it runs again.
  */
-import { LINE_KIND_REGISTRY, type Ask, type GoneAsk, type ItemAsk, type LineKind, type OutboxPayload, type Refusal } from '@matemind/protocol/v2'
+import { LINE_KIND_REGISTRY, type Ask, type AskState, type GoneAsk, type ItemAsk, type LineKind, type OutboxPayload, type Refusal, type SaidBefore } from '@matemind/protocol/v2'
 import type { V2Kernel } from '../kernel/ports'
 import { newId } from '../kernel/ids'
 import { decisionPayload } from '../inbox/store'
 import { parseOption, type DecideQuestion } from './decide'
 import { lockOf } from './locks'
 import type { DeskPorts } from './ports'
-import { askedAgain } from './older'
+import { askedAgain, sameAsked } from './older'
 import { ReportAsks, type AskedReport } from './reports'
 import { command, isRefusal, questionKey, refusal, tableExists } from './util'
 
@@ -21,6 +21,9 @@ type Mark = { ask_id: string; question: string; title: string; line_id: string |
 /** How a closed question reads where answers stand. */
 export const CLOSED = '不用定了'
 export const MERGED = '新报告里又问了，在那边定'
+type SaidRow = { report_id: string; question_key: string; question: string; choice: string | null; note: string | null; answered_at: number; title: string }
+/** Questions whose words are kept in memory: some weeks of them. */
+const KNOWN_MAX = 5000
 export type Marked = { ok: true; changed: string[]; gone?: GoneAsk[]; decided?: string[] }
 type Ref = { from: 'inbox'; id: string } | { from: 'report'; reportId: string; key: string }
 
@@ -64,6 +67,8 @@ export class Asks {
     readonly reports: ReportAsks
     private readonly texts = new WeakMap<DecideQuestion, { question: string; key: string; lock: Ask['lock']; options: Ask['options'] }>()
     private twins = new Map<string, Twin[]>()
+    /** The words of every report question that was shown, by id: the id alone says nothing once its report was changed. Newest last. */
+    private readonly known = new Map<string, { question: string; options: string[]; lineId: string | null }>()
     private lastResend = 0
     private warm = false
 
@@ -96,9 +101,10 @@ export class Asks {
             else if (!twin) fromReports.push(this.reportAsk(report, q))
             // A twin that is done closed this one too.
         }
+        const answers = new Map<string, SaidRow[]>()
         const asks = [...inbox.values(), ...fromReports].map((ask): Ask => {
-            const older = [...into.values()].filter((x) => x.to === ask.id).map((x) => x.old), hint = maybe.get(ask.id)
-            return older.length || hint ? { ...ask, ...(older.length ? { older } : {}), ...(hint ? { maybeOld: hint } : {}) } : ask
+            const older = [...into.values()].filter((x) => x.to === ask.id).map((x) => x.old), hint = maybe.get(ask.id), said = ask.id.startsWith('report:') ? this.saidBefore({ question: ask.question, options: ask.options.map((o) => o.label), lineId: ask.lineId }, ask.reportId!, answers) : null
+            return older.length || hint || said ? { ...ask, ...(older.length ? { older } : {}), ...(hint ? { maybeOld: hint } : {}), ...(said ? { said } : {}) } : ask
         })
         const blocking = this.blockingLines(asks.map((ask) => ask.lineId).filter((id): id is string => id !== null))
         // ask_user is asked in the middle of the work: whoever asked stands there until it is answered.
@@ -177,10 +183,34 @@ export class Asks {
             .run(namespace, ask.id, ask.question.slice(0, 500), ask.title.slice(0, 200), ask.lineId, m.closed_at, m.snoozed_until, m.apart_at)
     }
 
+    /** The newest answer of the user to the same question in another report of the same item. rows: read once a line. */
+    private saidBefore(asked: { question: string; options: string[]; lineId: string | null }, reportId: string, rows = new Map<string, SaidRow[]>()): SaidBefore | null {
+        const { db, namespace } = this.kernel, { lineId } = asked
+        if (!lineId) return null
+        if (!rows.has(lineId)) rows.set(lineId, db.query(`SELECT a.report_id, a.question_key, a.question, a.choice, a.note, a.answered_at, r.title FROM report_ask_answers a JOIN reports r ON r.id = a.report_id
+            WHERE a.namespace = ? AND a.line_id = ? AND a.withdrawn_at IS NULL ORDER BY a.answered_at DESC, a.rowid DESC LIMIT 200`).all(namespace, lineId) as SaidRow[])
+        const hit = rows.get(lineId)!.find((r) => r.report_id !== reportId && sameAsked(asked, { question: r.question, options: () => this.reportQuestion({ from: 'report', reportId: r.report_id, key: r.question_key })?.q.options.map((o) => o.label) ?? [r.choice ?? ''] }))
+        return hit ? { reportId: hit.report_id, title: hit.title, answer: [hit.choice, hit.note].filter(Boolean).join('。'), picked: hit.choice !== null, at: hit.answered_at } : null
+    }
+
+    /** What became of questions that a page still shows. */
+    states(ids: string[]): AskState[] {
+        return ids.map((asked): AskState => {
+            const { id } = this.canonical(asked), found = this.find(id), ref = parseAskId(id)
+            if (!found || !ref) return { id: asked, state: 'gone', gone: this.goneOf(asked) }
+            if (found.answered) {
+                const answer = ref.from === 'inbox' ? this.inboxAnswer(ref.id) ?? CLOSED : this.reportAnswer(ref.reportId, ref.key) ?? CLOSED
+                return answer === CLOSED ? { id: asked, state: 'closed' } : { id: asked, state: 'answered', answer }
+            }
+            return { id: asked, state: (this.markOf(id)?.snoozed_until ?? 0) > this.kernel.clock.now() ? 'later' : 'open' }
+        })
+    }
+
     /** What became of a question that is not there: only what is on record. */
     goneOf(askId: string): GoneAsk {
         const ref = parseAskId(askId), reportId = ref?.from === 'report' ? ref.reportId : null, about = reportId ? this.reports.about(reportId) : null
-        return { id: askId, reportId, title: about?.title ?? null, employeeId: about?.employeeId ?? null, updatedAt: about?.updatedAt ?? null }
+        const words = this.known.get(askId), said = words && reportId ? this.saidBefore(words, reportId) : null
+        return { ...(said ? { said } : {}), id: askId, reportId, title: about?.title ?? null, employeeId: about?.employeeId ?? null, updatedAt: about?.updatedAt ?? null }
     }
 
     /** not_found with what happened, so that no page has to say 「它不在了」. rest: what that means for what the user just did. */
@@ -374,9 +404,12 @@ export class Asks {
     }
 
     private reportAsk(report: AskedReport, q: DecideQuestion): Ask {
-        const { question, options, lock } = this.fixed(report, q)
+        const { question, options, lock } = this.fixed(report, q), id = `report:${report.id}:${this.key(report, q)}`
+        this.known.delete(id)
+        this.known.set(id, { question, options: options.map((o) => o.label), lineId: report.lineId })
+        if (this.known.size > KNOWN_MAX) this.known.delete(this.known.keys().next().value!)
         return {
-            id: `report:${report.id}:${this.key(report, q)}`,
+            id,
             question,
             why: q.why,
             options,
@@ -419,23 +452,32 @@ export class Asks {
             const all = report.questions.map((q): ItemAsk => {
                 const ask = this.reportAsk(report, q), { id: real } = this.canonical(ask.id), ref = parseAskId(real)!
                 if (ref.from === 'inbox') {
-                    const row = db.query("SELECT status, payload FROM inbox_items WHERE id = ?").get(ref.id) as { status: string; payload: string } | null
-                    if (row?.status !== 'done' && row?.status !== 'dismissed') return { ...(this.inboxAsks(ref.id)[0] ?? ask), id: real, reportId: id, old, answer: null }
-                    if (row.status === 'dismissed') return { ...ask, id: real, old, answer: CLOSED }
-                    // Kept as 「<option id>」 or 「<option id>：<note>」; the words of the option are in its list.
-                    const kept = decisionPayload(row.payload)
-                    if (!kept) return { ...ask, id: real, old, answer: '定过了' }
-                    const option = kept.options.find((o) => kept.answer === o.id || kept.answer?.startsWith(`${o.id}：`))
-                    return { ...ask, id: real, old, answer: option ? parseOption(option.label).label + kept.answer!.slice(option.id.length) : kept.answer ?? '定过了' }
+                    const answer = this.inboxAnswer(ref.id)
+                    return answer === null ? { ...(this.inboxAsks(ref.id)[0] ?? ask), id: real, reportId: id, old, answer } : { ...ask, id: real, old, answer }
                 }
-                const said = this.openAnswer(id, ref.key)
-                if (!said && this.markOf(ask.id)?.closed_at) return { ...ask, old, answer: CLOSED }
-                const to = said ? undefined : into.get(`${id} ${ref.key}`) as { to: string } | undefined
+                const said = this.reportAnswer(id, ref.key)
+                if (said === null && this.markOf(ask.id)?.closed_at) return { ...ask, old, answer: CLOSED }
+                const to = said !== null ? undefined : into.get(`${id} ${ref.key}`) as { to: string } | undefined
                 if (to) return { ...ask, old, answer: MERGED }
-                return { ...ask, old, answer: said ? [said.choice, said.note].filter(Boolean).join('。') : null }
+                return { ...ask, old, answer: said }
             })
             return gone ? all.filter((a) => a.answer !== null) : all
         })
+    }
+
+    /** What was answered in the inbox, in words. Null = open. */
+    private inboxAnswer(id: string): string | null {
+        const row = this.kernel.db.query('SELECT status, payload FROM inbox_items WHERE id = ?').get(id) as { status: string; payload: string } | null
+        if (row?.status === 'dismissed') return CLOSED
+        if (row?.status !== 'done') return null
+        // Kept as 「<option id>」 or 「<option id>：<note>」; the words of the option are in its list.
+        const kept = decisionPayload(row.payload), option = kept?.options.find((o) => kept.answer === o.id || kept.answer?.startsWith(`${o.id}：`))
+        return option ? parseOption(option.label).label + kept!.answer!.slice(option.id.length) : kept?.answer ?? '定过了'
+    }
+
+    private reportAnswer(reportId: string, key: string): string | null {
+        const said = this.openAnswer(reportId, key)
+        return said && [said.choice, said.note].filter(Boolean).join('。')
     }
 
     /** One ask with its state, or null when it does not exist (any more). */

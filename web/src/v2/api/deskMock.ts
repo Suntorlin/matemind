@@ -58,6 +58,7 @@ export function createDeskMock(ids: { employees: string[]; reports: string[]; it
         asksOfItem: async (itemId, reports) => wait([...open, ...gone.values()].filter((a) => a.reportId && (reports.includes(a.reportId) || (a.lineId === itemId && itemId !== '-'))).map((a) => ({ ...a, old: false, answer: gone.has(a.id) ? said.get(a.id) ?? '定过了' : null }))),
         markItems: async () => { await wait(null) },
         answerAsk: async (id, answer) => { const a = take(id); said.set(id, answer.note ?? a.options.find((o) => o.id === answer.optionId)?.label ?? ''); await wait(null) },
+        askStates: (ids) => wait(ids.map((id) => (open.some((a) => a.id === id) ? { id, state: 'open' as const } : later.some((a) => a.id === id) ? { id, state: 'later' as const } : gone.has(id) ? (said.get(id) === '不用定了' ? { id, state: 'closed' as const } : { id, state: 'answered' as const, answer: said.get(id) ?? '' }) : { id, state: 'gone' as const, lost: { why: '报告里没有这道题' } }))),
         asksLater: () => wait(later),
         markAsks: async (l, mark) => {
             const decided: string[] = [], lost: string[] = []

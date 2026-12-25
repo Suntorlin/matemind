@@ -232,6 +232,17 @@ describe('要你定的', () => {
         await waitFor(() => expect(first.closest('.m-slot')!.querySelector('[role="alert"]')).toHaveTextContent('没定成'))
         expect(await screen.findByText(new RegExp(`「${two[0]!.question.slice(0, 8)}.*没定成`))).toBeInTheDocument()
     })
+    it('its employee takes a question out of the report: it says why here too, with the words begun, and goes to the item', async () => {
+        const WHY = '小设 18:57 更新了报告，里面没有这道题了', one = { ...(await base.asks()).find((a) => a.options.length > 1)!, id: 'inbox:1', reportId: null, lineId: 'i-x', lock: null }, box = { now: [one] }, reply = vi.fn(async () => {})
+        renderAt('/items/i-x', { reply, asks: async () => box.now, asksOfItem: async () => [], askStates: async (ids) => ids.map((id) => ({ id, state: 'gone', lost: { why: WHY } })), answerAsk: async () => { box.now = []; throw new SourceError('x', 'not_found', { why: WHY }) }, ...talk([me('q', '问'), him('a', '答')]) })
+        const at = () => screen.getByRole('region', { name: one.question })
+        await screen.findByRole('region', { name: one.question })
+        click(within(at()).getAllByRole('button').find((b) => b.className.includes('m-opt'))!)
+        await waitFor(() => expect(at()).toHaveTextContent(`${WHY}。你刚选的「${one.options[0]!.label}」没记下`))
+        click(within(at()).getByRole('button', { name: /^告诉/ }))
+        await waitFor(() => expect(reply).toHaveBeenCalledWith('i-x', `《${one.title}》「${one.question}」我选「${one.options[0]!.label}」`, [], expect.any(String)))
+        await waitFor(() => expect(screen.queryByRole('region', { name: one.question })).toBeNull())
+    })
     it('the same question of two reports is asked once, and one answer settles both', async () => {
         const one = (await base.asks()).find((a) => a.options.length > 1)!, answerAsk = vi.fn(async (..._: unknown[]) => {})
         const twin = (id: string) => ({ ...one, id, reportId: null, lineId: 'i-x', lock: null })

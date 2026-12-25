@@ -35,13 +35,13 @@ export function eventToHints(e: StoredEvent): SseV2Event[] {
     }
 }
 
-export type StreamOptions = { pollMs?: number; pingMs?: number; startCursor?: number; signal?: AbortSignal }
+export type StreamOptions = { pollMs?: number; pingMs?: number; startCursor?: number; signal?: AbortSignal; /** Reports have no events: the ones changed after `since` (updated_at), oldest first. */ reports?: (since: number) => { id: string; at: number }[] }
 
 /** Build the SSE Response. Starts at the newest event (or startCursor) and polls. */
 export function v2StreamResponse(events: EventLogPort, latestId: () => number, opts: StreamOptions = {}): Response {
     const pollMs = opts.pollMs ?? 1000
     const pingMs = opts.pingMs ?? 25_000
-    let cursor = opts.startCursor ?? latestId()
+    let cursor = opts.startCursor ?? latestId(), seen = Date.now()
     let timer: ReturnType<typeof setInterval> | null = null
     let lastPing = Date.now()
     const enc = new TextEncoder()
@@ -61,6 +61,7 @@ export function v2StreamResponse(events: EventLogPort, latestId: () => number, o
                 try {
                     const batch = events.readAfter(cursor, 200)
                     for (const e of batch) for (const h of eventToHints(e)) controller.enqueue(frame(h))
+                    for (const r of opts.reports?.(seen) ?? []) { controller.enqueue(frame({ type: 'report', reportId: r.id })); seen = r.at }
                     if (batch.length) cursor = batch[batch.length - 1]!.id
                     if (Date.now() - lastPing >= pingMs) {
                         lastPing = Date.now()

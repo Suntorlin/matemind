@@ -37,7 +37,9 @@ export function V2Live(props: { url: (path: string) => string; token: string | n
                 case 'inbox': mark('home', 'asks', 'handover', 'memory'); break
                 case 'line': mark('items', 'item', 'runtime', 'employees', 'employee', 'conversation'); break
                 case 'message': mark('conversation'); break
-                case 'delivery': mark('items', 'item', 'gallery', 'report', 'asks', 'handover'); break
+                case 'delivery': mark('items', 'item', 'gallery', 'report', 'asks', 'asksOfItem', 'handover'); break
+                // An employee changed a report: the text on screen, and the questions in it.
+                case 'report': mark('report', 'asks', 'asksOfItem'); break
                 case 'memory': mark('memory', 'memorySearch', 'memoryEntry'); break
                 case 'employee': mark('employees', 'employee'); break
                 case 'ops': mark('runtime'); break
@@ -52,7 +54,7 @@ export function V2Live(props: { url: (path: string) => string; token: string | n
             es = cur
             cur.onmessage = onEvent
             // Named events (event: <type>) carry the same JSON.
-            for (const t of ['inbox', 'line', 'message', 'delivery', 'memory', 'employee', 'ops']) cur.addEventListener(t, (m) => onEvent(m as MessageEvent))
+            for (const t of ['inbox', 'line', 'message', 'delivery', 'report', 'memory', 'employee', 'ops']) cur.addEventListener(t, (m) => onEvent(m as MessageEvent))
             cur.onopen = () => {
                 // Back after a drop: what changed meanwhile was missed, so refresh what is on screen.
                 if (dropped) mark('*')

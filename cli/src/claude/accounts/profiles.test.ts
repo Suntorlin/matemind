@@ -62,6 +62,24 @@ describe('managed Claude account identity check', () => {
     });
     it('keeps the generic failure when the check itself cannot run', async () => {
         await expect(verifyAccount(await fakeClaude('', 1), dir, {}, profile)).rejects.toThrow('账号身份检查失败');
-        await expect(verifyAccount(join(dir, 'missing'), dir, {}, profile)).rejects.toThrow('账号身份检查失败');
+    });
+    it('says the check did not finish, not that the login is gone, when it ran out of time, was stopped or never started', async () => {
+        const script = async (body: string) => {
+            const file = join(dir, 'claude');
+            await writeFile(file, `#!/bin/sh\n${body}\n`);
+            await chmod(file, 0o755);
+            return file;
+        };
+        const said = (claude: string, timeoutMs?: number) => verifyAccount(claude, dir, {}, profile, timeoutMs).then(() => 'passed', (e: Error) => e.message);
+        const late = await said(await script('exec sleep 5'), 200);
+        const stopped = await said(await script('kill -KILL $$'));
+        const missing = await said(join(dir, 'missing'));
+        expect(late).toContain('0.2 秒内没有结果，机器可能太忙');
+        expect(stopped).toContain('SIGKILL');
+        expect(missing).toContain('ENOENT');
+        for (const message of [late, stopped, missing]) {
+            expect(message).toContain('账号检查没跑完');
+            expect(message).not.toMatch(/请先执行|登录后重试|timed out|timeout/i);
+        }
     });
 });

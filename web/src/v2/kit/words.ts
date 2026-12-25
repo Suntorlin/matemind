@@ -28,6 +28,9 @@ export function unreachable(error: unknown): boolean {
     return /^服务器没(响应|有回应)|^连不上服务器|^现在没有网络|Failed to fetch|Load failed|NetworkError|fetch failed|^The server d(?:oes|id) not answer|^Cannot reach the server|^No network|[（(]50[234][）)]|HTTP 50[234]/i.test(m)
 }
 
+/** A thing that is not there, when nobody said which. Never 「它不在了」: the user cannot know what 它 is (12-25: 「什么叫做不在了」). */
+const MISSING = '服务器上没有这个内容，可能已经删掉了'
+
 /**
  * Plain words for a failure. Error codes and HTTP numbers never show. Three different things: this device has no
  * network, the server cannot be reached (no answer, or a gateway in front of it answers), the server answered with an error.
@@ -35,16 +38,20 @@ export function unreachable(error: unknown): boolean {
 export function why(error: unknown): string {
     if (typeof navigator !== 'undefined' && !navigator.onLine) return '现在没有网络'
     const e = error as { code?: string; message?: string } | null
-    if (e?.code === 'not_found') return '它已经不在了'
     if (e?.code === 'forbidden') return '登录过期了，重新登录一次'
-    const m = e?.message ?? ''
+    const m = e?.message ?? '', said = (/[一-鿿]/.test(m) || isOurs(m)) && !/hub|HTTP|[（(]\d{3}[）)]|Error/.test(m) ? m.replace(/[。.]$/, '') : null
+    // What the server says of it names the thing, who changed it and when. Only without such words the page says the general thing.
+    if (e?.code === 'not_found') return said ?? MISSING
     if (unreachable(error)) return '连不上服务器'
     if (/[（(]501[）)]/.test(m)) return '服务器还没有这个功能'
-    return (/[一-鿿]/.test(m) || isOurs(m)) && !/hub|HTTP|[（(]\d{3}[）)]|Error/.test(m) ? m.replace(/[。.]$/, '') : '服务器出错了'
+    return said ?? '服务器出错了'
 }
 
 /** The server said no, and why. The same thing again gets the same answer, so there is no 重试. */
 export const saysNo = (error: unknown) => ['paused', 'invalid_input', 'not_found', 'forbidden', 'conflict', 'invalid_transition'].includes((error as { code?: string } | null)?.code ?? '')
+
+/** The button for another try, for a toast. None when the same thing again gets the same answer. */
+export const orAgain = (error: unknown, label: string, run: () => void): { label: string; run: () => void }[] => (saysNo(error) ? [] : [{ label, run }])
 
 /** A thin rule of Chinese typesetting: a space between Chinese and Latin words. 「交给Matemind了」 → 「交给 Matemind 了」. */
 export const spaced = (text: string) => text.replace(/([\u4e00-\u9fff])([A-Za-z0-9])/g, '$1 $2').replace(/([A-Za-z0-9%])([\u4e00-\u9fff])/g, '$1 $2')

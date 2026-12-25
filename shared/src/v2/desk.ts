@@ -5,6 +5,7 @@
  */
 import { z } from 'zod'
 
+import { GoneAskSchema } from './core'
 import { RunWithSchema } from './line'
 
 /** The user's own words in answer to a decision go to the employee whole: long enough for a plan, not a pasted file. */
@@ -183,12 +184,14 @@ export const DESK_ROUTES = {
     //   close  不用定了: no answer. Its employee reads that with the next thing it gets
     //   later  先放着 until `until`
     //   open   back on the list, from close, from later, or out of the newer question it went into
-    // changed: those it did something to. One that was answered meanwhile is left out; none left = a Refusal
+    // changed: those it did something to. It never fails over a question that needs nothing any more:
+    // gone: not there any more, its employee took it out of the report. Counts as put away; nothing is written, so it is asked again when it comes back
+    // decided: answered meanwhile (close and later). The answer stands
     askMark: { method: 'POST', path: '/ask-marks', body: z.intersection(z.object({ ids: z.array(z.string().min(1)).min(1).max(200), requestId: z.string().min(1) }), z.discriminatedUnion('op', [
         z.object({ op: z.literal('close') }),
         z.object({ op: z.literal('later'), until: z.number().int().positive() }),
         z.object({ op: z.literal('open') }),
-    ])), response: z.object({ ok: z.literal(true), changed: z.array(z.string()) }) },
+    ])), response: z.object({ ok: z.literal(true), changed: z.array(z.string()), gone: z.array(GoneAskSchema).optional(), decided: z.array(z.string()).optional() }) },
     // 以后别问我: takes the recommended option now and keeps a rule for this employee. Refused when lock is set
     askMute: { method: 'POST', path: '/asks/:id/mute', body: z.object({ requestId: z.string().min(1) }), response: z.object({ ok: z.literal(true), memoryId: z.string(), rule: z.string() }) },
     askHeld: { method: 'GET', path: '/asks/held', query: z.object({ since: z.coerce.number().int().optional() }), response: z.object({ items: z.array(HeldAskSchema) }) },

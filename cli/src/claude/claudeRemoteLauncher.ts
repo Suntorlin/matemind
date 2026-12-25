@@ -488,6 +488,7 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                     this.abortFuture?.resolve(undefined);
                     this.abortFuture = null;
                     logger.debug('[remote]: launch done');
+                    if (controller.signal.aborted) session.client.settleStoppedRound();
                     permissionHandler.reset();
                     modeHash = null;
                     mode = null;

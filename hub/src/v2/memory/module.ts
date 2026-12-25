@@ -3,24 +3,25 @@
  * nightly tidy, morning report, generated MEMORY.md.
  */
 import { join } from 'node:path'
-import { BACKGROUND_MARK, type EmbeddingPort, type JudgePort, type MemoryEntry, type MemoryStatus, type OutboxPayload, type StoredEvent } from '@matemind/protocol/v2'
+import { BACKGROUND_MARK, type CoordinateSet, type EmbeddingPort, type JudgePort, type MemoryEntry, type MemoryStatus, type OutboxPayload, type StoredEvent } from '@matemind/protocol/v2'
 
 import type { V2Kernel, V2Module, V2Wiring } from '../kernel/ports'
 import { resolveJevApiKey } from './adapters/jev'
+import { carryOver } from './carry'
 import { askFrozen, DRILL_REFUSAL, DrillPaidCallError, FROZEN_REFUSAL, FrozenPaidCallError, isDrill } from './adapters/paidGuard'
 import { paidCallsFrozen } from '../kernel/flags'
 import { ChatExtractor } from './extractor'
 import { JevJudge, OpenRouterEmbedder, SpendLedger, JUDGE } from './judge'
 import { runNightly } from './nightly'
 import { SentenceSplitter } from './ports'
-import { listLayers } from './registry'
+import { listLayers, normalizeCoordinates } from './registry'
 import { writeEmployeeMemory } from './render'
 import { readRulesFile, type RulesFile } from './rules'
 import { publicEntry } from './search'
 import { MemoryService, parseScope } from './service'
 import { listDomains, memoryNode, memoryTree } from './tree'
 import { MemoryV2Store } from './store'
-import { lineContext, memorySearchTool, memoryWriteTool, offlineJudge, withRoot } from './tools'
+import { lastingSentences, lineContext, memorySearchTool, memoryWriteTool, offlineJudge, withRoot } from './tools'
 
 /** The budget of the paid memory calls. Override: MATEMIND_V2_MEMORY_BUDGET_USD. */
 export const MEMORY_BUDGET_USD = Number(process.env.MATEMIND_V2_MEMORY_BUDGET_USD ?? 8)
@@ -66,6 +67,12 @@ export function createMemoryModule(options: MemoryModuleOptions = {}): V2Module 
                 inbox: kernel.inbox
             })
             module.service = service
+            try {
+                const carried = carryOver(service)
+                if (Object.keys(carried).length) console.log(`[v2 memory] brought over from the first version: ${JSON.stringify(carried)}`)
+            } catch (error) {
+                console.error('[v2 memory] the notes of the first version stay where they are:', error instanceof Error ? error.message : error)
+            }
 
             const rulesFile = () => (options.rulesFile === undefined ? (process.env.MATEMIND_HOME ? readRulesFile(join(process.env.MATEMIND_HOME, 'MEMORY.md')) : null) : options.rulesFile)
             wiring.provide('statusPack', {
@@ -224,16 +231,30 @@ function registryView(service: MemoryService) {
 
 function installTools(service: MemoryService, kernel: V2Kernel, wiring: V2Wiring): void {
     wiring.mcp.handle('memory_search', async (caller, input) => {
-        const line = caller.kind === 'line' ? lineContext(kernel.db, kernel.namespace, caller.lineId) : null
+        // A line that is not known sees what is shared, not everything.
+        const line = caller.kind === 'line' ? lineContext(kernel.db, kernel.namespace, caller.lineId) ?? { id: caller.lineId, coordinates: withRoot({}, kernel.db, kernel.namespace), title: null, brief: null, employeeId: null } : null
         return memorySearchTool(service, line, input)
     })
     wiring.mcp.handle('memory_write', async (caller, input) => {
         const line = caller.kind === 'line' ? lineContext(kernel.db, kernel.namespace, caller.lineId) : null
         const key = caller.kind === 'line' ? `line:${caller.lineId}` : caller.kind
-        const result = await memoryWriteTool(service, { key, line }, input)
+        const result = await memoryWriteTool(service, { key, line, fence: writeFence(kernel, caller, line, input.scope) }, input)
+        if ('ok' in result) return result
         if (result.id) kernel.events.append({ type: 'memory_written', lineId: (line?.id ?? null) as never, data: { memoryId: result.id, action: result.action }, actor: key })
         return result
     })
+}
+
+/**
+ * The fence of an agent's write. A line: its own coordinates (shared root, its employee, its domain); a line the hub does
+ * not know: only the shared root. A session without a line comes through the first-version address, which names the
+ * scope itself from the session's own employee (routes/memories.ts agentMemory): that scope is the fence. The user and
+ * the hub's own components are not fenced.
+ */
+function writeFence(kernel: V2Kernel, caller: Parameters<Parameters<V2Wiring['mcp']['handle']>[1]>[0], line: ReturnType<typeof lineContext>, scope: string | undefined): CoordinateSet | null {
+    if (caller.kind === 'line') return line?.coordinates ?? withRoot({}, kernel.db, kernel.namespace)
+    if (caller.kind === 'system' && caller.component.startsWith('session:')) return withRoot(scope ? normalizeCoordinates(parseScope(scope), listLayers(kernel.db)) : {}, kernel.db, kernel.namespace)
+    return null
 }
 
 /**
@@ -349,7 +370,8 @@ export async function ingestUserMessage(service: MemoryService, kernel: V2Kernel
     let outcomes: string[] = []
     if (lasting >= JUDGE.lasting + 0.1) {
         const line = lineContext(kernel.db, kernel.namespace, message.work_line_id)
-        const written = await service.write({ text: message.text.slice(0, 1500), origin: 'user_said', coordinates: line?.coordinates ?? withRoot({}, kernel.db, kernel.namespace), sourceRefs: [`message:${messageId}`, `line:${message.work_line_id}`], actor: 'user' })
+        const words = service.reads ? message.text : lastingSentences(message.text)
+        const written = !words ? [] : await service.write({ text: words.slice(0, 1500), origin: 'user_said', coordinates: line?.coordinates ?? withRoot({}, kernel.db, kernel.namespace), sourceRefs: [`message:${messageId}`, `line:${message.work_line_id}`], actor: 'user' })
         outcomes = written.map((outcome) => outcome.action)
         for (const outcome of written) {
             if ('id' in outcome) kernel.events.append({ type: 'memory_written', lineId: message.work_line_id as never, data: { memoryId: outcome.id, action: outcome.action }, actor: 'user' })

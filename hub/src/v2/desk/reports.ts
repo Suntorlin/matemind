@@ -72,6 +72,17 @@ export class ReportAsks {
         return out
     }
 
+    /** What is on record about a report, also when it asks nothing any more. Null = the report itself is gone. updatedAt null = never changed. */
+    about(reportId: string): { title: string; employeeId: string | null; updatedAt: number | null } | null {
+        if (!this.hasReports()) return null
+        const { db, namespace } = this.kernel
+        const row = db.query('SELECT rowid AS rid, title, created_at, updated_at FROM reports WHERE namespace = ? AND id = ?').get(namespace, reportId) as { rid: number; title: string; created_at: number; updated_at: number } | null
+        if (!row) return null
+        // The same line as in list().
+        const by = db.query(`SELECT s.employee_id FROM (${ANY}) x JOIN line_specs s ON s.line_id = x.line_id WHERE x.rid = ? ORDER BY x.rank, CASE x.rank WHEN 0 THEN x.at ELSE -x.at END LIMIT 1`).get(row.rid) as { employee_id: string | null } | null
+        return { title: row.title, employeeId: by?.employee_id ?? null, updatedAt: row.updated_at > row.created_at ? row.updated_at : null }
+    }
+
     /** The report came from the old system, so its questions are not in the list of open ones. */
     isOld(reportId: string): boolean {
         return this.kernel.db.query(`SELECT 1 FROM (${NATIVE}) WHERE rid = (SELECT rowid FROM reports WHERE id = ?) LIMIT 1`).get(reportId) === null

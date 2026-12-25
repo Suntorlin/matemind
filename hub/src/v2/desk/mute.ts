@@ -20,7 +20,7 @@ export function mute(kernel: V2Kernel, ports: DeskPorts, asks: Asks, askId: stri
     return command(kernel, requestId, { op: 'mute', id: askId }, () => {
         const { id } = asks.canonical(askId)
         const found = asks.find(id)
-        if (!found) return refusal('not_found', '没有找到这个问题。', '刷新后再看。')
+        if (!found) return asks.missing(askId, '，规矩没有立')
         const { ask } = found
         if (ask.lock) return refusal('forbidden', `${LOCKED[ask.lock]}的事每次都要你定，不能设成以后别问。`, '这次选一项就行。')
         if (found.memoryCard) return refusal('forbidden', '记忆要不要留，每条都不一样，不能设成以后别问。', '这次选一项就行。')

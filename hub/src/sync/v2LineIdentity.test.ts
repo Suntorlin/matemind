@@ -15,7 +15,8 @@ function setup() {
     const session = cache.getOrCreateSession('tag-1', { path: '/tmp/p', host: 'mac' }, null, 'default')
     const pushed: { room: string; body: any }[] = []
     const io = { of: () => ({ to: (room: string) => ({ emit: (_e: string, u: { body: unknown }) => void pushed.push({ room, body: u.body }) }) }) }
-    const engine = { io, sessionCache: cache, getSession: (id: string) => cache.getSession(id) ?? cache.refreshSession(id) ?? undefined }
+    const write = (SyncEngine.prototype as unknown as { writeSessionMetadata: (id: string, fields: object) => Promise<void> }).writeSessionMetadata
+    const engine = { io, writeSessionMetadata: write, sessionCache: cache, getSession: (id: string) => cache.getSession(id) ?? cache.refreshSession(id) ?? undefined }
     const setLineIdentity = (identity: { lineId: string; bindingVersion: number } | null) => SyncEngine.prototype.setLineIdentity.call(engine as never, session.id, identity)
     const stored = () => store.sessions.getSession(session.id)!
     /** The CLI writes its own copy of the metadata, through the socket handler's merge. */
@@ -23,7 +24,8 @@ function setup() {
         const cur = stored()
         return store.sessions.updateSessionMetadata(session.id, preserveWebSessionMetadata(cur.metadata, metadata), cur.metadataVersion, 'default')
     }
-    return { store, cache, session, setLineIdentity, stored, cliWrites, pushed }
+    const resumed = (id: string) => write.call(engine as never, session.id, { claudeSessionId: id })
+    return { store, cache, session, setLineIdentity, resumed, stored, cliWrites, pushed }
 }
 
 describe('v2Line survives the CLI writing its metadata', () => {
@@ -40,6 +42,14 @@ describe('v2Line survives the CLI writing its metadata', () => {
         expect(t.cliWrites({ path: '/tmp/p', host: 'mac', summary: { text: 'started' } }).result).toBe('success')
         await t.setLineIdentity({ lineId: 'line-main-x', bindingVersion: 1 })
         expect((t.stored().metadata as { v2Line?: unknown }).v2Line).toEqual({ lineId: 'line-main-x', bindingVersion: 1 })
+    })
+
+    it('a conversation taken up again: its id stands from the start, next to the line, also when the CLI writes without it', async () => {
+        const t = setup()
+        await t.resumed('c-1')
+        await t.setLineIdentity({ lineId: 'line-main-x', bindingVersion: 2 })
+        expect(t.cliWrites({ path: '/tmp/p', host: 'mac', summary: { text: 'ended before a word' } }).result).toBe('success')
+        expect(t.stored().metadata).toMatchObject({ claudeSessionId: 'c-1', v2Line: { lineId: 'line-main-x' } })
     })
 
     it('after the bind, the CLI writes its copy without v2Line: the hub keeps it', async () => {

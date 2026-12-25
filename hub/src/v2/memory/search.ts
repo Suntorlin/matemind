@@ -8,7 +8,7 @@ import { cosineF32 } from './vector'
 export const SEARCH = { rrfK: 60, depth: 50, vectorFloor: 0.25 } as const
 
 /** Multipliers applied after RRF: pinned and principles first, residents slightly ahead. */
-export const SEARCH_WEIGHTS = { vector: 1, keyword: 1, pinned: 1.3, principle: 1.15, resident: 1.05, usedEach: 0.02, usedMax: 0.2 } as const
+export const SEARCH_WEIGHTS = { vector: 1, keyword: 1, pinned: 1.3, principle: 1.15, resident: 1.05, usedEach: 0.02, usedMax: 0.2, candidate: 0.8 } as const
 
 export type SearchDeps = { store: MemoryV2Store; embedder?: EmbeddingPort | null }
 
@@ -16,11 +16,12 @@ export type SearchDeps = { store: MemoryV2Store; embedder?: EmbeddingPort | null
  * Hybrid search: coordinate filter first, then a vector route and an FTS5 BM25 route over the
  * filtered set, merged with reciprocal rank fusion, weighted, and booked as recalls.
  */
-export async function searchMemories(deps: SearchDeps, input: MemorySearchInput & { lineCoordinates: CoordinateSet | null; lineId: string | null; mode?: RecallMode; excludeIds?: Set<string>; book?: boolean; statuses?: MemoryStatus[] }): Promise<MemoryHit[]> {
+export async function searchMemories(deps: SearchDeps, input: MemorySearchInput & { lineCoordinates: CoordinateSet | null; lineId: string | null; mode?: RecallMode; excludeIds?: Set<string>; book?: boolean; statuses?: MemoryStatus[]; /** A line that names no domain sees the memories of every domain (12-25: no line names one, so 85 rules were out of reach). */ anyDomain?: boolean }): Promise<MemoryHit[]> {
     const { store } = deps
     const filter = resolveScope(store, input.scope, input.lineCoordinates)
-    const pool = store.listMatching({ line: filter, statuses: input.statuses ?? ['active'], facet: input.facet ?? null })
-        .filter((entry) => !input.excludeIds?.has(entry.id))
+    const open = !!input.anyDomain && !!filter && !filter.domain
+    const pool = store.listMatching({ line: open ? null : filter, statuses: input.statuses ?? ['active'], facet: input.facet ?? null })
+        .filter((entry) => !input.excludeIds?.has(entry.id) && (!open || Object.entries(entry.coordinates).every(([layer, value]) => layer === 'domain' || filter[layer] === value)))
     if (pool.length === 0) return []
     const byId = new Map(pool.map((entry) => [entry.id as string, entry]))
 
@@ -45,9 +46,9 @@ export async function searchMemories(deps: SearchDeps, input: MemorySearchInput 
 
     // FTS runs over the whole index; keep the hits inside the filtered pool.
     const match = ftsQuery(input.query)
-    const keywordRanked = match
-        ? store.keyword(match, SEARCH.depth * 10).filter((id) => byId.has(id)).slice(0, SEARCH.depth)
-        : shortTermMatches(pool, input.query).slice(0, SEARCH.depth)
+    // Chinese words of two characters are not in the index, also when a longer word stands next to them (「发票 deploy」).
+    // Beside an indexed word only those are added: an English 「to」 or 「in」 is part of half of all words.
+    const keywordRanked = [...new Set([...(match ? store.keyword(match, SEARCH.depth * 10).filter((id) => byId.has(id)) : []), ...shortTermMatches(pool, input.query, !!match)])].slice(0, SEARCH.depth)
 
     const fused = new Map<string, { score: number; via: Set<'vector' | 'keyword'> }>()
     const add = (ids: string[], route: 'vector' | 'keyword', weight: number) => {
@@ -74,8 +75,8 @@ export async function searchMemories(deps: SearchDeps, input: MemorySearchInput 
 }
 
 /** Terms under 3 characters (e.g. "积分") cannot use the trigram index: plain substring match, most hits first. */
-function shortTermMatches(pool: StoredEntry[], query: string): string[] {
-    const terms = query.toLowerCase().split(/[\s\p{P}\p{S}]+/u).filter((term) => term.length >= 2)
+function shortTermMatches(pool: StoredEntry[], query: string, onlyChinese = false): string[] {
+    const terms = query.toLowerCase().split(/[\s\p{P}\p{S}]+/u).filter((term) => (onlyChinese ? /^\p{Script=Han}{2}$/u.test(term) : term.length >= 2))
     if (terms.length === 0) return []
     return pool
         .map((entry) => ({ id: entry.id as string, hits: terms.filter((term) => entry.text.toLowerCase().includes(term)).length }))
@@ -89,6 +90,7 @@ export function boost(entry: StoredEntry): number {
     if (entry.pinned) factor *= SEARCH_WEIGHTS.pinned
     if (entry.maturity === 'principle') factor *= SEARCH_WEIGHTS.principle
     if (entry.tier === 'resident') factor *= SEARCH_WEIGHTS.resident
+    if (entry.status === 'candidate') factor *= SEARCH_WEIGHTS.candidate
     factor *= 1 + Math.min(SEARCH_WEIGHTS.usedMax, entry.usedCount * SEARCH_WEIGHTS.usedEach)
     return factor
 }

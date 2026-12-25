@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { projectNameFor } from '../../memory/harvest'
 import type { SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
+import type { V2App } from '../../v2/boot'
 import { requireSyncEngine } from './guards'
 
 const LevelSchema = z.enum(['fact', 'experience', 'principle'])
@@ -48,8 +50,26 @@ const settingsSchema = z.object({
     projects: z.array(z.string().trim().min(1).max(255)).max(50).optional()
 })
 
+/** What memory_propose tells the agent, by the action of memory_write. */
+const PROPOSED: Record<string, string> = {
+    created: '记下了，已经生效。', candidate: '记下了，先当候选：再提到，或者有人用上，就会生效。', merged: '已经有这一条，合在一起了。',
+    superseded: '记下了，取代了旧的那条。', conflict: '和已有的一条说法相反，已经交给用户定。',
+    'dropped:not_worth': '没有记：它不像以后还用得上的规则、事实或经验。', 'dropped:secret': '没有记：里面像有密钥。', 'dropped:progress': '没有记：这是一次性的进展或选择。', dropped: '没有记。'
+}
+
+/**
+ * The memory tools of an agent, for the one memory store of v2. The CLI still calls the first-version addresses, so they
+ * answer from here: no session has to restart. A session without a work line sees what is shared plus its employee's own.
+ */
+async function agentMemory(v2: V2App, namespace: string, session: { id: string; employeeId: string | null }, call: { tool: 'memory_search' | 'memory_write'; input: Record<string, unknown> }): Promise<{ status: number; body: Record<string, unknown> }> {
+    const caller = v2.mcp.callerOfSession(session.id)
+    const scope = `@user:${namespace}${session.employeeId ? `,@employee:${session.employeeId}` : ''}`
+    const res = caller ? await v2.mcp.call(call.tool, caller, call.input) : await v2.mcp.call(call.tool, { kind: 'system', component: `session:${session.id}` }, { ...call.input, scope })
+    return res as { status: number; body: Record<string, unknown> }
+}
+
 /** Memories captured from sessions, judged by Jev; the web page and the agents' memory_propose tool use these. */
-export function createMemoriesRoutes(getSyncEngine: () => SyncEngine | null): Hono<WebAppEnv> {
+export function createMemoriesRoutes(getSyncEngine: () => SyncEngine | null, v2?: V2App): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
 
     app.get('/memories', async (c) => {
@@ -77,6 +97,14 @@ export function createMemoriesRoutes(getSyncEngine: () => SyncEngine | null): Ho
             sessionLabel = title ? `会话 · ${title}` : '会话'
             // An employee session's memories go into that employee's own pool.
             if (typeof metadata?.employeeId === 'string' && metadata.employeeId) employeeId = metadata.employeeId
+        }
+        if (v2 && parsed.data.sessionId) {
+            const res = await agentMemory(v2, namespace, { id: parsed.data.sessionId, employeeId }, {
+                tool: 'memory_write', input: { text: parsed.data.text, origin: parsed.data.said ? 'user_said' : 'agent', source: [`session:${parsed.data.sessionId}`], request_id: `propose-${randomUUID()}` }
+            })
+            if (res.status >= 400) return c.json({ error: String(res.body.message ?? 'Memory not written') }, 502)
+            const action = String(res.body.action)
+            return c.json({ result: { action, id: res.body.id, message: PROPOSED[action] ?? action } })
         }
         const result = await engine.getMemoryService().propose({
             namespace,
@@ -144,12 +172,25 @@ export function createMemoriesRoutes(getSyncEngine: () => SyncEngine | null): Ho
         const { q, limit, level, status, project, tag, sessionId, employee } = parsed.data
         const namespace = c.get('namespace')
         // Employee scoping: a session sees shared plus its own employee's memories; a session of no employee sees
-        // shared only. Without a sessionId (the web page) there is no fence unless the employee filter asks for one.
+        // shared only. Its employee is the one the hub knows for that session: an `employee` the caller adds is not
+        // believed (12-25: employee=<colleague> read the colleague's own). Without a sessionId (the web page, the user)
+        // there is no fence unless the employee filter asks for one.
         let employeeId: string | null | undefined
-        if (employee) employeeId = employee === 'shared' ? null : employee
-        else if (sessionId) {
+        if (sessionId) {
             const metadata = engine.getSessionByNamespace(sessionId, namespace)?.metadata as { employeeId?: unknown } | null | undefined
             employeeId = typeof metadata?.employeeId === 'string' && metadata.employeeId ? metadata.employeeId : null
+        } else if (employee) employeeId = employee === 'shared' ? null : employee
+        if (v2 && sessionId) {
+            // Agents name a tag of their own; only a registered topic filters, any other word helps the search.
+            const topic = !!tag && v2.kernel.db.query("SELECT 1 FROM facet_values WHERE facet_key = 'topic' AND lower(value) = ? AND status = 'active'").get(tag) !== null
+            const res = await agentMemory(v2, namespace, { id: sessionId, employeeId: employeeId ?? null }, { tool: 'memory_search', input: { query: topic || !tag ? q : `${q} ${tag}`, limit: limit ?? 8, ...(topic ? { facet: `topic:${tag}` } : {}) } })
+            if (res.status >= 400) return c.json({ error: String(res.body.message ?? 'Memory search failed') }, 502)
+            const found = res.body.hits as { id: string; text: string; coordinates: string; maturity: string; status?: string; score: number }[]
+            const names = new Map(engine.getEmployeeService().list(namespace).map((e) => [e.id, e.name]))
+            return c.json({ hits: found.map((hit) => {
+                const at = Object.fromEntries(hit.coordinates.split(',').map((part) => { const [layer, ...value] = part.replace(/^@/, '').split(':'); return [layer, value.join(':')] }))
+                return { id: hit.id, text: hit.text, level: hit.maturity, status: hit.status ?? 'active', scope: [at.employee ? names.get(at.employee) ?? at.employee : '', at.domain ?? ''].filter(Boolean).join(', '), tags: [], score: hit.score }
+            }), more: res.body.more })
         }
         const hits = await engine.getMemoryService().search(namespace, q, limit, { levels: level, statuses: status, project, tag, employeeId })
         return c.json({ hits: hits.map((hit) => ({ ...hit.memory, score: hit.score })) })

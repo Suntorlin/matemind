@@ -16,6 +16,20 @@ export interface SpawnRequest {
     statusPack: string
     /** Who this session is and the rules it works by: into the system prompt, so a compaction keeps them. */
     systemPrompt?: string
+    /**
+     * The line had a session before: its sessions, newest first. The executor takes the same conversation up again when it
+     * can. Then the session gets neither statusPack nor handoff, and its identity comes with its first round.
+     */
+    resumeFrom?: SessionId[]
+    /** What the line was doing, for a session that starts empty after all. Goes behind statusPack. */
+    handoff?: string
+}
+
+export interface SpawnResult {
+    sessionId: SessionId
+    /** Only with resumeFrom: the same conversation went on, or why it could not. */
+    resumed?: boolean
+    notResumed?: string
 }
 
 export interface AliveSession {
@@ -32,7 +46,7 @@ export interface AliveSession {
  * E4 No method throws for "session gone"; it returns/rejects with ExecutorGoneError so callers can rebind.
  */
 export interface ExecutorPort {
-    spawn(req: SpawnRequest): Promise<{ sessionId: SessionId }>
+    spawn(req: SpawnRequest): Promise<SpawnResult>
     listAlive(machineId: MachineId): Promise<AliveSession[]>
     /** opts.systemPrompt: identity and rules for a session that has not had them (it did not start through spawn). */
     inject(sessionId: SessionId, round: InjectRound, opts?: { systemPrompt?: string }): Promise<void>

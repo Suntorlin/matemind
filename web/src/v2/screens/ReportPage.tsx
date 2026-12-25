@@ -4,7 +4,7 @@ import { useIsHandbook, useKeepHandbook } from '@/hooks/queries/useGallery'
 import { useAsks, useAsksOfItem, useDispatch, useReopenAsk, useReply, useReport } from '../api/hooks'
 import type { Ask as AskItem, ItemAsk } from '../api/desk'
 import type { Attachment, Report } from '../api/model'
-import { Ask, Dock, Fail, IconBack, IconButton, P, Page, Slot, TextButton, Work, NoteAsk, jumpTo, parseReport, refsFor, toast, useBack, useEmployeeMap, useGo, useNoteSets, useOptionalApi, why } from '../kit'
+import { Ask, Dock, Fail, IconBack, IconButton, P, Page, Slot, TextButton, Work, NoteAsk, jumpTo, parseReport, refsFor, toast, useBack, useEmployeeMap, useGo, useNoteSets, useOptionalApi, saysNo, why } from '../kit'
 import { HeldNote } from './heldNote'
 import { Advice, LockMark, answerWords, online, useAnswers } from './answering'
 import { ReportArticle, askDecision, leaveReport } from './reading'
@@ -41,7 +41,7 @@ function Side(props: { report: Report; asks: AskItem[]; /** Answered on another 
             {props.asks.map((a) => {
                 const said = settled.get(a.id)?.said
                 const refs = parsed && !said ? refsFor(parsed, `${a.question} ${a.why ?? ''} ${a.options.map((o) => o.label).join(' ')}`) : []
-                return <Slot key={a.id} here={false} turn={0}><Ask decision={{ ...askDecision(a), answer: said }} why={said ? undefined : a.why ?? undefined} refs={refs.map((x) => ({ label: x.label, onJump: () => jumpTo(x.id) }))} quiet={a !== open[0]} onPick={(o) => pick(a, o)} own={said ? undefined : { draft: `own:${a.id}`, onSay: (t) => say(a, t) }} busy={busy} tools={nobody(props.report) ? a.lock ? <LockMark ask={a} /> : null : <>{a.lock ? <LockMark ask={a} /> : null}<NoteAsk report={props.report.id} question={a.question} /></>} foot={said ? <TextButton onClick={() => undo(a)}>撤回</TextButton> : <TextButton disabled={busy} onClick={() => drop(a)}>不用定了</TextButton>} />{!said && errors.has(a.id) ? <Fail what="没定成" error={errors.get(a.id)!.error} onRetry={errors.get(a.id)!.again} /> : null}</Slot>
+                return <Slot key={a.id} here={false} turn={0}><Ask decision={{ ...askDecision(a), answer: said }} why={said ? undefined : a.why ?? undefined} refs={refs.map((x) => ({ label: x.label, onJump: () => jumpTo(x.id) }))} quiet={a !== open[0]} onPick={(o) => pick(a, o)} own={said ? undefined : { draft: `own:${a.id}`, onSay: (t) => say(a, t) }} busy={busy} tools={nobody(props.report) ? a.lock ? <LockMark ask={a} /> : null : <>{a.lock ? <LockMark ask={a} /> : null}<NoteAsk report={props.report.id} question={a.question} /></>} foot={said ? <TextButton onClick={() => undo(a)}>撤回</TextButton> : <TextButton disabled={busy} onClick={() => drop(a)}>不用定了</TextButton>} />{!said && errors.has(a.id) ? <Fail what="没定成" error={errors.get(a.id)!.error} onRetry={saysNo(errors.get(a.id)!.error) ? undefined : errors.get(a.id)!.again} /> : null}</Slot>
             })}
             {props.before.map((a) => <Slot key={a.id} here={false} turn={0}><Ask decision={{ ...askDecision(a), answer: answerWords({ answer: a.answer!, options: a.options }) }} onPick={() => undefined} foot={<TextButton onClick={() => { reopen.mutateAsync([a.id]).then(() => toast('撤回了'), (e: unknown) => toast(`没撤回：${why(e)}`)) }}>撤回</TextButton>} /></Slot>)}
         </>

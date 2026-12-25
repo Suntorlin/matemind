@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { DESK_ROUTES } from '@matemind/protocol/v2'
+import { ApiErrorSchema, DESK_ROUTES } from '@matemind/protocol/v2'
 import { askedAgain } from './older'
 import { DECIDE, deskApp } from './testkit'
 
@@ -51,10 +51,16 @@ describe('不用定了', () => {
     test('answered meanwhile: left out; nothing left is refused; the same request twice is one', async () => {
         const t = await desk(), a = await t.askUser('一？'), b = await t.askUser('二？')
         await t.http('POST', `/asks/${encodeURIComponent(a)}/answer`, { optionId: 'a', requestId: t.rid() })
+        expect((await t.mark('close', [a, b], {}, 'same')).body).toEqual({ ok: true, changed: [b], decided: [a] })
         expect((await t.mark('close', [a, b], {}, 'same')).body.changed).toEqual([b])
-        expect((await t.mark('close', [a, b], {}, 'same')).body.changed).toEqual([b])
-        expect((await t.mark('close', [a])).status).toBe(409)
-        expect((await t.mark('close', ['report:none:0123456789abcdef'])).status).toBe(404)
+        // Nothing left to put away is no failure: the answer stands, and nothing is written.
+        const before = t.traces()
+        expect((await t.mark('close', [a])).body).toEqual({ ok: true, changed: [], decided: [a] })
+        expect((await t.mark('later', [a], { until: t.clock.now() + 1000 })).body).toEqual({ ok: true, changed: [], decided: [a] })
+        expect(t.traces()).toEqual(before)
+        // Closed in another tab: it is as the user wants it, and 撤回 still works.
+        expect((await t.mark('close', [b])).body.changed).toEqual([b])
+        expect((await t.mark('open', [b])).body.changed).toEqual([b])
     })
     test('the employee reads it with the next thing it gets, once, and hears it when it is open again', async () => {
         const t = await desk()
@@ -79,6 +85,46 @@ describe('不用定了', () => {
         await t.s.post({ kind: 'user' }, { requestId: 'p1', to: [emp.mainId], kind: 'message', text: '进度如何', workLineId: emp.mainId } as never)
         await t.s.tick(); await t.s.drain()
         expect(t.runner.lastRound(emp.session.id).items[0]!.text).toMatch(/^进度如何\n\n【背景】\n用户关掉了下面的问题[\s\S]*《另一份》：发不发？$/)
+    })
+})
+
+describe('a question its employee took out of the report', () => {
+    const edit = (t: Awaited<ReturnType<typeof desk>>, markdown: string) => { t.clock.advance(6000); t.db.query("UPDATE reports SET markdown = ?, updated_at = ? WHERE id = 'R1'").run(markdown, t.clock.now()) }
+    async function two() {
+        const t = await desk()
+        t.report('R1', '麻薯', [DECIDE('质感可以吗？', '可以', '再改'), DECIDE('用哪个颜色？', '奶油', '薄荷')].join('\n'), { sessionId: t.item.sessionId })
+        const [first, second] = (await t.list()).items.map((a) => a.id) as [string, string]
+        return { ...t, first, second, fact: { reportId: 'R1', title: '麻薯', employeeId: 'emp1' } }
+    }
+    test('不用定了 and 先放着 succeed, alone and among others; what is said of it is on record', async () => {
+        const t = await two()
+        edit(t, DECIDE('质感可以吗？', '可以', '再改'))
+        const gone = { id: t.second, ...t.fact, updatedAt: t.clock.now() }, until = t.clock.now() + 3_600_000
+        const one = await t.mark('close', [t.second])
+        expect([one.status, one.body]).toEqual([200, { ok: true, changed: [], gone: [gone] }])
+        expect(DESK_ROUTES.askMark.response.safeParse(one.body).success).toBe(true)
+        expect((await t.mark('later', [t.second], { until })).body).toEqual({ ok: true, changed: [], gone: [gone] })
+        expect((await t.mark('open', [t.second])).body).toEqual({ ok: true, changed: [], gone: [gone] })
+        expect((await t.mark('close', [t.second, t.first])).body).toEqual({ ok: true, changed: [t.first], gone: [gone] })
+        expect((await t.list()).items).toEqual([])
+        // Nothing was written for it: when the employee asks it again, it is asked.
+        edit(t, DECIDE('用哪个颜色？', '奶油', '薄荷'))
+        expect((await t.list()).items.map((a) => a.id)).toEqual([t.second])
+    })
+    test('a report without any question left still says whose it is; a deleted one and a number nobody knows say less', async () => {
+        const t = await two()
+        edit(t, '# 都定了')
+        expect((await t.mark('close', [t.first])).body.gone).toEqual([{ id: t.first, ...t.fact, updatedAt: t.clock.now() }])
+        t.db.query("DELETE FROM reports WHERE id = 'R1'").run()
+        expect((await t.mark('close', [t.first, 'inbox:none'])).body.gone).toEqual([{ id: t.first, reportId: 'R1', title: null, employeeId: null, updatedAt: null }, { id: 'inbox:none', reportId: null, title: null, employeeId: null, updatedAt: null }])
+    })
+    test('an answer is refused with the same facts, and in words that name the thing', async () => {
+        const t = await two()
+        edit(t, DECIDE('质感可以吗？', '可以', '再改'))
+        const res = await t.http('POST', `/asks/${encodeURIComponent(t.second)}/answer`, { note: '奶油', requestId: t.rid() })
+        expect([res.status, res.body]).toEqual([404, { ok: false, code: 'not_found', message: '报告更新过，里面没有这道题了，你的选择没记下。', gone: { id: t.second, ...t.fact, updatedAt: t.clock.now() } }])
+        expect(ApiErrorSchema.safeParse(res.body).success).toBe(true)
+        for (const path of ['reopen', 'mute']) expect((await t.http('POST', `/asks/${encodeURIComponent(t.second)}/${path}`, { requestId: t.rid() })).body.message).toStartWith('报告更新过，里面没有这道题了，')
     })
 })
 

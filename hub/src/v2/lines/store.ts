@@ -99,6 +99,8 @@ export interface SpawnRow {
     error: string | null
     /** Migration 19: 'rebind' = account.rebind (replaces a live session); null = an ordinary start. */
     intent?: 'rebind' | null
+    /** Migration 25: 1 = it took the conversation of an earlier session up again. */
+    resumed?: number
 }
 
 export interface RoundRow {
@@ -165,6 +167,10 @@ export interface DeliveryRow {
 }
 
 const ACTIVE = `('opening','running','blocked','delivered')`
+
+/** An op that was given up without an answer. A reason that comes later is put behind it. */
+export const LEASE_EXPIRED = 'lease expired'
+export const RUNNER_LOST = 'runner lost it'
 
 export class LineStore { // public-safety: allow
     constructor(readonly db: Database) {}
@@ -422,6 +428,25 @@ export class LineStore { // public-safety: allow
                  VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
             )
             .run(row.id, row.line_id, row.attempt, row.machine_id, row.status, row.session_id, row.lease_until, row.created_at, row.updated_at, row.error, row.intent ?? null)
+    }
+
+    /**
+     * The reason came after the op was given up (four account checks can take longer than its lease). Keep it on the op:
+     * 「lease expired」 alone tells nobody what to repair.
+     */
+    lateSpawnError(id: string, reason: string): void {
+        this.db
+            .query(`UPDATE spawn_operations SET error = error || ': ' || ?2 WHERE id = ?1 AND status = 'abandoned' AND error IN ('${LEASE_EXPIRED}', '${RUNNER_LOST}')`)
+            .run(id, reason)
+    }
+
+    /** Why the last starts failed: the newest error that says more than that the op was given up. */
+    spawnFailureReason(lineId: string, attempts: number): string {
+        const errors = this.db
+            .query<{ error: string }, [string, number]>(`SELECT COALESCE(error, '') AS error FROM spawn_operations WHERE line_id = ? ORDER BY attempt DESC LIMIT ?`)
+            .all(lineId, Math.max(1, attempts))
+            .map((r) => r.error)
+        return errors.find((e) => e && e !== LEASE_EXPIRED && e !== RUNNER_LOST) ?? errors[0] ?? ''
     }
 
     casSpawn(id: string, from: SpawnStatus[], to: SpawnStatus, now: number, patch: { sessionId?: string; error?: string } = {}): boolean {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useArrangeStaff, useEmployees, useItems } from '../api/hooks'
 import { matterLine, useMatters, type Matter } from '../api/matters'
 import { arrangeStaff, staffOrder, type Employee, type Item, type StaffChange } from '../api/model'
-import { Avatar, BarHead, Body, Button, Empty, IconBack, IconGear, IconNext, IconPin, IconSay, Load, P, Page, StaffWall, Xiaoha, toast, useGo, useTalk, why, type DeskAct, type DeskOf, type StatOf } from '../kit'
+import { Avatar, BarHead, Body, Button, Empty, IconBack, IconGear, IconNext, IconPin, IconSay, Load, P, Page, StaffWall, Xiaoha, toast, useGo, useTalk, orAgain, why, type DeskAct, type DeskOf, type StatOf } from '../kit'
 import { isSnoozed } from './itemActions'
 import { NO_DRAFT, NewStaff } from './NewStaff'
 import { useNumbers } from './numbers'
@@ -42,7 +42,7 @@ function useArrange(saved: Employee[]) {
             toast(said, ...(undo ? [{ label: '撤回', run: () => void put(undo, '撤回了') }] : []))
         } catch (e) {
             setOpen((o) => o.filter((c) => c !== change))
-            toast(`没存上，放回原处了：${why(e)}`, { label: '重试', run: () => void put(change, said, undo) })
+            toast(`没存上，放回原处了：${why(e)}`, ...orAgain(e, '重试', () => void put(change, said, undo)))
         }
     }
     return { list, put }

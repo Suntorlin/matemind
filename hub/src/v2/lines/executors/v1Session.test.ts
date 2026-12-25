@@ -47,6 +47,22 @@ describe('V1SessionExecutor', () => {
         expect(f.calls.find((c) => c.m === 'spawn')!.args.slice(0, 3)).toEqual(['mac', '/w', 'claude'])
         expect(f.calls.find((c) => c.m === 'send')!.args[1]).toMatchObject({ text: 'You are Matemind.', meta: { source: 'status-pack' } })
     })
+    test('a line that had a session: the same conversation when it can, with no start message; else an empty session with the handoff and the reason', async () => {
+        const start = async (resume: V1SessionLayer['resumeSession'], agent = 'claude') => {
+            const f = fakeV1()
+            if (resume) f.v1.resumeSession = resume
+            const out = await new V1SessionExecutor(f.v1, renderRound).spawn({ operationId: 'op', lineId: 'L' as never, attempt: 2, placement: { agent, worktree: false }, statusPack: '## 记忆', handoff: '[Matemind 交接] x', resumeFrom: ['old'] as never })
+                .catch((e: Error) => e.message)
+            return { out, sent: f.calls.filter((c) => c.m === 'send').map((c) => (c.args[1] as { text: string }).text), spawned: f.calls.filter((c) => c.m === 'spawn').length }
+        }
+        const asked: unknown[][] = []
+        expect(await start(async (...a) => { asked.push(a); return { type: 'success', sessionId: 'again' } })).toEqual({ out: { sessionId: 'again' as never, resumed: true }, sent: [], spawned: 0 })
+        expect(asked[0]!.slice(0, 3)).toEqual([['old'], 'mac', '/w'])
+        expect(await start(async () => ({ type: 'error', message: '换了目录' }))).toEqual({ out: { sessionId: 's1' as never, resumed: false, notResumed: '换了目录' }, sent: ['## 记忆\n\n[Matemind 交接] x'], spawned: 1 })
+        expect(await start(async () => ({ type: 'success', sessionId: 'no' }), 'codex')).toMatchObject({ out: { sessionId: 's1', resumed: false }, spawned: 1 })
+        // Nobody knows whether it started: no second session next to it.
+        expect(await start(async () => ({ type: 'error', message: 'operation has timed out' }))).toEqual({ out: 'operation has timed out', sent: [], spawned: 0 })
+    })
     test('identity and rules go beside the message for Claude, Codex and Gemini, and into the message of the others', async () => {
         const start = async (agent: string, statusPack: string) => {
             const f = fakeV1()

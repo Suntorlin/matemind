@@ -7,6 +7,8 @@ export type { Ask, Handover, HeldAsk, ItemAsk, ItemGroup, MemoryStages, Overview
 export type ItemMarks = { pinned?: boolean | number; archived?: boolean; snoozedUntil?: number | null }
 /** What the user does with questions other than answer them. open: takes either back. */
 export type AskMark = { op: 'close' } | { op: 'later'; until: number } | { op: 'open' }
+/** The questions the mark had nothing to do for. gone: not there any more; why: who changed what and when, '' = not known. decided: answered meanwhile, the answer stands. */
+export type Marked = { gone: { id: string; why: string }[]; decided: string[] }
 export type StartedPart = { partId: string; lineId: string | null; memoryId: string | null; note?: string; merged?: boolean; messageId?: string }
 export type FailedPart = { partId: string; message: string }
 /** Some parts may start and others not. When none starts, runPlan rejects. */
@@ -27,8 +29,8 @@ export interface DeskSource {
     reopenAsk(id: string): Promise<void>
     /** 先放着: not in asks() until their time. */
     asksLater(): Promise<Ask[]>
-    /** One question or all of a report, in one go. It wakes nobody. */
-    markAsks(ids: string[], mark: AskMark, requestId?: string): Promise<void>
+    /** One question or all of a report, in one go. It wakes nobody. A question that needs nothing any more is no failure: see Marked. */
+    markAsks(ids: string[], mark: AskMark, requestId?: string): Promise<Marked>
     /** 以后别问我. Returns the rule that was kept. */
     muteAsk(id: string, requestId?: string): Promise<{ memoryId: string; rule: string }>
     /** Nothing starts here: it only says who would do what. employeeId = the user named someone. */

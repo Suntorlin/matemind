@@ -36,6 +36,7 @@ import {
     type RoundItem,
     type RoundLedgerState,
     type SessionId,
+    type SpawnResult,
     type DrillHookName,
     agentOfModel,
     defaultModelOf,
@@ -52,8 +53,9 @@ import { answerOf, safeLine } from './conclusion'
 import { LINE_OUTBOX_TOPICS, type LineOutboxPayload } from './ports'
 import { createHash } from 'node:crypto'
 import { buildHandoff } from './handoff'
+import { sleepNote } from './sleep'
 import { NO_PUBLIC_SHARES_NOTE } from '../kernel/flags'
-import { LineStore, type LineRow, type QueueRow, type RoundRow } from './store' // public-safety: allow
+import { LEASE_EXPIRED, LineStore, RUNNER_LOST, type LineRow, type QueueRow, type RoundRow, type SpawnRow } from './store' // public-safety: allow
 
 const randomUUID = (): string => crypto.randomUUID()
 
@@ -1042,15 +1044,15 @@ export class LineScheduler {
         // A line that had a session before: the new one gets the handoff (brief, last delivery, last turns, open asks).
         // Who the session is and the rules it works by. Without it the session still starts, as nobody.
         const systemPrompt = await this.startSystemPrompt(line.id)
-        const handoff = buildHandoff(this.db, line.id)
-        if (handoff) {
-            statusPack = statusPack ? `${statusPack}\n\n${handoff.text}` : handoff.text
-            this.handoffs.set(operationId, handoff)
-        }
+        // It takes its own conversation up again when it can; the handoff is for when it cannot.
+        const handoff = buildHandoff(this.db, line.id), resumeFrom = this.resumeFrom(op)
+        if (handoff) this.handoffs.set(operationId, handoff)
+        let start: SpawnResult
         try {
-            const res = await this.executorFor(placement.agent).spawn({ operationId, lineId: line.id as never, attempt: op.attempt, placement, statusPack, ...(systemPrompt ? { systemPrompt } : {}) })
+            const res = await this.executorFor(placement.agent).spawn({ operationId, lineId: line.id as never, attempt: op.attempt, placement, statusPack, ...(systemPrompt ? { systemPrompt } : {}), ...(handoff ? { handoff: handoff.text } : {}), ...(resumeFrom.length ? { resumeFrom: resumeFrom as SessionId[] } : {}) })
+            start = res
             sessionId = res.sessionId
-            this.prompted.add(res.sessionId)
+            if (!res.resumed) this.prompted.add(res.sessionId) // a resumed one gets its identity with its first round
         } catch (error) {
             // S5: a timeout says nothing about the outcome — the runner may have built the session. Keep the
             // operationId (started, lease running): a runner reconnect listing it is adopted; only when the lease
@@ -1059,6 +1061,7 @@ export class LineScheduler {
             // outbox, which retries this same operationId within the spawn lease; never a new id for it.
             const unknown = spawnOutcomeUnknown(error)
             await this.write(() => {
+                this.store.lateSpawnError(operationId, String(error).slice(0, 1000))
                 if (unknown) {
                     this.store.casSpawn(operationId, ['requested'], 'started', this.now(), { error: `outcome unknown: ${String(error).slice(0, 200)}` })
                     return
@@ -1070,11 +1073,22 @@ export class LineScheduler {
             if (unknown && (this.store.spawn(operationId)?.lease_until ?? 0) > this.now()) throw error
             return
         }
-        await this.adoptSpawned(operationId, sessionId)
+        await this.adoptSpawned(operationId, sessionId, start)
+    }
+
+    /**
+     * The sessions whose conversation a new start may take up again, newest first. None for account.rebind (the account
+     * is spent), and none after a start that took it up and died at once: the next one starts empty, or it would fail for ever.
+     */
+    private resumeFrom(op: SpawnRow): string[] {
+        if (op.intent === 'rebind') return []
+        const last = this.db.query<{ resumed: number; error: string | null }, [string, number]>(`SELECT resumed, error FROM spawn_operations WHERE line_id = ? AND attempt < ? ORDER BY attempt DESC LIMIT 1`).get(op.line_id, op.attempt)
+        if (last?.resumed && last.error === EARLY_DEATH) return []
+        return this.db.query<{ session_id: string }, [string]>('SELECT session_id FROM line_bindings WHERE line_id = ? ORDER BY version DESC LIMIT 3').all(op.line_id).map((r) => r.session_id)
     }
 
     /** A spawn reported its session: bind it, or stop it when the line no longer wants it. */
-    private async adoptSpawned(operationId: string, sessionId: string): Promise<void> {
+    private async adoptSpawned(operationId: string, sessionId: string, start?: SpawnResult): Promise<void> {
         // T7: a round the line left on its old session is settled by the one rule before the new session binds.
         const op0 = this.store.spawn(operationId)
         const seen = op0 ? await this.leftRoundEvidence(op0.line_id, sessionId) : null
@@ -1111,20 +1125,25 @@ export class LineScheduler {
             }
             this.store.casSpawn(operationId, ['requested'], 'started', now, { sessionId })
             this.store.casSpawn(operationId, ['started'], 'bound', now, { sessionId })
+            if (start?.resumed) this.db.query('UPDATE spawn_operations SET resumed = 1 WHERE id = ?').run(operationId)
             this.ev({ type: 'spawn', lineId: op.line_id as never, data: { operationId, status: 'bound', machineId: op.machine_id } })
             tx.hook('spawn.bind')
             const previous = line.current_session_id
             this.settleLeftInTx(tx, line.id, sessionId, seen, 'the line moved to a new session')
             const reason = this.store.maxBindingVersion(line.id) > 0 ? 'wake' : op.attempt > 1 ? 'retry' : 'open'
             // The handoff the new session got goes into the rebound event (to check later what it knew).
-            const handoff = this.handoffs.get(operationId)
+            const handoff = start?.resumed ? undefined : this.handoffs.get(operationId)
             this.handoffs.delete(operationId)
+            const wake = start?.resumed !== undefined ? { how: start.resumed ? 'resumed' as const : 'handoff' as const, ...(start.notResumed ? { why: start.notResumed.slice(0, 50) } : {}) } : undefined
             // Event data is capped (512 bytes): the event keeps a digest; the full text is the new session's
             // first message (status-pack) in its transcript, and sha256 ties the two together.
             this.bindInTx(
                 tx, line, sessionId, reason,
-                handoff ? { handoff: { previousSessionId: handoff.previousSessionId, turns: handoff.turns, truncated: handoff.truncated, chars: handoff.text.length, sha256: createHash('sha256').update(handoff.text).digest('hex').slice(0, 16) } } : undefined,
+                { ...(wake ? { wake } : {}), ...(handoff ? { handoff: { previousSessionId: handoff.previousSessionId, turns: handoff.turns, truncated: handoff.truncated, chars: handoff.text.length, sha256: createHash('sha256').update(handoff.text).digest('hex').slice(0, 16) } } : {}) },
             )
+            // It slept: how long the words that woke it waited, and what it came back with.
+            this.db.query(`UPDATE line_sleeps SET woke_at = ?1, wake_how = ?2, wake_ms = ?1 - (SELECT min(created_at) FROM line_queue WHERE destination_line_id = ?3 AND status = 'pending')
+                WHERE line_id = ?3 AND mode = 'on' AND woke_at IS NULL`).run(now, wake?.how ?? 'handoff', line.id)
             // A revived line drops the dead session; that session is stopped if it ever returns.
             if (previous && previous !== sessionId) tx.outbox({ topic: 'lines.archive', payload: { topic: 'lines.archive', agent: this.agentOf(line.id), sessionId: previous } })
         })
@@ -1137,7 +1156,7 @@ export class LineScheduler {
         line: LineRow,
         sessionId: string,
         reason: 'open' | 'account' | 'compact' | 'resume' | 'wake' | 'retry',
-        extra?: { handoff?: { previousSessionId: string; turns: number; truncated: boolean; chars: number; sha256: string } },
+        extra?: { wake?: { how: 'resumed' | 'handoff'; why?: string }; handoff?: { previousSessionId: string; turns: number; truncated: boolean; chars: number; sha256: string } },
     ): number {
         const now = this.now()
         const previous = line.current_session_id
@@ -1318,6 +1337,21 @@ export class LineScheduler {
         return gone
     }
 
+    /** 休眠 (sleep.ts): the line lets its idle session go, and its process ends. False when words came meanwhile: it stays. */
+    async letSleep(lineId: string, sessionId: string): Promise<boolean> {
+        return this.write((tx) => {
+            const now = this.now(), line = this.store.line(lineId)
+            if (!isActive(line) || line.current_session_id !== sessionId || this.presence(sessionId) !== 'idle') return false
+            if (this.store.activeRoundForDest(lineId) || this.store.activeRoundForSession(sessionId) || this.store.pendingFor(lineId, 1).length) return false
+            this.store.unbind(lineId, now)
+            this.db.query('UPDATE work_lines SET current_session_id = NULL WHERE id = ?').run(lineId) // updated_at stays: nothing happened to the thing itself
+            this.store.setSpecField(lineId, 'revive_lease_until', null)
+            this.ev({ type: 'line_status', lineId: lineId as never, data: { from: line.status, to: line.status, transition: 'session_gone', reason: 'asleep', sessionId } })
+            tx.outbox({ topic: 'lines.archive', payload: { topic: 'lines.archive', agent: this.agentOf(lineId), sessionId } })
+            return true
+        })
+    }
+
     /** Execution gate (§3 占位). Returns the new round id or null. */
     private claimInTx(lineId: string): string | null {
         const now = this.now()
@@ -1398,6 +1432,7 @@ export class LineScheduler {
         // It stands under the words, as background: the page cuts it off them.
         let note = ''
         try { note = items.length ? this.kernel.roundNotes?.note(round.destination_line_id, round.id) ?? '' : '' } catch (error) { console.warn('[lines] round goes without its notes:', error) }
+        try { note = [note, items.length ? sleepNote(this.kernel, round.destination_line_id, round.id) : ''].filter(Boolean).join('\n') } catch (error) { console.warn('[lines] round goes without what happened while it slept:', error) }
         const last = items.at(-1)
         if (note && last) last.text += `${last.text.includes(BACKGROUND_MARK) ? '\n' : BACKGROUND_MARK}${note}`
         return { roundId: round.id as never, attemptId, bindingVersion: round.binding_version, items }
@@ -2548,7 +2583,7 @@ export class LineScheduler {
                 .all(machineId, onDefault ? 'default' : machineId, mark, mark)
             for (const r of rows) {
                 if (known.has(r.id)) continue
-                const changed = this.db.query(`UPDATE spawn_operations SET status = 'abandoned', updated_at = ?, error = COALESCE(error, 'runner lost it') WHERE id = ? AND status = ? AND updated_at = ?`).run(now, r.id, r.status, r.updated_at).changes
+                const changed = this.db.query(`UPDATE spawn_operations SET status = 'abandoned', updated_at = ?, error = COALESCE(error, ?) WHERE id = ? AND status = ? AND updated_at = ?`).run(now, RUNNER_LOST, r.id, r.status, r.updated_at).changes
                 if (changed === 1) this.ev({ type: 'spawn', lineId: (this.store.spawn(r.id)?.line_id ?? null) as never, data: { operationId: r.id, status: 'abandoned', machineId } as never })
             }
         })
@@ -2599,7 +2634,7 @@ export class LineScheduler {
 
     private spawnFault(line: LineRow, failures: number, outcome: 'failed' | 'paused', holdId?: string): void {
         const spec = this.store.spec(line.id)
-        const lastError = this.db.query<{ error: string | null }, [string]>(`SELECT error FROM spawn_operations WHERE line_id = ? ORDER BY attempt DESC LIMIT 1`).get(line.id)?.error ?? ''
+        const lastError = this.store.spawnFailureReason(line.id, failures)
         this.kernel.inbox.put({
             kind: 'fault',
             title: `Line ${spec?.title ?? line.id} could not start a session ${failures} times; it is ${outcome}`.slice(0, 120),
@@ -2792,7 +2827,7 @@ export class LineScheduler {
                     if (!this.machineOnlineProbe || this.machineOnlineProbe(m)) tx.outbox({ topic: 'lines.spawn', payload: { topic: 'lines.spawn', operationId: op.id } })
                     continue
                 }
-                this.store.casSpawn(op.id, ['requested', 'started'], 'abandoned', now, { error: 'lease expired' })
+                this.store.casSpawn(op.id, ['requested', 'started'], 'abandoned', now, { error: op.error ? `${LEASE_EXPIRED}: ${op.error}` : LEASE_EXPIRED })
             }
         })
         for (const line of this.store.openingLines()) {

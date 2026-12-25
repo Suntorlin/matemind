@@ -24,6 +24,11 @@ export class McpRouter {
         this.sessionResolver = fn
     }
 
+    /** The line a session holds, or null. */
+    callerOfSession(sessionId: string): Actor | null {
+        return this.sessionResolver?.(sessionId) ?? null
+    }
+
     callerFor(req: Request): Actor | null {
         const direct = callerFromHeaders(req)
         if (direct) return direct

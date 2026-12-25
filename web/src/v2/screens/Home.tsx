@@ -6,7 +6,7 @@ import type { Ask as AskItem } from '../api/desk'
 import { useMatters, useMinutes, type Matter } from '../api/matters'
 import { when } from '../api/hub'
 import { OPEN_ISSUE, type InboxEntry, type Item } from '../api/model'
-import { Ago, Avatar, BarHead, Body, Button, Chip, Cols, Composer, Fail, Few, IconAsk, IconButton, IconClock, IconMore, IconNext, IconPause, IconPin, IconStuck, Load, NowRow, Options, P, Page, Row, Rows, Section, Stat, TextButton, Xiaoha, addsTo, listError, toast, useEmployeeName, useGo, why, plain } from '../kit'
+import { Ago, Avatar, BarHead, Body, Button, Chip, Cols, Composer, Fail, Few, IconAsk, IconButton, IconClock, IconMore, IconNext, IconPause, IconPin, IconStuck, Load, NowRow, Options, P, Page, Row, Rows, Section, Stat, TextButton, Xiaoha, addsTo, listError, toast, useEmployeeName, useGo, orAgain, saysNo, why, plain } from '../kit'
 import { MoreOf, PutOff, aboutOld } from './askMarks'
 import { ELSEWHERE, KEPT, decidedElsewhere, keepForLater, online, takeKept, useKept, youSaid } from './answering'
 import { HandoverCard } from './Handover'
@@ -105,12 +105,14 @@ function Now(props: { ask: AskItem; m: Matter }) {
     const undo = async () => {
         if (takeKept(a.id)) { setPicked(undefined); return toast('撤回了') }
         if (!online()) return toast('没有网络，连上再撤回')
-        try { await reopen.mutateAsync([a.id]); toast('撤回了') } catch (e) { toast(`没撤回：${why(e)}`, { label: '再试', run: () => void undo() }) }
+        try { await reopen.mutateAsync([a.id]); toast('撤回了') } catch (e) { toast(`没撤回：${why(e)}`, ...orAgain(e, '再试', () => void undo())) }
     }
     const landed = (said: string) => toast(`${plain(said, 24)}，已经告诉${name}`, { label: '撤回', run: () => void undo() })
     const fell = (e: unknown) => {
         setPicked(undefined)
         if (decidedElsewhere(e)) toast(ELSEWHERE, { label: '撤回那次', run: () => void undo() })
+        // The list drops this question the moment it loads again, and the words under it with it.
+        else if (saysNo(e)) toast(`「${plain(a.question, 16)}」没定成：${why(e)}`)
         else setFailed(e)
     }
     const pick = (id: string) => {

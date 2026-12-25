@@ -8,6 +8,8 @@ export interface SpawnSessionOptions {
     resumeSessionId?: string
     /** Existing Claude account whose transcript is being resumed; runner copies the transcript before launch. */
     sourceClaudeAccountId?: string
+    /** With resumeSessionId. 'message': Claude starts with the first message (and its system prompt), not before; nothing is said in the user's name. */
+    resumeWhen?: 'message'
     approvedNewDirectoryCreation?: boolean
     agent?: 'claude' | 'codex' | 'cursor' | 'gemini' | 'opencode'
     model?: string

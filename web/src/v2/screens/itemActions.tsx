@@ -5,7 +5,7 @@ import type { ItemGroup } from '../api/desk'
 import { nameFor } from '../api/together'
 import { ITEM_TITLE_MAX, SNOOZE_FOREVER } from '@matemind/protocol/v2'
 import { isUnstarted, type Employee, type Item } from '../api/model'
-import { Button, ContextMenu, Fail, Field, IconApart, IconCheck, IconClock, IconDone, IconFile, IconGive, IconJoin, IconPin, IconRedo, IconRename, IconRun, Sheet, clearToast, plain, saysNo, toast, useEmployeeMap, useStaffChoices, why, type MenuEntry, type Point } from '../kit'
+import { Button, ContextMenu, Fail, Field, IconApart, IconCheck, IconClock, IconDone, IconFile, IconGive, IconJoin, IconPin, IconRedo, IconRename, IconRun, Sheet, clearToast, plain, saysNo, toast, useEmployeeMap, useStaffChoices, orAgain, why, type MenuEntry, type Point } from '../kit'
 
 const RESTARTED = '重启了，说一句就接着做'
 export const isPaused = (i: Item) => (i.side === 'team' && !!i.paused) || (i.side === 'note' && i.pauseReason === 'user')
@@ -75,10 +75,10 @@ export function useItemActions(options: { onSelect?: (i: Item) => void; onLeave?
     const staff = useStaffChoices(), people = useEmployeeMap()
     const [menu, setMenu] = useState<{ item: Item; at: Point | HTMLElement; first: MenuEntry[]; only?: string[] } | null>(null), [naming, setNaming] = useState<Item | null>(null), [closing, setClosing] = useState<Item[] | null>(null), [joining, setJoining] = useState<Item[] | null>(null), [timing, setTiming] = useState<Item[] | null>(null), [snoozing, setSnoozing] = useState<{ items: Item[]; at: HTMLElement } | null>(null)
     const say = (done: string, undo?: () => Promise<unknown>, undone = '撤回了', word = '撤回') => {
-        const back = () => void undo!().then(() => toast(undone), (e) => toast(`没${word}：${why(e)}`, { label: '再试', run: back }))
+        const back = () => void undo!().then(() => toast(undone), (e) => toast(`没${word}：${why(e)}`, ...orAgain(e, '再试', back)))
         toast(done, ...(undo ? [{ label: word, run: back }] : []))
     }
-    const run = (what: string, fn: () => Promise<unknown>, done: string, undo?: () => Promise<unknown>, word?: '重启' | '关闭') => void fn().then(() => (word ? say(done, undo, word === '重启' ? RESTARTED : '关了，在「做完的」里', word) : say(done, undo)), (e) => toast(`${what}：${why(e)}`, { label: '再试', run: () => run(what, fn, done, undo, word) }))
+    const run = (what: string, fn: () => Promise<unknown>, done: string, undo?: () => Promise<unknown>, word?: '重启' | '关闭') => void fn().then(() => (word ? say(done, undo, word === '重启' ? RESTARTED : '关了，在「做完的」里', word) : say(done, undo)), (e) => toast(`${what}：${why(e)}`, ...orAgain(e, '再试', () => run(what, fn, done, undo, word))))
     const name = (l: Item[]) => (l.length > 1 ? `${l.length} 件` : `「${plain(l[0]!.title, 16)}」`)
 
     /** The one way to close: what runs is broken off, the words and the reports stay. */

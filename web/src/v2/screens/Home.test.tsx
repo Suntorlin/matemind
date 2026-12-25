@@ -383,6 +383,23 @@ describe('收件箱', () => {
         await screen.findByRole('heading', { name: '5 件要你定' })
     })
 
+    it('a question that is not in its report any more: 不用定了 and 先放着 do not fail, and picking says who changed what', async () => {
+        const why = '小设 18:57 更新了报告，里面没有这道题了'
+        renderAt('/', { markAsks: async (l) => ({ gone: l.map((id) => ({ id, why })), decided: [] }), answerAsk: async () => { throw new SourceError(`${why}，你的选择没记下`, 'not_found') } })
+        const more = () => screen.getByRole('button', { name: '冬季橱窗用哪张海报？：更多' }), status = () => document.querySelector('.m-toast')
+        await screen.findByRole('button', { name: '冬季橱窗用哪张海报？：更多' })
+        fireEvent.click(more()); fireEvent.click(await screen.findByRole('menuitem', { name: '不用定了' }))
+        await waitFor(() => expect(status()).toHaveTextContent(`「冬季橱窗用哪张海报？」收起了：${why}`))
+        expect(status()).not.toHaveTextContent(/撤回|再试/)
+        await waitFor(() => expect(more()).toBeEnabled())
+        fireEvent.click(more()); fireEvent.click(await screen.findByRole('menuitem', { name: '先放着' })); fireEvent.click(screen.getByRole('menuitem', { name: '明天早上' }))
+        await waitFor(() => expect(status()).toHaveTextContent(`收起了：${why}`))
+        expect(status()).not.toHaveTextContent(/撤回|再试/)
+        calm()
+        fireEvent.click(screen.getByRole('button', { name: /用 B/ }))
+        await waitFor(() => expect(status()).toHaveTextContent(`「冬季橱窗用哪张海报？」没定成：${why}，你的选择没记下`))
+    })
+
     it('says that a newer report asks something alike, and that older ones went into it', async () => {
         const base = await createMockSource({ latency: 0 }).asks()
         renderAt('/', { asks: async () => [{ ...base[4]!, maybeOld: { reportId: 'n', title: '新的那份' } }, { ...base[6]!, older: [{ id: 'x', reportId: 'o', title: '旧的' }] }] })

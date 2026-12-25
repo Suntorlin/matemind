@@ -9,6 +9,7 @@ import type { RoundProtocolSink, V2FactSink } from '../../../sync/syncEngine'
 import { renderRound } from '../render'
 import { getLinesRuntime } from '../runtime'
 import { V1SessionExecutor, type V1SessionLayer } from './v1Session'
+import { Sleeper, sleepModeOf, sleepOptionsOf, type SleepPort } from '../sleep'
 
 export interface V1SyncEngineLike extends V1SessionLayer {
     setRoundSink(sink: RoundProtocolSink | null): void
@@ -22,6 +23,8 @@ export interface V1SyncEngineLike extends V1SessionLayer {
     /** Is this machine online? A session for an offline machine waits for it (never another machine). */
     v2MachineOnline?(machineId: string): boolean
     v2MachineAgents?(): { id: string; name: string; active: boolean; agents: string[] | null }[]
+    /** 休眠: what the sleeper asks of the session layer. machineOf falls back to the machine of the line's last start. */
+    sleep?: Omit<SleepPort, 'machineOf'> & { machineOf(sessionId: string): string | null }
     /** Told when a runner comes back (offline → online). */
     setRunnerBackSink?(sink: ((machineId: string) => void) | null): void
     setGroupMentionRouter(router: ((route: GroupMentionRoute) => Promise<void>) | null): void
@@ -137,6 +140,11 @@ export function connectLinesToV1(kernel: V2Kernel, engine: V1SyncEngineLike, opt
         const t = setTimeout(() => void checkRunnerSessions(kernel, executor as never, machineId).catch((error) => console.warn('[lines] runner check failed', error)), opts.runnerCheckDelayMs ?? RUNNER_CHECK_DELAY_MS)
         ;(t as { unref?: () => void }).unref?.()
     })
+
+    if (engine.sleep) {
+        const port = engine.sleep
+        rt.sleeper = new Sleeper(kernel, rt, { ...port, machineOf: (sid) => port.machineOf(sid) ?? machineOfSession(sid) }, sleepModeOf(process.env.MATEMIND_IDLE_RELEASE), sleepOptionsOf(process.env.MATEMIND_IDLE_RELEASE_MINUTES))
+    }
 
     // Every active employee has a main line, also one created later through the v1 API.
     rt.employeeSource = () => engine.v2Employees()

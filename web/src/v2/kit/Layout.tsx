@@ -119,11 +119,12 @@ export function Blank(props: { title: string; text: string; children?: ReactNode
     return <div className="m-blank"><p className="m-heading">{props.title}</p><p className="m-soft">{props.text}</p>{props.children}</div>
 }
 
-/** A load or a write that failed: what, why in plain words, one button. again: what the button says when it does more than try once more. */
+/** A load or a write that failed: what, why in plain words, one button. No button for what is not there: another try cannot bring it back. again: what the button says when it does more than try once more. */
 export function Fail(props: { what: string; error: unknown; onRetry?: () => void; again?: string }) {
+    const missing = (props.error as { code?: string } | null)?.code === 'not_found'
     return (
         <div className="m-fail" role="alert"><span>{props.what}：{why(props.error)}。</span>
-            {props.onRetry ? <button type="button" className="s-btn s-btn--secondary" onClick={props.onRetry}>{props.again ?? '重试'}</button> : null}</div>
+            {props.onRetry && (!missing || props.again) ? <button type="button" className="s-btn s-btn--secondary" onClick={props.onRetry}>{props.again ?? '重试'}</button> : null}</div>
     )
 }
 

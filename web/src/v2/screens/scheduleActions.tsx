@@ -42,7 +42,7 @@ export function useScheduleActions(options: { onOpen: (s: Schedule) => void; onS
     /** What it needs before it can be done. Somebody who left counts as nobody. */
     const lacks = (s: Schedule) => { const nobody = !s.employeeId || (names.size > 0 && !names.has(s.employeeId)); return isBlank(s) ? (nobody ? BOTH : BLANK) : nobody ? NOBODY : null }
     const [menu, setMenu] = useState<{ s: Schedule; at: Point | HTMLElement } | null>(null), [deleting, setDeleting] = useState<Schedule[] | null>(null)
-    const undo = (run: () => Promise<unknown>): ToastAction => ({ label: '撤回', run: () => { run().then(() => toast('撤回了'), (e) => toast(`没撤回：${why(e)}`, { ...undo(run), label: '再试' })) } })
+    const undo = (run: () => Promise<unknown>): ToastAction => ({ label: '撤回', run: () => { run().then(() => toast('撤回了'), (e) => toast(`没撤回：${why(e)}`, ...(saysNo(e) ? [] : [{ ...undo(run), label: '再试' }]))) } })
     const name = (l: Schedule[]) => (l.length > 1 ? `${l.length} 个定时` : `「${plain(l[0]!.what, 16)}」`)
     /** One after the other. What did work stays, and 撤回 is about those only. */
     const each = async (list: Schedule[], fn: (s: Schedule) => Promise<unknown>) => {

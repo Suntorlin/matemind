@@ -152,6 +152,8 @@ export const linesModule: V2Module = {
             if (rt.employeeSource) await rt.scheduler.ensureEmployeeMainLines(rt.employeeSource())
             await rt.scheduler.tick()
         })
+        // It asks the CLI of each idle session: the other ticks do not wait for the answers.
+        wiring.onTick('sleep', async (now) => void rt.sleeper?.tick(now).catch((error) => console.warn('[lines] sleep check failed', error)))
         wiring.onTick('schedules', async (now) => {
             // Trial instance switch: nothing fires while schedules are paused; tick() only passes over the times that come.
             await schedules.tick(now)

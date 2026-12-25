@@ -18,7 +18,7 @@ import type {
     Schedule,
     SettingsData,
 } from './model'
-import { SourceError, type DataSource } from './source'
+import { SourceError, noSuch, type DataSource } from './source'
 import { draftFromSentence } from './draft'
 import { localZone, nextWords, scheduleWhen, ONCE } from './scheduleTime'
 import { nextTiming } from '@matemind/protocol/schedules'
@@ -467,7 +467,7 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
     const empById = (id: string | null) => s.employees.find((e) => e.id === id)
     const itemById = (id: string) => {
         const it = s.items.find((i) => i.id === id)
-        if (!it) throw new SourceError(`没有找到事项 ${id}`, 'not_found')
+        if (!it) throw new SourceError(noSuch('这件事'), 'not_found')
         return it
     }
     const findDecision = (id: string) => s.decisions.get(id)
@@ -493,7 +493,7 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
     /** A new version of a memory's text. */
     const rewrite = async (id: string, text: string) => {
         const m = s.memories.find((x) => x.id === id)
-        if (!m) throw new SourceError('这条记忆不在了', 'not_found')
+        if (!m) throw new SourceError(noSuch('这条记忆'), 'not_found')
         keep(m)
         const top = m.versions[0]?.version ?? 0
         m.versions.forEach((v) => { v.current = false })
@@ -554,7 +554,7 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
         },
         async employee(id) {
             const e = empById(id)
-            if (!e) throw new SourceError(`没有找到员工 ${id}`, 'not_found')
+            if (!e) throw new SourceError(noSuch('这位员工'), 'not_found')
             const waitingItem = s.items.find((i) => i.employeeId === id && i.now && !i.now.decision?.answer)
             const isNew = !e.role
             const detail: EmployeeDetail = {
@@ -580,7 +580,7 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
             if (c) return ok({ ...c, turns: c.turns.map((t) => (t.role === 'me' ? { ...t, ...cutBackground(t.text) } : t)) })
             const it = s.items.find((x) => x.id === id)
             if (it) return ok({ id, employeeId: it.employeeId ?? '', itemId: id, title: it.title, status: it.status, state: it.state, turns: [], sessionId: null })
-            throw new SourceError(`没有找到对话 ${id}`, 'not_found')
+            throw new SourceError(noSuch('这段对话'), 'not_found')
         },
         async earlier() {},
         async reportsHere(refs) {
@@ -589,7 +589,7 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
         async attachment() { return delay(new Blob(['示意文件'], { type: 'text/plain' }), ms) },
         async report(id) {
             const r = s.reports.find((x) => x.id === id)
-            if (!r) throw new SourceError(`没有找到报告 ${id}`, 'not_found')
+            if (!r) throw new SourceError(noSuch('这份报告'), 'not_found')
             return ok(r)
         },
         async reportAsset(_reportId, assetId) {
@@ -679,7 +679,7 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
         },
         async editMemory(id, patch) {
             const m = s.memories.find((x) => x.id === id)
-            if (!m) throw new SourceError('这条记忆不在了', 'not_found')
+            if (!m) throw new SourceError(noSuch('这条记忆'), 'not_found')
             if (patch.text !== undefined && patch.text !== m.text) await rewrite(id, patch.text)
             else keep(m)
             if ((patch as { status?: string }).status === 'active') { m.stage = 'active'; m.uses = '做到相关的事才去查' }
@@ -700,7 +700,7 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
         },
         async memoryEntry(id) {
             const m = s.memories.find((x) => x.id === id)
-            if (!m) throw new SourceError('这条记忆不在了', 'not_found')
+            if (!m) throw new SourceError(noSuch('这条记忆'), 'not_found')
             return ok(m)
         },
         async runtime() {
@@ -742,7 +742,7 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
 
         async dispatch(input) {
             const e = empById(input.employeeId)
-            if (!e) throw new SourceError('没有这位员工', 'not_found')
+            if (!e) throw new SourceError(noSuch('这位员工'), 'not_found')
             const title = input.text.length > 18 ? `${input.text.slice(0, 18)}…` : input.text
             let item: ItemDetail
             if (input.itemId) {
@@ -789,7 +789,7 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
         },
         async reply(conversationId, text, attachments) {
             const c = s.conversations.find((x) => x.id === conversationId) ?? s.conversations.find((x) => x.itemId === conversationId)
-            if (!c) throw new SourceError('这段对话不在了', 'not_found')
+            if (!c) throw new SourceError(noSuch('这段对话'), 'not_found')
             const files = attachments.map((a) => ({ name: a.name, size: formatSize(a.size) }))
             c.turns.push({ id: nextId('t'), role: 'me', text, files: files.length ? files : undefined })
             const turn: Conversation['turns'][number] = { id: nextId('t'), role: 'agent', employeeId: c.employeeId, when: '刚刚', state: 'busy', text: '', blocks: [], memories: 0, thinking: true }
@@ -950,7 +950,7 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
         },
         async employeeConfig(id) {
             const e = empById(id)
-            if (!e) throw new SourceError('没有找到这位员工', 'not_found')
+            if (!e) throw new SourceError(noSuch('这位员工'), 'not_found')
             files[id] ??= { soul: `# ${e.name}\n\n- 我是谁：${e.role ?? ''}\n- 我的语气：先说结论，短。\n- 我的边界：花钱、对外发布、删东西，先问。`, agents: '# 怎么干活\n\n1. 先看有没有现成的，再动手。\n2. 做完自己先测一遍，再交。' }
             return ok({
                 machine: 'Mac mini', agent: 'claude', model: id === 'ds' ? 'claude-opus-5-5' : null, effort: null, directory: `~/work/${e.name}`, timezone: 'Asia/Shanghai', ...setups[id], files: files[id], filesOpen: id !== 'sa',
@@ -967,7 +967,7 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
         },
         async editSchedule(id, change) {
             const x = s.schedules.find((y) => y.id === id)
-            if (!x) throw new SourceError('它已经不在了', 'not_found')
+            if (!x) throw new SourceError(noSuch('这个定时'), 'not_found')
             await delay(null, ms)
             if (change.cron) { x.cron = change.cron; x.when = scheduleWhen(change.cron, change.timezone ?? x.timezone).replace(ONCE, ''); x.kind = change.cron.startsWith('@once') ? 'once' : 'repeat'; x.past = false; x.state = 'done' }
             if (change.name) { x.name = change.name; x.what = change.name }
@@ -987,7 +987,7 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
         async restoreSchedule(id) {
             await delay(null, ms)
             const x = s.deleted.find((y) => y.id === id)
-            if (!x) throw new SourceError('它已经不在了', 'not_found')
+            if (!x) throw new SourceError(noSuch('这个定时'), 'not_found')
             s.deleted = s.deleted.filter((y) => y !== x)
             s.schedules.push(x)
             return clone(x)

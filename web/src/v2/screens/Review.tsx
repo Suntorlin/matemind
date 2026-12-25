@@ -1,11 +1,11 @@
 import { ANSWER_NOTE_MAX } from '@matemind/protocol/v2'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAnswerAsk, useArchiveMemory, useConversation, useDispatch, useMuteAsk, useReopenAsk, useReply, useReport, useTakeBackMessage, useItem } from '../api/hooks'
-import type { Ask as AskItem } from '../api/desk'
+import type { Ask as AskItem, Marked } from '../api/desk'
 import { byAdvice, useMatters, type Matter } from '../api/matters'
 import { roundsOf } from '../api/rounds'
-import { Ask, Button, Clamp, Dock, Fail, FullScreen, Head, IconAsk, IconButton, IconDone, IconMute, IconPause, IconSay, Load, Markdown, P, Page, Row, Rows, Section, Settled, Slot, TextButton, Work, Xiaoha, choicesHeld, clearToast, jumpTo, listError, notesBack, parseReport, plain, refsFor, returnDraft, toast, useBack, useEmployeeName, useNoteSets, why } from '../kit'
-import { Advice, ELSEWHERE, KEPT, LockMark, adviceOf, answerOut, youSaid, decidedElsewhere, doneElsewhere, keepForLater, online, takeKept, useKept, type Done } from './answering'
+import { Ask, Button, Clamp, Dock, Fail, FullScreen, Head, IconAsk, IconButton, IconDone, IconMute, IconPause, IconSay, Load, Markdown, P, Page, Row, Rows, Section, Settled, Slot, TextButton, Work, Xiaoha, choicesHeld, clearToast, jumpTo, listError, notesBack, parseReport, plain, refsFor, returnDraft, saysNo, toast, useBack, useEmployeeName, useNoteSets, orAgain, why } from '../kit'
+import { Advice, ELSEWHERE, KEPT, LockMark, adviceOf, answerOut, youSaid, decidedElsewhere, doneElsewhere, goneDone, keepForLater, online, takeKept, useKept, type Done } from './answering'
 import { DROPPED, aboutOld, useAskMarks } from './askMarks'
 import { HeldNote } from './heldNote'
 import { snoozes } from './itemActions'
@@ -65,7 +65,7 @@ function Run(props: { queue: Matter[]; start?: string; onExit: () => void }) {
         const k = takeKept(d.ask.id)
         if (k) { if (k.was) record(k.was); else drop(d.ask.id); goTo(d.ask); return toast('撤回了') }
         if (!online()) return toast('没有网络，连上再撤回')
-        try { await inTurn(d.ask.id, () => back(d)); drop(d.ask.id); goTo(d.ask); toast('撤回了') } catch (e) { toast(`没撤回：${why(e)}`, { label: '重试', run: () => void undo(d) }) }
+        try { await inTurn(d.ask.id, () => back(d)); drop(d.ask.id); goTo(d.ask); toast('撤回了') } catch (e) { toast(`没撤回：${why(e)}`, ...orAgain(e, '重试', () => void undo(d))) }
     }
     const undoAll = async (ds: Done[]) => {
         const left: Done[] = []
@@ -95,9 +95,11 @@ function Run(props: { queue: Matter[]; start?: string; onExit: () => void }) {
         setFailed({ id: d.ask.id, error, again: () => (d.note ? void say(d.ask, d.note).catch(() => undefined) : pick(d.ask, d.optionId!)) }); toast('有一个没定成，回到它了')
     }
     const send = (d: Done, was?: Done) => post(d, was).then(landed(d), fell(d))
+    /** What the hub has of it. Of a question that is gone it has nothing. */
+    const stands = (a: AskItem) => now.current.done.find((x) => x.ask.id === a.id && !x.gone)
     /** Without a network the answer waits on this device. The hub still has `was`, so a change of mind takes that one back first. */
     const give = (d: Done) => {
-        const k = takeKept(d.ask.id), was = k ? k.was : now.current.done.find((x) => x.ask.id === d.ask.id)
+        const k = takeKept(d.ask.id), was = k ? k.was : stands(d.ask)
         record(d)
         if (was && was.optionId === d.optionId && was.note === d.note) return
         if (online()) void send(d, was); else keepForLater(d.ask.id, { was, out: answerOut(d, was, draftOf(d.ask)), done: landed(d), failed: fell(d) })
@@ -120,7 +122,7 @@ function Run(props: { queue: Matter[]; start?: string; onExit: () => void }) {
     const say = async (a: AskItem, note: string) => {
         // The box of the dialogue at the bottom has no limit of its own, and here its words are an answer.
         if (note.length > ANSWER_NOTE_MAX) { toast(`多了 ${note.length - ANSWER_NOTE_MAX} 字，最多 ${ANSWER_NOTE_MAX} 字。字还在框里`); throw new Error('too long') }
-        const was = now.current.done.find((x) => x.ask.id === a.id), d: Done = { ask: a, said: youSaid(note), note }
+        const was = stands(a), d: Done = { ask: a, said: youSaid(note), note }
         if (!online()) { give(d); next(a); return toast(KEPT, { label: '撤回', run: () => void undo(d) }) }
         let open = false
         setSaying(true)
@@ -137,17 +139,22 @@ function Run(props: { queue: Matter[]; start?: string; onExit: () => void }) {
             toast(`记成规矩了：${r.rule}`, { label: '撤回', run: () => void undo(d) })
         } catch (error) { if (decidedElsewhere(error)) { elsewhere(a); next(a) } else setFailed({ id: a.id, error, again: () => void never(a) }) }
     }
+    /** How a question stands that 不用定了 or 先放着 had nothing to do for. */
+    const overOf = (l: AskItem[], r: Marked) => l.flatMap((a) => { const g = r.gone.find((x) => x.id === a.id); return g ? [goneDone(a, g.why)] : r.decided.includes(a.id) ? [doneElsewhere(a)] : [] })
     /** 不用定了: no answer is given and nobody is told now. All: every open question of the report. */
     const dropThem = async (l: AskItem[]) => {
         const open = l.filter((a) => !isDone(a.id) && !flying.current.has(a.id))
-        if (!open.length || marks.busy || !(await marks.drop(open, () => { open.forEach((a) => drop(a.id)); goTo(open[0]!) }))) return
-        record(...open.map((a): Done => ({ ask: a, said: DROPPED }))); next(open.at(-1)!)
+        if (!open.length || marks.busy) return
+        const r = await marks.drop(open, (back) => { back.forEach((a) => drop(a.id)); goTo(back[0]!) })
+        if (!r) return
+        const over = overOf(open, r)
+        record(...open.map((a): Done => over.find((d) => d.ask === a) ?? { ask: a, said: DROPPED })); next(open.at(-1)!)
     }
     const skip = () => { if (!matter) return
         const m = matter, open = m.asks.filter((a) => !isDone(a.id)), out = () => { now.current.later = now.current.later.filter((x) => x !== m.id); setLater(now.current.later) }
         now.current.later = [...now.current.later, m.id]; setLater(now.current.later); nextMatter(m)
         // Kept on the hub, so it does not stand there again after a reload. Without that it is only passed over here.
-        if (open.length) marks.putOff(open, snoozes()[0]!.at, () => { out(); goTo(open[0]!) })
+        if (open.length) marks.putOff(open, snoozes()[0]!.at, () => { out(); goTo(open[0]!) }, (r) => { const over = overOf(open, r); keep([...now.current.done.filter((d) => !over.some((x) => x.ask.id === d.ask.id)), ...over]) })
     }
     const skipNow = useRef(skip)
     skipNow.current = skip
@@ -212,13 +219,13 @@ function One(props: { matter: Matter; done: Done[]; here: { ask: string | null; 
                     const d = saidOf(a), on = a === active
                     return (
                         <Slot key={a.id} here={on} turn={props.here.turn}>
-                            {d && !on ? <Settled question={a.question} answer={d.said} onOpen={() => props.onOpen(a)} /> : (
+                            {d && (!on || d.gone) ? <Settled question={a.question} answer={d.said} onOpen={d.gone ? undefined : () => props.onOpen(a)} /> : (
                                 <Ask decision={askDecision(a)} why={a.why ?? undefined} refs={refs.get(a.id)?.map((r) => ({ label: r.label, onJump: () => jumpTo(r.id) }))} keys={on} quiet={!on} chosen={d?.optionId} onOpen={on ? undefined : () => props.onOpen(a)} onPick={(o) => props.onPick(a, o)} own={{ draft: `own:${a.id}`, said: d?.note, onSay: (t) => props.onSay(a, t) }} busy={props.busy || props.sending.includes(a.id)}
                                     tools={a.lock ? <LockMark ask={a} /> : on && !d && a.options.some((o) => o.recommended) ? <IconButton label="按推荐的做，以后别问我" onClick={() => props.onNever(a)} disabled={props.busy}><IconMute /></IconButton> : null}
                                     foot={d ? <TextButton onClick={() => props.onUndo(d)}>{d.elsewhere ? '在别处定过了，撤回那次' : d.optionId ? '撤回' : d.said === DROPPED ? `${DROPPED}，撤回` : `${plain(d.said, 24)}，撤回`}</TextButton>
                                         : on ? <TextButton disabled={props.busy || props.sending.includes(a.id)} onClick={() => props.onDrop([a])}>{DROPPED}</TextButton> : null} />
                             )}
-                            {props.failed?.id === a.id ? <Fail what="没定成" error={props.failed.error} onRetry={props.failed.again} /> : null}
+                            {props.failed?.id === a.id ? (props.failed.error as { code?: string } | null)?.code === 'not_found' ? <Fail what="没定成" error={props.failed.error} again="收起这题" onRetry={() => props.onDrop([a])} /> : <Fail what="没定成" error={props.failed.error} onRetry={saysNo(props.failed.error) ? undefined : props.failed.again} /> : null}
                         </Slot>
                     )
                 })}
@@ -290,9 +297,9 @@ function Finished(props: { queue: Matter[]; done: Done[]; onUndo: (d: Done) => v
     const kept = useKept(), waits = props.done.filter((d) => kept.has(d.ask.id)).length
     // Every line here has its own 撤回.
     useEffect(clearToast, [])
-    const line = (a: AskItem) => { const d = saidOf(a)!; return <li key={a.id}><Settled question={a.question} answer={d.said} onOpen={() => props.onBack(a)} end={<TextButton onClick={() => props.onUndo(d)} label={`撤回：${d.said}`}>撤回</TextButton>} /></li> }
+    const line = (a: AskItem) => { const d = saidOf(a)!; return <li key={a.id}><Settled question={a.question} answer={d.said} onOpen={d.gone ? undefined : () => props.onBack(a)} end={d.gone ? undefined : <TextButton onClick={() => props.onUndo(d)} label={`撤回：${d.said}`}>撤回</TextButton>} /></li> }
     const single = decided.filter((m) => m.asks.length === 1), several = decided.filter((m) => m.asks.length > 1)
-    const count = props.done.length, still = left.reduce((n, m) => n + m.asks.filter((a) => !saidOf(a)).length, 0)
+    const count = props.done.filter((d) => !d.gone).length, still = left.reduce((n, m) => n + m.asks.filter((a) => !saidOf(a)).length, 0)
     return (
         <FullScreen title="过完了" onExit={props.onExit}>
             <div className="m-done">

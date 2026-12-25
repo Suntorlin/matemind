@@ -70,6 +70,21 @@ describe('RoundTracker (CLI side of the round protocol)', () => {
         expect(tracker.bindingVersion).toBe(3)
     })
 
+    it('a stopped round without a ready is seen as such; a finished one and the next round are not', () => {
+        const { tracker, ledger } = setup()
+        tracker.accept(round('r1', 3))
+        expect(tracker.stoppedWithoutReady()).toBe(false)
+        tracker.abort('r1', 3)
+        expect(tracker.stoppedWithoutReady()).toBe(true)
+        expect(tracker.readyEvent({ type: 'ready' })).toMatchObject({ roundId: 'r1', outcome: 'aborted' })
+        expect(ledger.get('r1')).toBe('failed')
+        expect(tracker.stoppedWithoutReady()).toBe(false)
+        // The next round came in before the old process was gone: it must not be ended.
+        tracker.accept(round('r2', 3))
+        expect(tracker.stoppedWithoutReady()).toBe(false)
+        expect(tracker.activeRoundId).toBe('r2')
+    })
+
     it('R4: an earlier process wrote received and died before acting → the resend runs it once', () => {
         const { dir, ledger } = setup()
         ledger.receive(round('r4'), 1000) // crash here: on disk "received", never acted

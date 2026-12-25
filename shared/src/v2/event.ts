@@ -23,7 +23,7 @@ export type MatemindEvent =
     | { type: 'round_end'; lineId: LineId; data: { roundId: string | null; outcome: string; messageId: string } }
     | { type: 'round_uncertain'; lineId: LineId; data: { roundId: string; attempts: number } }
     | { type: 'delivered'; lineId: LineId; data: { deliveryId: string; kind: string; toLineId: string | null; late: boolean } }
-    | { type: 'rebound'; lineId: LineId; data: { from: string | null; to: string; reason: string; version: number; handoff?: { previousSessionId: string; turns: number; truncated: boolean; chars: number; sha256: string } } } // handoff: summary only (event data ≤ 512 bytes); the full text is the new session's first message
+    | { type: 'rebound'; lineId: LineId; data: { from: string | null; to: string; reason: string; version: number; handoff?: { previousSessionId: string; turns: number; truncated: boolean; chars: number; sha256: string }; wake?: { how: 'resumed' | 'handoff'; why?: string } } } // wake: a line that had a session before went on with the same conversation, or started empty with the handoff (and why). handoff: summary only (event data ≤ 512 bytes); the full text is the new session's first message
     | { type: 'spawn'; lineId: LineId; data: { operationId: string; status: string; machineId: string } }
     | { type: 'heal'; lineId: LineId | null; data: { ruleKey: string; action: string; target: string; ok: boolean } }
     | { type: 'rule_hit'; lineId: LineId | null; data: { ruleKey: string; target: string; outlet: string } }

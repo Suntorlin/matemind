@@ -63,7 +63,8 @@ describe('handoff to a new session after the old one died', () => {
 
         const respawn = h.runner.spawns.at(-1)!
         expect(h.runner.spawns).toHaveLength(2)
-        const pack = respawn.statusPack
+        expect(respawn.resumeFrom).toEqual([cs] as never) // the same conversation, when the executor can
+        const pack = respawn.handoff!
         expect(pack).toContain('[Matemind 交接]')
         expect(pack).toContain('migrate the reports table') // brief
         expect(pack).toContain('half of the reports migrated') // last delivery
@@ -100,6 +101,58 @@ describe('handoff to a new session after the old one died', () => {
 
     test('a first spawn gets no handoff', async () => {
         const { h } = await cloneWithHistory()
-        expect(h.runner.spawns[0]!.statusPack).not.toContain('[Matemind 交接]')
+        expect(h.runner.spawns[0]!.handoff).toBeUndefined()
+        expect(h.runner.spawns[0]!.resumeFrom).toBeUndefined()
+    })
+
+    test('a line whose session is gone goes on with the same conversation; one that dies at once starts empty the next time', async () => {
+        const { h, clone, cs } = await cloneWithHistory()
+        await h.turn(cs) // it took a round: not a start that failed
+        h.db.run('CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, session_id TEXT, content TEXT, created_at INTEGER, seq INTEGER)')
+        h.db.query('INSERT INTO messages (id, session_id, content, created_at, seq) VALUES (?, ?, ?, ?, ?)').run('m13', cs, JSON.stringify({ role: 'user', content: { type: 'text', text: 'turn 13' } }), h.clock.now(), 1)
+        const spawn = h.runner.spawn.bind(h.runner)
+        h.runner.spawn = async (req) => ({ ...(await spawn(req)), ...(req.resumeFrom ? { resumed: true } : {}) })
+        const settle = async () => { await h.s.drain(); await new Promise((r) => setTimeout(r, 5)); await h.s.drain() }
+        const end = async (sid: string) => {
+            h.runner.session(sid).presence = 'offline'
+            h.s.noteSessionEnded(sid)
+            h.clock.advance(31_000)
+            await h.s.tick()
+        }
+        await end(cs)
+        await h.s.post({ kind: 'user' }, { requestId: 'u2', to: [clone.lineId], kind: 'message', text: 'continue please', workLineId: clone.lineId })
+        await h.s.tick()
+        await settle()
+        const second = h.s.line(clone.lineId)!.current_session_id!
+        expect(second).not.toBe(cs)
+        const wakeOf = (sid: string) => h.events('rebound').map((e) => JSON.parse(e.data)).find((d) => d.to === sid)
+        expect(wakeOf(second)).toMatchObject({ from: null, reason: 'wake', wake: { how: 'resumed' } })
+        expect(wakeOf(second).handoff).toBeUndefined()
+        // It dies before it takes a round: no second try on that conversation, the handoff instead.
+        await end(second)
+        h.clock.advance(MIN)
+        await h.s.tick()
+        await settle()
+        expect(h.runner.spawns).toHaveLength(3)
+        expect(h.runner.spawns[2]!.resumeFrom).toBeUndefined()
+        expect(h.runner.spawns[2]!.handoff).toContain('turn 13') // from the session before the one that died
+    })
+
+    test('a conversation that cannot go on: the reason stands in the event, next to the handoff', async () => {
+        const { h, clone, cs } = await cloneWithHistory()
+        await h.turn(cs)
+        const spawn = h.runner.spawn.bind(h.runner)
+        h.runner.spawn = async (req) => ({ ...(await spawn(req)), ...(req.resumeFrom ? { resumed: false, notResumed: '换了机器' } : {}) })
+        h.runner.session(cs).presence = 'offline'
+        h.s.noteSessionEnded(cs)
+        h.clock.advance(31_000)
+        await h.s.tick()
+        await h.s.post({ kind: 'user' }, { requestId: 'u2', to: [clone.lineId], kind: 'message', text: 'go', workLineId: clone.lineId })
+        await h.s.tick()
+        await h.s.drain()
+        await new Promise((r) => setTimeout(r, 5))
+        await h.s.drain()
+        const sid = h.s.line(clone.lineId)!.current_session_id
+        expect(h.events('rebound').map((e) => JSON.parse(e.data)).find((d) => d.to === sid)).toMatchObject({ wake: { how: 'handoff', why: '换了机器' }, handoff: { previousSessionId: cs } })
     })
 })

@@ -172,7 +172,7 @@ function createWebApp(options: {
     app.route('/api', createUsageRoutes())
     app.route('/api', createGroupsRoutes(options.getSyncEngine))
     app.route('/api', createMemoryRoutes())
-    app.route('/api', createMemoriesRoutes(options.getSyncEngine))
+    app.route('/api', createMemoriesRoutes(options.getSyncEngine, options.v2))
     app.route('/api', createCompanionJournalRoutes(options.store))
     app.route('/api', createSettingsRoutes(options.store, undefined, options.getSyncEngine))
     app.route('/api', createEmployeeRoutes(options.getSyncEngine))

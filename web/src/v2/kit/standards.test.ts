@@ -75,6 +75,14 @@ describe('spacing', () => {
 })
 
 describe('words', () => {
+    // User 12-25: 「什么叫做不在了」. A sentence says what is gone, and who changed it when that is known. 「它」 names nothing.
+    it('never 「它……不在了」: the thing is named', () => {
+        const code = Object.entries(import.meta.glob(['../**/*.ts', '../**/*.tsx', '../../lib/*.ts'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>).filter(([f]) => !f.includes('.test.'))
+        expect(code.length).toBeGreaterThan(80)
+        const bad = /它[^，。；：、「」'"`\n]{0,8}不在了/, plain = (raw: string) => raw.replace(/\/\*[\s\S]*?\*\/|(^|\s)\/\/.*$/gm, '')
+        expect(['它已经不在了', '它不在了', '或者它可能已经不在了'].every((x) => bad.test(x)) && !bad.test('那位员工已经不在了')).toBe(true)
+        expect(code.flatMap(([f, raw]) => { const hit = bad.exec(plain(raw))?.[0]; return hit ? [`${f}: ${hit}`] : [] })).toEqual([])
+    })
     it('puts a space between Chinese and Latin words, once', async () => {
         const { spaced } = await import('./words')
         expect(spaced('交给Matemind了')).toBe('交给 Matemind 了')

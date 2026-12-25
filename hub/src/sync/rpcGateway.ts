@@ -192,6 +192,11 @@ export class RpcGateway {
         return await this.sessionRpc(sessionId, method, params, 10_000)
     }
 
+    /** 休眠: ps, lsof and closing what is left take a while on a busy machine. */
+    async sleepRpc(sessionId: string, method: 'sleep-check' | 'sleep-now'): Promise<unknown> {
+        return await this.sessionRpc(sessionId, method, {}, 45_000)
+    }
+
     async killSession(sessionId: string): Promise<void> {
         await this.sessionRpc(sessionId, 'killSession', {})
     }
@@ -234,13 +239,14 @@ export class RpcGateway {
         resumeSessionId?: string,
         claudeAccount?: ClaudeAccountSelection,
         sourceClaudeAccountId?: string,
-        employee?: EmployeeSpawnRef
+        employee?: EmployeeSpawnRef,
+        resumeWhen?: 'message'
     ): Promise<{ type: 'success'; sessionId: string } | { type: 'error'; message: string }> {
         try {
             const result = await this.machineRpc(
                 machineId,
                 'spawn-happy-session',
-                { type: 'spawn-in-directory', directory, agent, model, thinkEffort, serviceTier, yolo, sessionType, worktreeName, resumeSessionId, claudeAccount, sourceClaudeAccountId, employee }
+                { type: 'spawn-in-directory', directory, agent, model, thinkEffort, serviceTier, yolo, sessionType, worktreeName, resumeSessionId, claudeAccount, sourceClaudeAccountId, employee, resumeWhen }
             )
             if (result && typeof result === 'object') {
                 const obj = result as Record<string, unknown>

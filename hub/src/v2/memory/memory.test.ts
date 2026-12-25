@@ -334,14 +334,14 @@ describe('tools and module', () => {
         const { service } = makeService()
         const caller = { key: 'line:L1', line: lineOf('L1', Matemind) }
         const written = await memoryWriteTool(service, caller, { text: '构建前带上 web/.env.local。', origin: 'agent', source: [], request_id: 'r1' })
-        expect(written.action).toBe('candidate')
+        expect(written).toMatchObject({ action: 'candidate' })
         expect(await memoryWriteTool(service, caller, { text: '构建前带上 web/.env.local。', origin: 'agent', source: [], request_id: 'r1' })).toEqual(written)
         await memoryWriteTool(service, caller, { text: '部署后要在真实页面刷新确认。', origin: 'user_said', source: [], request_id: 'r2' })
         const found = await memorySearchTool(service, lineOf('L1', Matemind), { query: '真实页面刷新', limit: 1 })
         expect(found.hits[0]!.text).toBe('部署后要在真实页面刷新确认。')
         // An agent tool call cannot claim a user edit.
         const edit = await memoryWriteTool(service, caller, { text: '测试前先清掉构建缓存目录。', origin: 'user_edit', source: [], request_id: 'r3' })
-        expect(edit.action).toBe('candidate')
+        expect(edit).toMatchObject({ action: 'candidate' })
     })
 
     test('module: routes through the V2 router, tools through the MCP router, status pack for a line', async () => {
@@ -354,8 +354,11 @@ describe('tools and module', () => {
         db.query("INSERT INTO work_lines (id, namespace, kind, root_id, status, created_at, updated_at) VALUES ('ln1', 'default', 'clone', 'ln1', 'running', ?, ?)").run(now, now)
         db.query("INSERT INTO line_specs (line_id, namespace, employee_id, title, brief, coordinates) VALUES ('ln1', 'default', 'matemind', '修部署', '部署后验证', '{}')").run()
 
+        // The user really said it: an agent's word alone is not enough (oneStore.test.ts).
+        db.query("INSERT INTO line_commands (id, namespace, actor_id, operation, request_id, payload_hash, created_at) VALUES ('c-said', 'default', 'user', 'post', 'c-said', 'h', ?)").run(now)
+        db.query("INSERT INTO line_queue (id, namespace, command_id, work_line_id, destination_line_id, control_line_id, sender_line_id, scope, kind, text, status, created_at, updated_at) VALUES ('q-said', 'default', 'c-said', 'ln1', 'ln1', 'ln1', NULL, 'line', 'message', '以后部署完都要在真实页面刷新确认。', 'completed', ?, ?)").run(now, now)
         const caller = { kind: 'line' as const, lineId: 'ln1' as never, sessionId: 's1' as never, bindingVersion: 1 }
-        const write = await app.mcp.call('memory_write', caller, { text: '部署后要在真实页面刷新确认。', origin: 'user_said', request_id: 'q1' })
+        const write = await app.mcp.call('memory_write', caller, { text: '以后部署完都要在真实页面刷新确认。', origin: 'user_said', request_id: 'q1' })
         expect(write.status).toBe(200)
         const id = (write.body as { id: string }).id
         const entry = memory.service!.get(id)!
@@ -668,7 +671,7 @@ describe('without a model that judges', () => {
         const db = migratedDb(), memory = createMemoryModule({ apiKey: null }), app = await bootV2({ db, modules: [memory] }), now = Date.now()
         db.query("INSERT INTO work_lines (id, namespace, kind, root_id, status, created_at, updated_at) VALUES ('ln5', 'default', 'main', 'ln5', 'running', ?, ?)").run(now, now)
         db.query("INSERT INTO line_specs (line_id, namespace, employee_id, title, coordinates) VALUES ('ln5', 'default', 'matemind', '主线', '{}')").run()
-        const said = ['把这个按钮改成蓝色，然后提交。', 'Draw a winter poster for the shop window', '这个以后再说，先把首页做完。', 'The menu is always open on phones, please fix it', 'Always ask me before you spend money', '以后花钱之前都要先问我。', 'Good work. From now on, put the pictures in the text']
+        const said = ['把这个按钮改成蓝色，然后提交。', 'Draw a winter poster for the shop window', '这个以后再说，先把首页做完。', '点了保存以后页面白屏，修一下。', '两周以后提醒我续费域名', '这个接口每次都报 500，查一下原因。', '页面永远在转圈，看一下', 'Never mind, keep it as it was', '以后端返回的数据为准，改一下这个页面。', '按钮没反应，以后台日志为准查一下。', 'Always shows a blank page after login, please fix', '《报告》我定了：以后封面都用竖版吗？ → 不用', 'The menu is always open on phones, please fix it', 'Always ask me before you spend money', '以后花钱之前都要先问我。', 'Good work. From now on, put the pictures in the text']
         const handler = app.kernel.outboxHandlers.get('memory.ingest')
         for (const [i, text] of said.entries()) {
             db.query("INSERT INTO line_commands (id, namespace, actor_id, operation, request_id, payload_hash, created_at) VALUES (?, 'default', 'user', 'post', ?, 'h', ?)").run(`oc${i}`, `or${i}`, now)
@@ -676,13 +679,15 @@ describe('without a model that judges', () => {
             await handler({ sourceRef: `message:oq${i}`, lineId: 'ln5' }, { id: `oo${i}`, attempt: 1 })
         }
         const kept = () => new Set(memory.service!.store.listMatching({ line: null, statuses: ['active', 'candidate'] }).flatMap((e) => e.sourceRefs.filter((r) => r.startsWith('message:'))))
-        expect([...kept()].sort()).toEqual(['message:oq4', 'message:oq5', 'message:oq6'])
-        await memory.service!.recordDecision({ question: '冬季橱窗用哪张海报', options: ['用 A', '用 B'], choice: '用 B', decidedBy: 'user', coordinates: { user: 'default' } })
+        expect([...kept()].sort()).toEqual(['message:oq13', 'message:oq14', 'message:oq15'])
+        // Of the last one only the sentence that is the rule.
+        expect(memory.service!.store.listMatching({ line: null, statuses: ['active'] }).map((e) => e.text).sort()).toEqual(['Always ask me before you spend money', 'Good work. From now on, put the pictures in the text', '以后花钱之前都要先问我。'].sort())
+        await memory.service!.recordDecision({ question: '以后保存成功都跳到哪一页', options: ['订单页', '首页'], choice: '订单页', decidedBy: 'user', coordinates: { user: 'default' } })
         expect(memory.service!.store.listMatching({ line: null, statuses: ['active', 'candidate'] }).some((e) => e.origin === 'decision')).toBe(false)
     })
 })
 
-describe('user message via the user_message event', () => {
+describe('user message via the user_message event (v2-lines 48b999e27)', () => {
     test('the event alone brings a lasting rule in', async () => {
         const db = migratedDb()
         const memory = createMemoryModule({ apiKey: null })

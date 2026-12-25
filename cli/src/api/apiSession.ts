@@ -526,6 +526,11 @@ export class ApiSessionClient extends EventEmitter {
         })
     }
 
+    /** After an abort: ends the stopped round when nothing else has reported its end. */
+    settleStoppedRound(): void {
+        if (this.rounds.stoppedWithoutReady()) this.sendSessionEvent({ type: 'ready' })
+    }
+
     keepAlive(
         thinking: boolean,
         mode: 'local' | 'remote',

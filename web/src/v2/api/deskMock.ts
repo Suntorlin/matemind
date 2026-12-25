@@ -60,13 +60,15 @@ export function createDeskMock(ids: { employees: string[]; reports: string[]; it
         answerAsk: async (id, answer) => { const a = take(id); said.set(id, answer.note ?? a.options.find((o) => o.id === answer.optionId)?.label ?? ''); await wait(null) },
         asksLater: () => wait(later),
         markAsks: async (l, mark) => {
+            const decided: string[] = [], lost: string[] = []
             for (const id of l) {
                 if (mark.op === 'open') { const a = later.find((x) => x.id === id) ?? gone.get(id); later = later.filter((x) => x.id !== id); gone.delete(id); if (a) open = [a, ...open]; continue }
+                if (!open.some((x) => x.id === id)) { (gone.has(id) ? decided : lost).push(id); continue }
                 const a = take(id)
                 if (mark.op === 'close') { said.set(id, '不用定了'); continue }
                 gone.delete(id); later = [...later, { ...a, snoozedUntil: mark.until }]
             }
-            await wait(null)
+            return wait({ gone: lost.map((id) => ({ id, why: '报告里没有这道题' })), decided })
         },
         reopenAsk: async (id) => { const a = gone.get(id); if (a) { gone.delete(id); open = [a, ...open] } await wait(null) },
         muteAsk: async (id) => { const a = open.find((x) => x.id === id); if (a?.lock) throw new SourceError('这类事永远要你点头', 'forbidden'); take(id); return wait({ memoryId: 'm-new', rule: `${a!.question.replace(/[？?]$/, '')}：按推荐的做，做完告诉我` }) },

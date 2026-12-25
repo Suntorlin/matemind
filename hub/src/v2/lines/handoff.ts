@@ -62,7 +62,8 @@ export function buildHandoff(db: Database, lineId: string, opts: { maxTurns?: nu
     let turns = 0
     let truncated = false
     if (tableExists(db, 'messages')) {
-        const rows = db.query<MessageRow, [string, number]>('SELECT content FROM messages WHERE session_id = ? ORDER BY created_at DESC LIMIT ?').all(prev, maxTurns * 4)
+        // One conversation may run through several sessions (it was asleep in between): look at the last few of them.
+        const rows = db.query<MessageRow, [string, number]>('SELECT content FROM messages WHERE session_id IN (SELECT session_id FROM line_bindings WHERE line_id = ? ORDER BY version DESC LIMIT 5) ORDER BY created_at DESC LIMIT ?').all(lineId, maxTurns * 4)
         const picked: string[] = []
         let used = 0
         for (const r of rows) {

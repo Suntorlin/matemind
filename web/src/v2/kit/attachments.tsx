@@ -128,14 +128,14 @@ export function useDropFiles(onFiles: (files: FileList) => void) {
     return over
 }
 
-/** The files that go with a message. A failed one says why, and can be sent again or taken out. */
+/** The files that go with a message. A picture shows itself, without name or size; other files show both. A failed one says why, and can be sent again or taken out. */
 export function AttachmentChips(props: { files: Pending[]; onRemove: (key: string) => void; onRetry: (key: string) => void }) {
     if (props.files.length === 0) return null
     return (
         <ul className="m-files" aria-label="附件">
             {props.files.map((f) => (
                 <li key={f.key} className="m-file" data-bad={f.state === 'failed' || undefined}>
-                    {f.picture ? <img src={f.picture} alt="" /> : null}<span title={f.name}>{f.name}</span><span className="m-note" role={f.state === 'failed' ? 'alert' : undefined}>{f.state === 'uploading' ? '在传' : f.state === 'failed' ? `没传上：${f.error ?? '没连上'}` : formatSize(f.size)}</span>
+                    {f.picture ? <img src={f.picture} alt={f.name} title={f.name} /> : <span title={f.name}>{f.name}</span>}{f.picture && f.state === 'ready' ? null : <span className="m-note" role={f.state === 'failed' ? 'alert' : undefined}>{f.state === 'uploading' ? '在传' : f.state === 'failed' ? `没传上：${f.error ?? '没连上'}` : formatSize(f.size)}</span>}
                     {f.state === 'failed' && f.file ? <TextButton label={`重传 ${f.name}`} onClick={() => props.onRetry(f.key)}>重传</TextButton> : null}
                     <IconButton label={`去掉 ${f.name}`} onClick={() => props.onRemove(f.key)}><IconX /></IconButton>
                 </li>

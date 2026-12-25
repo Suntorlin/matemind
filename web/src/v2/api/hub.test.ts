@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { API_V2_BASE, BACKGROUND_MARK, V2_ROUTES, type V2RouteName } from '@matemind/protocol/v2'
-import { askTitle, cleanTitle, createHubSource, domainName, isMachineTitle, lineTitle, lineStatusLine, refusalWords, residentMeta, toTurns, untitledLine, unwrapEnvelope, waited, when, wholeRole } from './hub'
+import { askTitle, cleanTitle, createHubSource, domainName, goneWords, minuteOf, isMachineTitle, lineTitle, lineStatusLine, refusalWords, residentMeta, toTurns, untitledLine, unwrapEnvelope, waited, when, wholeRole } from './hub'
 import { draftFromSentence } from './draft'
 import { goneStaff } from './gone'
 
@@ -100,6 +100,40 @@ describe('hub source', () => {
         await expect(s.pauseItem('L9', true)).rejects.toMatchObject({ code: 'not_found' })
         vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 501 })))
         await expect(s.gallery()).rejects.toMatchObject({ message: 'hub 还没做好这一块（501）' })
+    })
+
+    describe('a question that is not there any more', () => {
+        const at = new Date(2026, 11, 25, 18, 57).getTime(), G = { id: 'report:R1:0123456789abcdef', reportId: 'R1', title: '麻薯', employeeId: 'e1', updatedAt: at }
+        it('the words are what is on record: who and when, else less; never a guess', () => {
+            expect(minuteOf(at, at + 60_000)).toBe('18:57'); expect(minuteOf(at, at + 86_400_000)).toBe('12-25 18:57')
+            expect(goneWords(G, '小设')).toMatch(/^小设 (12-25 )?18:57 更新了报告，里面没有这道题了$/)
+            expect(goneWords(G)).toMatch(/^报告 (12-25 )?18:57 更新过，里面没有这道题了$/)
+            expect(goneWords({ ...G, updatedAt: null }, '小设')).toBe('报告里没有这道题')
+            expect(goneWords({ ...G, title: null })).toBe('这道题所在的报告已经删掉了')
+            expect(goneWords({ ...G, reportId: null })).toBe('服务器上没有这道题了')
+        })
+        const hub = (status: number, body: unknown) => vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.endsWith('/employees') ? new Response(JSON.stringify({ items: [], gone: [{ id: 'e1', name: '小设' }] })) : url.includes('/memory/registry') ? new Response('{}') : new Response(JSON.stringify(body), { status }))))
+        it('不用定了 comes back as done, with the reason; an answer is refused with it', async () => {
+            hub(200, { ok: true, changed: ['b'], gone: [G] })
+            expect(await createHubSource(link).markAsks([G.id, 'b'], { op: 'close' })).toEqual({ gone: [{ id: G.id, why: goneWords(G, '小设') }], decided: [] })
+            hub(404, { ok: false, code: 'not_found', message: '报告更新过，里面没有这道题了，你的选择没记下。', gone: G })
+            await expect(createHubSource(link).answerAsk(G.id, { optionId: 'a' })).rejects.toMatchObject({ code: 'not_found', message: `${goneWords(G, '小设')}，你的选择没记下` })
+        })
+        it('an older hub refuses it: still nothing to do, so no failure. A server error stays one', async () => {
+            hub(404, { ok: false, code: 'not_found', message: '这个问题改过了，或者已经不在了。', next: '刷新后再看。' })
+            expect(await createHubSource(link).markAsks(['a'], { op: 'close' })).toEqual({ gone: [{ id: 'a', why: '' }], decided: [] })
+            hub(409, { ok: false, code: 'invalid_transition', message: '这件你已经定过了。' })
+            expect(await createHubSource(link).markAsks(['a'], { op: 'close' })).toEqual({ gone: [], decided: ['a'] })
+            vi.stubGlobal('fetch', vi.fn(async () => new Response('', { status: 500 })))
+            await expect(createHubSource(link).markAsks(['a'], { op: 'close' })).rejects.toMatchObject({ code: 'unavailable' })
+            vi.stubGlobal('fetch', vi.fn(async () => new Response('Not found', { status: 404 })))
+            await expect(createHubSource(link).markAsks(['a'], { op: 'close' })).rejects.toMatchObject({ code: 'not_found' })
+        })
+        it('other things that are not there are named', async () => {
+            hub(404, { ok: false, code: 'not_found', message: 'Schedule s1 not found.' })
+            await expect(createHubSource(link).deleteSchedule('s1')).rejects.toMatchObject({ message: '服务器上没有这个定时，可能已经删掉了' })
+            await expect(createHubSource(link).archiveMemory('m1')).rejects.toMatchObject({ message: '服务器上没有这条记忆，可能已经删掉了' })
+        })
     })
 
     it('dispatch opens a new item for the employee with the uploaded files', async () => {

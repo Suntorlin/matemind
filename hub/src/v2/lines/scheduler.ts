@@ -23,6 +23,7 @@ import {
     PlacementSchema,
     THINK_EFFORTS,
     initialLineStatus,
+    type LineId,
     resolveLineTransition,
     type ExpectedDelivery,
     type InjectRound,
@@ -2602,11 +2603,15 @@ export class LineScheduler {
         this.kernel.inbox.put({
             kind: 'fault',
             title: `Line ${spec?.title ?? line.id} could not start a session ${failures} times; it is ${outcome}`.slice(0, 120),
-            lineId: line.id as never,
-            employeeId: (spec?.employee_id ?? null) as never,
+            lineId: line.id as LineId,
+            employeeId: spec?.employee_id ?? null,
             dedupeKey: `lines:spawn_${outcome}:${line.id}:${holdId ?? failures}`,
-            payload: { failures, lastError: lastError.slice(0, 500), holdId: holdId ?? null, next: outcome === 'paused' ? 'Fix the machine, account or placement, then resume the line.' : 'Fix the machine, account or placement, then open the work again.' },
-        } as never)
+            payload: {
+                ruleKey: 'spawn_failed',
+                target: line.id,
+                detail: `连续 ${failures} 次没能开工。最后一次错误：${lastError.slice(0, 500) || '没有记录'}。先查机器、账号和运行位置，修好后${outcome === 'paused' ? '恢复这条线' : '重新开这件事'}。`,
+            },
+        })
     }
 
     private async onSessionGone(lineId: string, sessionId: string, cause: 'cli_exited' | 'runner_lost' | 'ended_while_down' = 'runner_lost', version?: number): Promise<void> {

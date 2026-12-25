@@ -6,6 +6,7 @@
 import { LINE_KIND_REGISTRY, type Ask, type ItemAsk, type LineKind, type OutboxPayload, type Refusal } from '@matemind/protocol/v2'
 import type { V2Kernel } from '../kernel/ports'
 import { newId } from '../kernel/ids'
+import { decisionPayload } from '../inbox/store'
 import { parseOption, type DecideQuestion } from './decide'
 import { lockOf } from './locks'
 import type { DeskPorts } from './ports'
@@ -14,7 +15,6 @@ import { ReportAsks, type AskedReport } from './reports'
 import { command, isRefusal, questionKey, refusal, tableExists } from './util'
 
 type InboxRow = { id: string; title: string; line_id: string | null; employee_id: string | null; status: string; payload: string; created_at: number }
-type InboxPayload = { question: string; options: { id: string; label: string; recommended?: boolean }[]; source: string; note?: string }
 export type AnswerRow = { id: string; report_id: string; n: number; question_key: string; question: string; choice: string | null; note: string | null; line_id: string | null; sent_to_line_id: string | null; queue_id: string | null }
 type Twin = { id: string; status: string; createdAt: number; words: Set<string>; options: { id: string; core: string }[] }
 type Mark = { ask_id: string; question: string; title: string; line_id: string | null; closed_at: number | null; snoozed_until: number | null; apart_at: number | null; told: 'closed' | 'open' | null; told_round: string | null }
@@ -238,7 +238,12 @@ export class Asks {
                 WHERE i.namespace = ? AND i.kind = 'decision' AND ${id ? 'i.id = ?' : "i.status IN ('open','seen')"}`)
             .all(...(id ? [namespace, id] : [namespace])) as (InboxRow & { line_title: string | null })[]
         return rows.map((row) => {
-            const payload = JSON.parse(row.payload) as InboxPayload
+            const payload = decisionPayload(row.payload)
+            // One bad row must not take the list down, and must not vanish: it stands there and can be closed.
+            if (!payload) return {
+                id: `inbox:${row.id}`, question: `这条读不出来：${row.title || '没有标题'}`, why: `内容存坏了，选不了，也答不了。可以点「不用定了」收起来。编号 ${row.id}`,
+                options: [], employeeId: row.employee_id, lineId: row.line_id, reportId: null, title: row.line_title ?? row.title, lock: null, createdAt: row.created_at,
+            }
             // Options of a memory card are whole memory texts; nothing in them is a mark.
             const isMemory = payload.source.startsWith('memory:')
             const parsed = payload.options.map((o) => ({ id: o.id, option: isMemory ? { label: o.label, recommended: !!o.recommended, why: null } : parseOption(o.label), recommended: o.recommended }))
@@ -292,7 +297,8 @@ export class Asks {
             .query(`SELECT id, line_id, status, payload, created_at FROM inbox_items WHERE namespace = ? AND kind = 'decision' AND line_id IN (SELECT value FROM json_each(?)) ORDER BY created_at DESC, rowid DESC`)
             .all(this.kernel.namespace, JSON.stringify(lineIds)) as (Pick<InboxRow, 'id' | 'status' | 'payload' | 'created_at'> & { line_id: string })[]
         for (const row of rows) {
-            const payload = JSON.parse(row.payload) as InboxPayload
+            const payload = decisionPayload(row.payload)
+            if (!payload) continue // no words to compare; inboxAsks shows it
             if (payload.source.startsWith('memory:')) continue
             // ask_user may carry the background below the question.
             const words = new Set([payload.question, payload.question.split('\n')[0]!, headOf(payload.question).question].map((text) => questionKey(text, [])))
@@ -397,7 +403,8 @@ export class Asks {
                     if (row?.status !== 'done' && row?.status !== 'dismissed') return { ...(this.inboxAsks(ref.id)[0] ?? ask), id: real, reportId: id, old, answer: null }
                     if (row.status === 'dismissed') return { ...ask, id: real, old, answer: CLOSED }
                     // Kept as 「<option id>」 or 「<option id>：<note>」; the words of the option are in its list.
-                    const kept = JSON.parse(row.payload) as InboxPayload & { answer?: string }
+                    const kept = decisionPayload(row.payload)
+                    if (!kept) return { ...ask, id: real, old, answer: '定过了' }
                     const option = kept.options.find((o) => kept.answer === o.id || kept.answer?.startsWith(`${o.id}：`))
                     return { ...ask, id: real, old, answer: option ? parseOption(option.label).label + kept.answer!.slice(option.id.length) : kept.answer ?? '定过了' }
                 }
@@ -412,17 +419,17 @@ export class Asks {
     }
 
     /** One ask with its state, or null when it does not exist (any more). */
-    find(id: string): { ask: Ask; answered: boolean; memoryCard: boolean } | null {
+    find(id: string): { ask: Ask; answered: boolean; memoryCard: boolean; unreadable?: true } | null {
         const ref = parseAskId(id)
         if (!ref) return null
         if (ref.from === 'inbox') {
             const ask = this.inboxAsks(ref.id)[0]
             if (!ask) return null
-            const row = this.kernel.db.query("SELECT status, json_extract(payload, '$.source') AS source FROM inbox_items WHERE id = ?").get(ref.id) as { status: string; source: string }
+            const row = this.kernel.db.query("SELECT status, payload FROM inbox_items WHERE id = ?").get(ref.id) as { status: string; payload: string }, payload = decisionPayload(row.payload)
 const answered = row.status === 'done' || row.status === 'dismissed'
             // As the page shows it: the lock and the suggestion of the same question in a report count too.
             const shown = answered ? undefined : this.list().find((x) => x.id === id)
-            return { ask: shown ?? ask, answered, memoryCard: row.source.startsWith('memory:') }
+            return { ask: shown ?? ask, answered, memoryCard: !!payload?.source.startsWith('memory:'), ...(payload ? {} : { unreadable: true as const }) }
         }
         const at = this.reportQuestion(ref)
         return at && { ask: this.reportAsk(at.report, at.q), answered: this.openAnswer(ref.reportId, ref.key) !== null || !!this.markOf(id)?.closed_at, memoryCard: false }
@@ -476,6 +483,7 @@ const answered = row.status === 'done' || row.status === 'dismissed'
         const found = this.find(id)
         if (!found) return refusal('not_found', '这个问题改过了，或者已经不在了，这次没有记下。', '刷新后重新选。')
         if (found.answered) return refusal('invalid_transition', '这件你已经定过了。', '想改就先撤回，再重新选。')
+        if (found.unreadable) return refusal('conflict', '这条内容存坏了，答不了，这次没有记下。', '点「不用定了」收起来。')
         const note = rawNote.trim() || undefined
         const option = found.ask.options.find((o) => o.id === chosen)
         if (chosen && !option) return refusal('conflict', '选项刚才变了，这次没有记下。', '刷新后重新选。')

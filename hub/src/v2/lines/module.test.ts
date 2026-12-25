@@ -11,11 +11,13 @@ import { bootV2 } from '../boot'
 import { VirtualClock } from '../kernel/clock'
 import { linesModule, getLinesRuntime } from './module'
 import { FakeRunner } from './testkit'
+import { inboxModule } from '../inbox/module'
+import type { V2Module } from '../kernel/ports'
 
-async function app() {
+async function app(modules: V2Module[] = [linesModule]) {
     const db = new Database(':memory:')
     const clock = new VirtualClock(Date.UTC(2026, 11, 22, 1))
-    const v2 = await bootV2({ db, clock, modules: [linesModule] })
+    const v2 = await bootV2({ db, clock, modules })
     db.query(`INSERT OR IGNORE INTO employee_roles (namespace, employee_id, position, updated_at) VALUES ('default', 'SUP', 'supervisor', 0)`).run() // AD-35
     const runner = new FakeRunner()
     v2.kernel.executors.register('claude', runner)
@@ -356,4 +358,25 @@ describe('AD-36: the lines module runs recover() on its first tick only', () => 
         expect(calls).toBe(1)
         expect(ticked).toBe(2)
     })
+})
+
+// 12-25: the fault of a failed start did not fit its schema, and the whole inbox answered 500.
+test('a line that could not start three times leaves a readable fault: /inbox answers 200 and shows it', async () => {
+    const t = await app([linesModule, inboxModule])
+    const main = t.runner.add()
+    await t.rt.usages.ensureEmployeeMain('E', main.id)
+    t.runner.failSpawns = 3
+    const c = await t.rt.usages.spawnClone(t.actor(main.id), { requestId: 'c', task: 'job' })
+    for (const wait of [1, 5, 10]) {
+        await t.rt.scheduler.tick()
+        t.clock.advance(wait * 60_000)
+    }
+    await t.rt.scheduler.tick()
+    expect(t.rt.scheduler.line(c.lineId)!.status).toBe('failed')
+    for (const status of ['open', 'all']) {
+        const res = await t.http('GET', `/inbox?status=${status}`)
+        expect(res.status).toBe(200)
+        expect(res.body.items).toMatchObject([{ kind: 'fault', lineId: c.lineId, payload: { ruleKey: 'spawn_failed', target: c.lineId } }])
+        expect(res.body.items[0].payload.detail).toContain('连续 3 次没能开工')
+    }
 })

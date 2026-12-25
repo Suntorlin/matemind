@@ -41,9 +41,52 @@ export function rowToItem(r: Row): InboxItem {
     }) as InboxItem
 }
 
+/** The payload of a decision row, or null when it does not fit: for readers that take only some columns of the row. */
+export function decisionPayload(raw: string): Extract<InboxItem, { kind: 'decision' }>['payload'] | null {
+    try {
+        const item = InboxItemSchema.parse({ id: 'x', namespace: '', kind: 'decision', title: '', lineId: null, employeeId: null, status: 'open', payload: JSON.parse(raw), dedupeKey: null, count: 1, createdAt: 0, updatedAt: 0 })
+        return item.kind === 'decision' ? item.payload : null
+    } catch {
+        return null
+    }
+}
+
+export const UNREADABLE_RULE = 'inbox.unreadable'
+const reported = new Set<string>()
+
+/**
+ * One bad row must not take the whole list down, and must not vanish either: it shows as a fault with its own id and
+ * title, so the user can still open it and put it away. The row itself stays as it is. Logged once per hub run.
+ */
+function readRow(r: Row): InboxItem {
+    try {
+        return rowToItem(r)
+    } catch (err) {
+        if (!reported.has(r.id)) {
+            reported.add(r.id)
+            console.error(`[v2] inbox item ${r.id} (${r.kind}) does not fit its schema; shown as unreadable:`, err)
+        }
+        const at = (n: unknown) => (Number.isInteger(n) && (n as number) >= 0 ? (n as number) : 0)
+        return {
+            id: r.id as InboxItem['id'],
+            namespace: r.namespace,
+            kind: 'fault',
+            title: `这条读不出来：${r.title || '没有标题'}`,
+            lineId: (r.line_id && r.line_id.length <= 128 ? r.line_id : null) as InboxItem['lineId'],
+            employeeId: r.employee_id,
+            status: r.status in INBOX_STATE_MACHINE ? (r.status as InboxStatus) : 'open',
+            payload: { ruleKey: UNREADABLE_RULE, target: r.id, detail: `编号 ${r.id}，类型 ${r.kind}。原来的内容：${String(r.payload).slice(0, 500)}` },
+            dedupeKey: r.dedupe_key,
+            count: Math.max(1, at(r.count)),
+            createdAt: at(r.created_at),
+            updatedAt: at(r.updated_at),
+        }
+    }
+}
+
 export function getItem(kernel: V2Kernel, id: string): InboxItem | null {
     const row = kernel.db.query('SELECT * FROM inbox_items WHERE id = ? AND namespace = ?').get(id, kernel.namespace) as Row | null
-    return row ? rowToItem(row) : null
+    return row ? readRow(row) : null
 }
 
 /** Newest first. Cursor = "<updated_at>:<id>" of the last item of the previous page. */
@@ -68,7 +111,7 @@ export function listItems(kernel: V2Kernel, q: { status: 'open' | 'all'; limit: 
     const rows = kernel.db.query(`SELECT * FROM inbox_items WHERE ${where.join(' AND ')} ORDER BY updated_at DESC, id DESC LIMIT ?`).all(...args, q.limit + 1) as Row[]
     const page = rows.slice(0, q.limit)
     const last = page[page.length - 1]
-    return { items: page.map(rowToItem), nextCursor: rows.length > q.limit && last ? `${last.updated_at}:${last.id}` : null }
+    return { items: page.map(readRow), nextCursor: rows.length > q.limit && last ? `${last.updated_at}:${last.id}` : null }
 }
 
 export type InboxAction =

@@ -29,6 +29,31 @@ describe('askList: where questions come from', () => {
         expect(AskSchema.safeParse(asks[0]).success).toBe(true)
     })
 
+    test('a question that does not fit its schema shows as unreadable; the others still come, and it can be closed', async () => {
+        const t = await withItem()
+        const bad = await t.askUser('坏的？'), broken = await t.askUser('更坏的？'), good = await t.askUser('好的？')
+        t.db.query('UPDATE inbox_items SET payload = ? WHERE id = ?').run(JSON.stringify({ question: '坏的？' }), bad)
+        t.db.query("UPDATE inbox_items SET payload = '{' WHERE id = ?").run(broken)
+        t.report('R1', '方案', DECIDE('用哪个？', '甲', '乙'), { sessionId: t.item.sessionId }) // reads the questions of the line too
+        const asks = await t.asks()
+        expect(asks).toHaveLength(4)
+        for (const ask of asks) expect(AskSchema.safeParse(ask).success).toBe(true)
+        const of = (id: string) => asks.find((a) => a.id === `inbox:${id}`)!
+        expect(of(good).question).toBe('好的？')
+        expect(of(bad)).toMatchObject({ question: '这条读不出来：坏的？', options: [] })
+        expect((await t.http('GET', `/items/${t.item.lineId}/asks?reports=R1`)).status).toBe(200)
+        for (const id of [bad, broken]) {
+            const said = await t.answer(`inbox:${id}`, { note: '就这样' })
+            expect(said.body).toMatchObject({ ok: false, code: 'conflict' })
+            const mark = (op: string) => t.http('POST', '/ask-marks', { ids: [`inbox:${id}`], op, requestId: t.rid() })
+            expect((await mark('close')).status).toBe(200)
+            expect((await t.asks()).some((a) => a.id === `inbox:${id}`)).toBe(false)
+            expect((await mark('open')).status).toBe(200)
+            expect((await t.asks()).some((a) => a.id === `inbox:${id}`)).toBe(true)
+        }
+        expect((await t.answer(`inbox:${good}`, { optionId: 'a' })).status).toBe(200)
+    })
+
     test('a memory card is in the list with its text untouched', async () => {
         const t = await withItem()
         t.kernel.inbox.put({ kind: 'decision', title: '两条记忆说法相反，留哪条？', lineId: null, employeeId: null, dedupeKey: 'memory:conflict:a:b', payload: { question: '新：x\n旧：y', options: [{ id: 'keep:a', label: 'x（推荐）做法', recommended: true }, { id: 'both', label: '都留' }], source: 'memory:conflict:a:b' } } as never)

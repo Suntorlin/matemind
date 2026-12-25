@@ -138,6 +138,71 @@ describe('inboxList over HTTP', () => {
         const all = (await (await web.request('/api/v2/inbox')).json()) as { items: { kind: string }[] }
         expect(all.items).toHaveLength(2)
     })
+
+    test('a row that does not fit its schema shows as unreadable; the others still come, and it can be put away', async () => {
+        const { Hono } = await import('hono')
+        const { app, db } = await bootMonitor()
+        const put = (k: string) => app.kernel.inbox.put({ kind: 'fault', title: k, lineId: null, employeeId: null, dedupeKey: k, payload: { ruleKey: 'r', target: k, detail: 'd' } })
+        const bad = put('bad')
+        const broken = put('broken')
+        const good = put('good')
+        const raw = JSON.stringify({ failures: 3, lastError: 'runner lost it', holdId: null, next: 'x' })
+        db.query('UPDATE inbox_items SET payload = ? WHERE id = ?').run(raw, bad)
+        db.query("UPDATE inbox_items SET kind = 'decision', payload = '{' WHERE id = ?").run(broken)
+        const web = new Hono()
+        app.router.mount(web)
+        type Got = { id: string; kind: string; title: string; status: string; payload: { ruleKey: string; detail: string } }
+        for (const status of ['open', 'all']) {
+            const res = await web.request(`/api/v2/inbox?status=${status}`)
+            expect(res.status).toBe(200)
+            const items = ((await res.json()) as { items: Got[] }).items
+            expect(items.map((i) => i.id).sort()).toEqual([bad, broken, good].sort())
+            expect(items.find((i) => i.id === good)!.title).toBe('good')
+            expect(items.find((i) => i.id === bad)).toMatchObject({ kind: 'fault', title: '这条读不出来：bad', payload: { ruleKey: 'inbox.unreadable' } })
+            expect(items.find((i) => i.id === bad)!.payload.detail).toContain('runner lost it')
+        }
+        const act = async (id: string, body: unknown) => {
+            const res = await web.request(`/api/v2/inbox/${id}/act`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } })
+            return { status: res.status, body: (await res.json()) as { item?: Got; code?: string } }
+        }
+        for (const id of [bad, broken]) {
+            for (const [action, status] of [['seen', 'seen'], ['dismiss', 'dismissed'], ['reopen', 'open'], ['done', 'done']] as const) {
+                const r = await act(id, { action })
+                expect(r.status).toBe(200)
+                expect(r.body.item!.status).toBe(status)
+            }
+        }
+        expect((await act(broken, { action: 'answer', choice: 'a' })).body.code).toBe('invalid_input')
+        // Putting it away changed only the status: the row keeps what was written.
+        expect(db.query('SELECT payload FROM inbox_items WHERE id = ?').get(bad)).toEqual({ payload: raw })
+    })
+})
+
+describe('inbox.put checks what it writes', () => {
+    test('a payload that does not fit is kept as a fault, on the insert and on the repeat; nothing throws', async () => {
+        const { app, db } = await bootMonitor()
+        const { inbox } = app.kernel
+        const wrong = { kind: 'fault', title: 'Line x could not start', lineId: 'L', employeeId: 'emp1', dedupeKey: 'k', payload: { failures: 3, lastError: 'runner lost it' } } as never
+        const id = inbox.put(wrong)
+        const shown = () => listItems(app.kernel, { status: 'open', limit: 10 }).items
+        expect(shown()).toMatchObject([{ id, kind: 'fault', lineId: 'L', employeeId: 'emp1', count: 1, payload: { ruleKey: 'inbox.bad_payload', target: 'k' } }])
+        expect((shown()[0]!.payload as { detail: string }).detail).toContain('runner lost it')
+        expect(inbox.put(wrong)).toBe(id)
+        expect(shown()).toMatchObject([{ id, count: 2 }])
+        // A bad repeat leaves the good open question alone.
+        const q = { kind: 'decision' as const, title: 'q', lineId: null, employeeId: null, dedupeKey: 'q', payload: { question: 'q', options: [], source: 'user' } }
+        const good = inbox.put(q)
+        const bad = inbox.put({ ...q, payload: { question: 'q' } } as never)
+        expect(bad).not.toBe(good)
+        expect(listItems(app.kernel, { status: 'open', limit: 10, kind: 'decision' }).items).toMatchObject([{ id: good, count: 1, payload: { question: 'q', options: [] } }])
+        // Not even JSON, and no title.
+        const loop: Record<string, unknown> = {}
+        loop.self = loop
+        expect(() => inbox.put({ kind: 'nope', payload: loop } as never)).not.toThrow()
+        // What the thing reported is fixed: both go.
+        expect(inbox.settle!('q')).toBe(true)
+        expect(count(db, "SELECT COUNT(*) AS n FROM inbox_items WHERE status = 'open' AND dedupe_key LIKE '%q'")).toBe(0)
+    })
 })
 
 describe('reopen a decision', () => {

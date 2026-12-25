@@ -4,6 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 import { LineScheduler } from './scheduler'
 import { linesHarness } from './testkit'
+import { listItems } from '../inbox/store'
 
 async function withClone(opts: Parameters<typeof linesHarness>[0] = {}) {
     const h = await linesHarness(opts)
@@ -648,6 +649,7 @@ describe('MATEMIND_LINES_AUTOSPAWN_DISABLED and spawn backoff (246 spawns in 30 
         expect(h.s.isPaused('line-main-E')).toBe(true) // held: reason spawn_failed
         const faults = h.db.query<{ kind: string; line_id: string }, []>(`SELECT kind, line_id FROM inbox_items WHERE kind = 'fault'`).all()
         expect(faults).toEqual([{ kind: 'fault', line_id: 'line-main-E' }])
+        expect(listItems(h.kernel, { status: 'open', limit: 10, kind: 'fault' }).items.map((i) => i.payload)).toMatchObject([{ ruleKey: 'spawn_failed', target: 'line-main-E' }])
         // Resume (the user fixed the machine) lifts the hold; the next spawn works.
         h.runner.failSpawns = 0
         await h.s.update({ kind: 'user' }, { requestId: 'r', lineId: 'line-main-E', action: 'resume' })

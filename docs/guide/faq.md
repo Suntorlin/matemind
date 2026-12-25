@@ -57,7 +57,7 @@ It's auto-generated on first hub start and saved to `~/.matemind/settings.json`.
 Yes, in two ways:
 
 - **Multiple users on one hub.** Namespaces give lightweight multi-user access for shared team hubs. See [Namespace (Advanced)](./namespace.md).
-- **Multiple Claude accounts.** Add them in 设置 → 账号. You see the quota left on each account and set the order. Matemind can go to the next account when one hits its usage limit.
+- **Multiple Claude accounts.** Add them in Settings → Account. You see the quota left on each account and set the order. Matemind can go to the next account when one hits its usage limit.
 
 ### I used HAQI or hapi before. Do I lose my data?
 
@@ -71,7 +71,7 @@ Yes. Telegram is optional. You can use the web app directly in any browser or in
 
 ### Do employees ask before they use a tool?
 
-By default, no. They run tools without a permission request. The switch is in 设置 → 员工开工. If you turn it off, a Claude session waits for an approval. The web app cannot give that approval yet; use Telegram.
+By default, no. They run tools without a permission request. The switch is in Settings → How work starts. If you turn it off, a Claude session waits for an approval. The web app cannot give that approval yet; use Telegram.
 
 Employees do ask you about decisions, such as money, publishing or access. These questions come to your inbox. They are instructions to the agent, not a technical barrier. Use `MATEMIND_ALLOWED_WORKDIRS` and a machine where this is acceptable.
 
@@ -88,7 +88,7 @@ Yes. Run `matemind runner start` on your computer. Then write what you want in t
 
 ### Where do I see changed files and the terminal?
 
-Open 我 → 运行情况, pick a session, and open 「终端和文件」. It shows the terminal, the files, the Git changes and a preview.
+Open Me → Activity, pick a session, and open “Terminal and files”. It shows the terminal, the files, the Git changes and a preview.
 
 ### How do I use voice control?
 

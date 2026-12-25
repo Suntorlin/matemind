@@ -32,9 +32,9 @@ Matemind runs on your own machines. You control it from a phone or a browser.
 
 - **One box.** Write one thing, or many things in one message. Matemind splits them into items and shows the plan. You change the plan before the work starts.
 - **Items.** Each piece of work is an item with one owner. You can put a new item aside for later, pause it, or give it to another employee.
-- **Supervisor (主管).** Work that you give to nobody goes to the supervisor. The supervisor does it, or gives it to the right employee.
+- **Supervisor**, named 主管 on a new install. Work that you give to nobody goes to the supervisor. The supervisor does it, or gives it to the right employee.
 - **Employees.** Add an employee with a name and one sentence about the job. Each employee has a folder, rules and a memory. An employee can split work into clones that run at the same time.
-- **Xiaoha (小哈).** Your overseer. Press ⌘K and ask how things are going. It reads the work of all employees and answers you. It takes no work itself.
+- **Xiaoha**, named 小哈. Your overseer. Press ⌘K and ask how things are going. It reads the work of all employees and answers you. It takes no work itself.
 
 ### Decide less
 
@@ -48,16 +48,17 @@ Matemind runs on your own machines. You control it from a phone or a browser.
 ### Keep watch
 
 - **Rules that repair.** Matemind sees when work is stuck, when a session is gone, or when a schedule did not run. It tries one repair. If the problem stays, it tells you once.
-- **Runtime page.** See which sessions run, on which machine, and what they wait for. Pause one, or open its terminal and files.
+- **Activity page.** See which sessions run, on which machine, and what they wait for. Pause one, or open its terminal and files.
 - **Schedules.** Write who does what and when, for example “every Monday at 9:00”. Cron also works. Each schedule has a time zone.
 - **Task overview.** Per employee: what waits for you, what runs, and what was delivered in the last 7 days.
 
 ### Remember
 
 - Say "always do it like this" and Matemind keeps the rule, with your own words as the source.
-- Each memory has an address: everybody, one employee, or one topic. Employees get the memories that match when they start work.
+- Each memory has an address: everybody, one employee, or one topic. At the start of work, an employee gets the rules that match.
 - What an agent proposes stays a candidate until it proves useful. Candidates expire after 30 days.
 - The memory page shows what is used, what was merged at night, and lets you undo it.
+- Known limit: the `memory_search` and `memory_propose` tools of agents still use the memory store of the first version. The memory page and the rules at the start of work use the new one.
 - An optional judge model sorts new memories (`JEV_API_KEY` or `OPENROUTER_API_KEY`). It sends the text of the memory to that provider and costs money. Without a key, Matemind uses its built-in rules only.
 
 ### Models, accounts and machines
@@ -76,7 +77,7 @@ Matemind runs on your own machines. You control it from a phone or a browser.
 
 ## Before you start: permissions
 
-By default, employees use tools without asking for permission first. The switch is in 设置 → 员工开工. If you turn it off, a Claude session waits for an approval that the web app cannot give yet; only Telegram can. Use a machine and folders where this is acceptable. `MATEMIND_ALLOWED_WORKDIRS` limits the folders in which employees can work.
+By default, employees use tools without asking for permission first. The switch is in Settings → How work starts. If you turn it off, a Claude session waits for an approval that the web app cannot give yet; only Telegram can. Use a machine and folders where this is acceptable. `MATEMIND_ALLOWED_WORKDIRS` limits the folders in which employees can work.
 
 ## Quick start
 
@@ -111,9 +112,9 @@ Matemind is not on npm yet, so build it from source. You need [Bun](https://bun.
 
 4. Open the address and log in with the access token.
 
-5. Go to 我 → 设置 → 账号 and add a Claude account. Employees do not use the login of the machine itself, so they cannot start with Claude before you add one.
+5. Go to Me → Settings → Account and add a Claude account. Employees do not use the login of the machine itself, so they cannot start with Claude before you add one.
 
-6. Go back to the inbox (收件箱) and say what you want.
+6. Go back to the Inbox and say what you want.
 
 Employees keep their files in `~/.matemind/vault` and work in `~/Matemind/<name>`. Set `MATEMIND_VAULT_ROOT` to use another vault folder, for example an Obsidian vault.
 

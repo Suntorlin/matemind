@@ -78,7 +78,7 @@ The hub is the central service that connects everything:
 
 A React PWA for the phone and the desktop:
 
-- **Inbox (收件箱)** - Say what you want; see what needs you
+- **Inbox** - Say what you want; see what needs you
 - **Items (事项)** - Each piece of work, its reports and its open decisions
 - **Employees (员工)** - Who does the work, their rules and settings
 - **Me (我)** - Memory, schedules, the handover, runtime, gallery, settings

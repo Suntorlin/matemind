@@ -1,6 +1,6 @@
 # Voice Assistant
 
-Talk to Xiaoha (小哈), your overseer, in the browser. It listens, answers in Chinese, and asks your employees' records for facts. Voice is optional.
+Talk to Xiaoha, your overseer, in the browser. It listens, answers in Chinese, and asks your employees' records for facts. Voice is optional.
 
 ## How it works
 
@@ -17,7 +17,7 @@ Browser ── audio ──► Gemini Live (listens and speaks)
 ## Before you start
 
 - A [Gemini API key](https://ai.google.dev/gemini-api/docs/api-key). Google can charge you for it.
-- A working hub, a machine that is online, and a Claude account in 设置 → 账号.
+- A working hub, a machine that is online, and a Claude account in Settings → Account.
 - HTTPS or `localhost`. Browsers do not open the microphone on other addresses.
 
 ## Setup
@@ -29,7 +29,7 @@ Browser ── audio ──► Gemini Live (listens and speaks)
    chmod 600 ~/.matemind/gemini.json
    ```
 
-2. Find the ID of Xiaoha. Open 员工 → 小哈. The ID is the last part of the address: `/staff/<id>`.
+2. Find the ID of Xiaoha. Open Employees → Xiaoha. The ID is the last part of the address: `/staff/<id>`.
 
 3. Start the hub with both settings.
 

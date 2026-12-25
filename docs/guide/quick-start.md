@@ -47,11 +47,11 @@ Open the URL shown in the terminal, or scan the QR code with your phone. Enter y
 
 ## Add a Claude account
 
-Go to 我 → 设置 → 账号 and add a Claude account. Employees do not use the login of the machine itself.
+Go to Me → Settings → Account and add a Claude account. Employees do not use the login of the machine itself.
 
 ## Say what you want
 
-Go back to the inbox (收件箱) and write what you want done. Without a name, it goes to the supervisor.
+Go back to the Inbox and write what you want done. Without a name, it goes to the supervisor.
 
 ::: warning
 By default, employees use tools without asking for permission. Read [permissions](./faq.md#do-employees-ask-before-they-use-a-tool) first.

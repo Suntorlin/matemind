@@ -1,0 +1,30 @@
+/* 定时: one opened (its name, what to do, its runs) and a new one. Only what kit.css and me.css do not have. */
+/* 「更多」 stands over the end of the words, and shows under the pointer. A phone has the long press. */
+.m-crow__more { margin-inline-start: -56px; border-radius: var(--radius-chip); corner-shape: var(--corner); background: var(--bg-surface); box-shadow: var(--shadow-1); opacity: 0; } .m-crow__more:focus-visible, .m-crow__more[aria-expanded="true"] { opacity: 1; } .m-crow__more:hover { background: var(--bg-surface); } .m-crow__more svg { width: 18px; height: 18px; }
+@media (hover: hover) { li > .m-crow:hover > .m-crow__more { opacity: 1; } } @media (hover: none) { .m-crow__more { display: none; } }
+
+.m-planhead:focus { outline: 0; box-shadow: none; } .m-planhead { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.m-planhead__t { flex: 1; min-width: 0; } .m-planhead__t .m-inline { font-size: 17px; font-weight: 500; line-height: 24px; margin-block: 0; }
+.m-planhead + .m-kv { margin: 8px 0 0; align-items: center; } .m-planhead + .m-kv dt { min-height: 44px; display: flex; align-items: center; } .m-planhead + .m-kv dd { min-height: 44px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; } .m-sheet > .m-planhead + .m-kv { row-gap: 0; }
+/* Long text and many runs: what to do with it stays in sight. */
+.m-sheet:has(> .m-planhead) > .m-sheet__foot { position: sticky; bottom: -24px; z-index: 1; margin: 16px -24px -24px; padding: 12px 24px 16px; background: var(--bg-surface); box-shadow: 0 -1px 0 var(--border-hairline); }
+/* What was just changed is said above the buttons, not on them. */
+body:has(.m-planhead) .m-toast { bottom: 112px; }
+/* The time is as wide as its words, so whose clock it is stands next to it. */
+.m-plantime { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; width: 100%; } .m-plantime .m-inline { flex: 0 1 auto; width: auto; min-width: 120px; max-width: 100%; field-sizing: content; } .m-plantime > .m-note[role="alert"] { flex-basis: 100%; }
+@supports not (field-sizing: content) { .m-plantime .m-inline { flex: 1 1 50%; } }
+
+/* What to do: a text box that reads as text. It grows to 40% of the window, then it scrolls. */
+.m-plantext { display: grid; gap: 8px; }
+.m-plantext textarea { display: block; width: 100%; min-height: 72px; max-height: 40dvh; padding: 12px 16px; border: 0; border-radius: var(--radius-control); corner-shape: var(--corner); background: var(--bg-fill); font-size: 15px; line-height: 24px; resize: none; overflow: auto; field-sizing: content; overflow-wrap: anywhere; }
+.m-plantext textarea:hover { background: var(--bg-fill-hover); } .m-plantext textarea:focus { background: var(--bg-surface); box-shadow: 0 0 0 1.5px var(--fg-primary); }
+.m-heading + .m-plantext { margin-top: 16px; } .m-plantext > div > .m-iconbtn { margin-inline-start: -12px; color: var(--fg-secondary); }
+.m-plantext__do { display: flex; align-items: center; gap: 16px; }
+.m-plantext .m-files { padding: 0; }
+.m-planfiles { display: flex; flex-wrap: wrap; gap: 4px 16px; } .m-planfiles li { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow-wrap: anywhere; } .m-planfiles svg { width: 14px; height: 14px; flex: none; }
+.m-plantext + .m-kv { margin-bottom: 0; } 
+
+.m-section__end > .m-link { margin-block: -4px; }
+.m-crowbatch { position: sticky; bottom: 0; z-index: 2; margin-top: 24px; }
+/* A phone has room for one of them next to 新建: that all stand still says more than how many. */
+@media (max-width: 760px) { .m-barhead:has(.m-still) > .m-stats1 { display: none; } body:has(.m-planhead) .m-toast { bottom: calc(88px + env(safe-area-inset-bottom)); } .m-sheet:has(> .m-planhead) > .m-sheet__foot { bottom: -16px; margin: 12px -16px -16px; padding: 8px 16px 12px; } .m-crowbatch { bottom: calc(-1 * env(safe-area-inset-bottom)); } .m-planhead + .m-kv { column-gap: 12px; } }

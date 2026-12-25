@@ -14,7 +14,7 @@ export const newSessionDefaultsSchema = z.object({
     agent: z.enum(['claude', 'codex', 'cursor', 'gemini', 'opencode']).optional(),
     model: z.string().trim().max(255).optional(),
     customModel: z.string().trim().max(255).optional(),
-    thinkEffort: z.enum(['auto', 'low', 'medium', 'high', 'max', 'xhigh']).optional(),
+    thinkEffort: z.enum(['auto', 'low', 'medium', 'high', 'max', 'xhigh', 'ultra', 'persistent']).optional(),
     serviceTier: z.enum(['auto', 'fast', 'flex']).optional(),
     yoloMode: z.boolean().optional(),
     /** Empty means the machine's default login. */

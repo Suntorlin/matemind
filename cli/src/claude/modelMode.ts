@@ -3,7 +3,10 @@ import { inferClaudeModelModeFromModel, normalizeClaudeModelValue } from '@matem
 
 // Mirrors cc CLI `--effort` (low/medium/high/xhigh/max). `xhigh` is Opus 4.7-only;
 // cc downgrades unsupported levels server-side, so we accept the full set here.
-export type ClaudeThinkEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
+export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+export type ClaudeThinkEffort = (typeof CLAUDE_EFFORTS)[number]
+/** One list for who starts a session and who reads its arguments: xhigh was left out at the start, and refused by the command. */
+export const isClaudeEffort = (v: unknown): v is ClaudeThinkEffort => (CLAUDE_EFFORTS as readonly unknown[]).includes(v)
 
 function normalizeResolvedModel(value: string | null | undefined): string | undefined {
     if (typeof value !== 'string') {
@@ -139,4 +142,9 @@ export function findClaudeThinkEffortFromArgs(args: string[] | undefined): Claud
     }
 
     return undefined
+}
+
+/** The --effort of a started session. A level that Claude Code does not know (auto, ultra) gives none, so it takes its own default. */
+export function claudeEffortArgs(level: string | null | undefined): string[] {
+    return isClaudeEffort(level) ? ['--effort', level] : []
 }

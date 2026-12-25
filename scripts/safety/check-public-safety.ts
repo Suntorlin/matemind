@@ -151,11 +151,14 @@ const PATH_RULES: { rule: string; re: RegExp }[] = [
 const SKIP_CONTENT = [/(^|\/)bun\.lock$/, /(^|\/)package-lock\.json$/, /^docker\/workspace-desktop\/usr-share\//, /\.(png|jpe?g|webp|gif|ico|woff2?|ttf|otf|mp4|webm|zip|gz|wasm|exe)$/i]
 
 const ALLOW_MARKER = 'public-safety: allow'
+/** The public address of this repository. It is allowed everywhere: JSON files cannot carry the marker above. */
+const OWN_REPO = /github(usercontent)?\.com[:/]Suntorlin\/matemind(?![\w-])/g // public-safety: allow
 
 // ───────────────────────────── scanning ─────────────────────────────
 
 function scanLine(where: string, line: string, out: Finding[], kinds: Kind[] = ['secret', 'privacy']): void {
     if (line.includes(ALLOW_MARKER)) return
+    line = line.replace(OWN_REPO, 'github.com/this/repository')
     for (const { rule, kind, re, allow } of CONTENT_RULES) {
         if (!kinds.includes(kind)) continue
         re.lastIndex = 0

@@ -13,6 +13,9 @@ function isInMenu(target: EventTarget | null): boolean {
 }
 export const DialogTrigger = DialogPrimitive.Trigger
 
+/** Look of every centred dialog on desktop (A1): container radius, solid surface, float shadow. Phones restyle it as a bottom sheet. */
+export const DIALOG_SURFACE_CLASS = 'rounded-container bg-[var(--social-surface)] shadow-[var(--shadow-float)]'
+
 export const DialogContent = React.forwardRef<
     HTMLDivElement,
     React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
@@ -22,7 +25,7 @@ export const DialogContent = React.forwardRef<
         <DialogPrimitive.Content
             ref={ref}
             className={cn(
-                'app-dialog-content fixed left-1/2 top-1/2 z-[80] w-[calc(100vw-24px)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-[var(--social-muted)] p-4 shadow-[var(--shadow-float)]',
+                `app-dialog-content fixed left-1/2 top-1/2 z-[80] w-[calc(100vw-24px)] max-w-lg -translate-x-1/2 -translate-y-1/2 ${DIALOG_SURFACE_CLASS} p-4`,
                 className
             )}
             onPointerDownOutside={(event) => {

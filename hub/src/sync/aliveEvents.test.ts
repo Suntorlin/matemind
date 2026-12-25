@@ -38,6 +38,24 @@ describe('alive incremental events', () => {
         expect(update.data).toEqual(expect.objectContaining({ active: true }))
     })
 
+    it('reports the start and the end of a busy stretch with the reported times', () => {
+        const store = new Store(':memory:')
+        const cache = new SessionCache(store, createPublisher([]))
+        const session = cache.getOrCreateSession('session-busy-test', { path: '/tmp/project', host: 'localhost' }, null, 'default')
+        const seen: Array<[string, number]> = []
+        cache.setBusyListener((_sessionId, event, at) => seen.push([event, at]))
+        const t0 = Date.now() - 10_000
+
+        cache.handleSessionAlive({ sid: session.id, time: t0, thinking: false })
+        cache.handleSessionAlive({ sid: session.id, time: t0 + 2_000, thinking: true })
+        cache.handleSessionAlive({ sid: session.id, time: t0 + 4_000, thinking: true })
+        cache.handleSessionAlive({ sid: session.id, time: t0 + 6_000, thinking: false })
+        cache.handleSessionAlive({ sid: session.id, time: t0 + 7_000, thinking: true })
+        cache.handleSessionEnd({ sid: session.id, time: t0 + 9_000 })
+
+        expect(seen).toEqual([['start', t0 + 2_000], ['end', t0 + 6_000], ['start', t0 + 7_000], ['end', t0 + 9_000]])
+    })
+
     it('emits full active machine object on machine alive', () => {
         const store = new Store(':memory:')
         const events: SyncEvent[] = []

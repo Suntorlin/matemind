@@ -1,0 +1,11 @@
+/* What an employee does while it works, and how an answer came about. */
+.m-steplist { flex: 1 0 100%; display: grid; gap: 4px; margin: 0 0 8px 32px; padding: 0; list-style: none; }
+.m-steplist > li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; align-items: start; line-height: 20px; } .m-steplist > li:has(> .m-link) { display: block; } .m-steplist .m-link { min-height: 32px; font-size: 13px; }
+.m-steplist svg { width: 12px; height: 12px; margin: 4px 0 0 4px; opacity: .6; } .m-steplist > li[data-now] { color: var(--fg-primary); } .m-steplist > li[data-soft] > span { font-style: normal; opacity: .8; }
+.m-pulse { width: 8px; height: 8px; margin: 4px 0 0 4px; border-radius: 50%; corner-shape: round; background: currentColor; animation: m-pulse 1.2s ease-in-out infinite; } @keyframes m-pulse { 50% { opacity: .25; } }
+.m-by:has(> .m-steplist) { flex-wrap: wrap; } .m-by > .m-note { flex: none; } .m-by > .m-link { flex: none; font-size: 13px; } .m-by > .m-stepsum { flex: 0 1 auto; min-width: 0; justify-content: flex-start; text-align: start; } .m-stepsum { gap: 4px; font-size: 13px; } .m-stepsum .m-chev { width: 12px; height: 12px; } .m-stepsum .m-chev--up { transform: rotate(180deg); }
+/* What went between employees: beside the question, before the answer. */
+.m-peers { margin: 0 0 8px; } .m-peers > .m-stepsum > svg:first-child { width: 14px; height: 14px; } .m-peers b { font-weight: 500; } .m-peers p { margin: 0; white-space: pre-wrap; }
+/* The words of the user, and beside them what can still be done with them: one line. */
+.m-said1 { display: flex; align-items: center; gap: 12px; } .m-said1 > .m-quote { flex: 0 1 auto; min-width: 0; max-width: none; } .m-said1 > .m-iconbtn { margin-inline: auto -12px; color: var(--fg-secondary); } .m-said1 > .m-iconbtn:hover { color: var(--fg-primary); } .m-said1 > .m-iconbtn svg { width: 18px; height: 18px; }
+@media (max-width: 760px) { .m-by:has(> .m-stepsum), .m-by:has(> .m-link) { flex-wrap: wrap; row-gap: 0; } .m-said1 { gap: 8px; } .m-steplist { margin-inline-start: 0; } }

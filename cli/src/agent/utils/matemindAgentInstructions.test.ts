@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { buildPromptWithMatemindAgentInstructions, loadMatemindAgentInstructions } from './matemindAgentInstructions'
+import { buildPromptWithMatemindAgentInstructions, loadEmployeeIdentityBlock, loadMatemindAgentInstructions } from './matemindAgentInstructions'
 
 describe('matemindAgentInstructions', () => {
     let tempRoot: string
@@ -157,5 +157,38 @@ describe('matemindAgentInstructions', () => {
 
         expect(prompt).toBe('BASE PROMPT')
         expect(existsSync(join(matemindHome, 'writing'))).toBe(false)
+    })
+    describe('employee main session', () => {
+        const keys = ['MATEMIND_EMPLOYEE_DIR', 'MATEMIND_EMPLOYEE_ROLE', 'MATEMIND_EMPLOYEE_DISPATCH_ONLY'] as const
+        let saved: Record<string, string | undefined>
+
+        beforeEach(() => {
+            saved = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
+            process.env.MATEMIND_EMPLOYEE_DIR = tempRoot
+            process.env.MATEMIND_EMPLOYEE_ROLE = 'main'
+        })
+
+        afterEach(() => {
+            for (const key of keys) {
+                if (saved[key] === undefined) delete process.env[key]
+                else process.env[key] = saved[key]
+            }
+        })
+
+        it('tells a dispatch-only main session to hand out the work and relay results', () => {
+            process.env.MATEMIND_EMPLOYEE_DISPATCH_ONLY = '1'
+            const block = loadEmployeeIdentityBlock() ?? ''
+            expect(block).toContain('You are the manager of this employee')
+            expect(block).toContain('[Matemind 合并消息]')
+            expect(block).toContain('task_decision_answer')
+        })
+
+        it('keeps the old main-session lines for the 小哈 brain', () => {
+            delete process.env.MATEMIND_EMPLOYEE_DISPATCH_ONLY
+            const block = loadEmployeeIdentityBlock() ?? ''
+            expect(block).toContain('You are the main session.')
+            expect(block).not.toContain('You are the manager of this employee')
+            expect(block).toContain('For an independent job that can run in parallel')
+        })
     })
 })

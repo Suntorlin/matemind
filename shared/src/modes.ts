@@ -50,11 +50,11 @@ export const PERMISSION_MODE_TONES: Record<PermissionMode, PermissionModeTone> =
     acceptEdits: 'warning',
     plan: 'info',
     ask: 'info',
-    bypassPermissions: 'danger',
-    'read-only': 'warning',
+    bypassPermissions: 'warning',
+    'read-only': 'neutral',
     'safe-yolo': 'warning',
-    yolo: 'danger',
-    'auto-approve': 'danger'
+    yolo: 'warning',
+    'auto-approve': 'warning'
 }
 
 export type PermissionModeOption = {

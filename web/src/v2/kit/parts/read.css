@@ -1,0 +1,172 @@
+/* Reading and deciding (报告、过一遍、事项对话). Additions to kit.css, tokens only. */
+
+/* A section is one block, so a jump can mark all of it without moving the text. */
+.m-doc > .m-sec { margin: 16px -12px 0; padding: 8px 12px; border-radius: var(--radius-control); corner-shape: var(--corner); scroll-margin-top: 8px; transition: background .3s; }
+.m-doc > .m-sec:first-child { margin-top: -8px; }
+.m-doc > .m-sec.m-hit { margin-inline: -12px; }
+.m-sec > * + * { margin-top: 16px; }
+.m-sec > h2 + * { margin-top: 8px; }
+.m-sec > * + h3 { margin-top: 24px; } .m-sec > h3 + * { margin-top: 8px; }
+
+/* Callouts: > [!WARNING] */
+.m-doc > * + blockquote, .m-sec > * + blockquote { margin-top: 16px; }
+.m-doc blockquote > * + * { margin-top: 4px; }
+.m-hit blockquote, .m-hit pre, .m-hit .m-cards > div { background: var(--bg-reading); }
+.m-callout__l { color: var(--fg-secondary); font-size: 13px; line-height: 20px; font-weight: 500; }
+.m-doc blockquote[data-tone="warn"] .m-callout__l { color: var(--status-caution); }
+.m-doc blockquote[data-tone="bad"] .m-callout__l { color: var(--status-critical); }
+.m-doc blockquote[data-tone="ok"] .m-callout__l { color: var(--status-positive); }
+
+/* Pictures and files */
+.m-asset { display: block; }
+.m-asset > .m-note { display: block; margin-top: 8px; }
+.m-asset__open { display: block; max-width: 100%; padding: 0; border: 0; border-radius: var(--radius-control); corner-shape: var(--corner); background: none; cursor: zoom-in; }
+.m-asset__open img { max-height: 60vh; width: auto; }
+.m-asset__wait { display: block; height: 200px; border-radius: var(--radius-tile); corner-shape: var(--corner); background: var(--bg-fill); }
+.m-asset audio { display: block; width: 100%; }
+.m-asset__file { min-height: 44px; margin-block: -8px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; text-decoration: underline; text-underline-offset: 4px; text-decoration-color: var(--border-strong); cursor: pointer; }
+.m-doc p:has(> .m-asset ~ .m-asset) { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); align-items: start; gap: 16px; }
+.m-doc p:has(> .m-asset ~ .m-asset) > br { display: none; }
+.m-table .m-asset { min-width: 120px; }
+
+/* A wide table shows a shade on the right until its last column is in sight. */
+.m-table { --under: var(--bg-reading); background: linear-gradient(to left, var(--under) 40%, transparent) right / 48px 100% no-repeat local, linear-gradient(to left, var(--border-hairline), transparent) right / 16px 100% no-repeat scroll; }
+.m-hit .m-table, .m-cards .m-table, blockquote .m-table { --under: var(--bg-canvas); }
+.m-table td, .m-table th { overflow-wrap: break-word; }
+.m-table code { overflow-wrap: anywhere; }
+.m-frame__page { display: block; width: 100%; border: 0; border-radius: var(--radius-tile); corner-shape: var(--corner); background: var(--ref-neutral-0, white); }
+
+/* Blocks that must never push the page sideways */
+.m-doc { min-width: 0; }
+.m-doc pre { max-width: 100%; font: 14px/24px var(--font-mono); overflow-wrap: normal; }
+.m-doc pre code { white-space: pre; }
+.m-doc li { overflow-wrap: anywhere; }
+.m-diagram { overflow-x: auto; padding: 16px; border-radius: var(--radius-tile); corner-shape: var(--corner); background: var(--bg-canvas); }
+.m-diagram svg { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.m-split > div, .m-cards > div { min-width: 0; }
+.m-split .m-table table, .m-cards .m-table table { width: auto; min-width: 100%; }
+.m-steps li[data-s] > .m-note::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-inline-end: 8px; border-radius: 50%; corner-shape: round; background: var(--border-strong); }
+.m-steps li[data-s="done"] > .m-note::before { background: var(--status-positive); }
+.m-steps li[data-s="now"] > .m-note::before { background: var(--fg-primary); }
+.m-steps li[data-s="blocked"] > .m-note::before { background: var(--status-caution); }
+
+/* A question the report asked, when it is not open on the right */
+.m-asked { padding: 12px 16px; border-radius: var(--radius-control); corner-shape: var(--corner); background: var(--bg-canvas); }
+.m-asked + .m-asked { margin-top: 8px; }
+.m-asked > p { font-weight: 500; color: var(--fg-primary); }
+.m-asked ul { margin-top: 4px; }
+
+/* The dialogue */
+.m-over:focus, .m-over:focus-visible { outline: none; box-shadow: none; }
+.m-work__head > .m-iconbtn:first-child { margin-inline-start: -12px; }
+.m-headline { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; margin: 8px 0 16px; text-wrap: wrap; }
+.m-headline > .m-av { margin-inline-end: 8px; vertical-align: -5px; } .m-headline > .m-note { margin-inline-start: 8px; font-weight: 400; letter-spacing: 0; white-space: nowrap; }
+.m-headline--all { display: block; }
+:is(.m-work__doc, .m-turn) > div:not(.m-work__head, .m-by, .m-anchor) ~ .m-headline { margin-top: 24px; }
+.m-by .m-link { min-height: 32px; min-width: 44px; justify-content: center; }
+.m-cut > p { overflow: hidden; } .m-cut > .m-cut--1, .m-cut > .m-cut--3 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; } .m-cut > .m-cut--1 { -webkit-line-clamp: 1; }
+.m-cut { display: flex; align-items: flex-end; gap: 8px; } .m-cut > p { flex: 1; min-width: 0; } .m-cut .m-link::after { content: ""; position: absolute; inset: -8px 0; } .m-cut .m-link { position: relative; flex: none; min-height: 28px; margin-block: -4px; font-size: 13px; justify-content: flex-end; }
+:is(.m-work__doc, .m-turn) > .m-fail { margin-top: 16px; }
+.m-work__title { min-width: 0; }
+.m-work__title .m-val { max-width: 100%; margin-inline: 0; font-weight: 500; }
+.m-work__doc:has(> .m-frame, > .m-turn > .m-frame) { max-width: 1200px; }
+.m-done { width: 100%; max-width: 880px; margin: 0 auto; padding: 24px 32px 48px; overflow: auto; }
+.m-done .m-section__h .m-rowtitle { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* The bar of an item stays in sight, so 返回 and the questions are never a scroll away. */
+.m-work__doc > .m-work__head { position: sticky; top: 0; z-index: 5; margin-top: -16px; padding-block: 0; background: var(--bg-reading); }
+.m-work__doc:has(> .m-work__head) .m-sec { scroll-margin-top: 48px; }
+.m-work__doc:has(> .m-work__head) .m-anchor { scroll-margin-top: 44px; }
+.m-work__head > .s-btn { flex: none; margin-inline-start: auto; } .m-work__head > .m-pager + .s-btn { margin-inline-start: 0; }
+.m-pager .m-val { margin-inline: 0; }
+.m-over { grid-template-rows: auto minmax(0, 1fr); } .m-over__bar { height: 48px; }
+/* A report page: 返回, the title and the way to its item in one line. */
+.m-work__head--title { align-items: flex-start; } .m-work__head--title .m-headline { flex: 1; min-width: 0; margin: 8px 0; } .m-work__head--title .m-link { flex: none; }
+.m-work__doc:has(> .m-work__head--title) .m-sec { scroll-margin-top: 76px; }
+/* A title with an icon at the end of its line. */
+.m-titled { display: flex; align-items: flex-start; gap: 8px; } .m-titled > :first-child { flex: 1; min-width: 0; }
+:is(.m-work__doc, .m-turn) > div:not(.m-work__head, .m-by, .m-anchor) ~ .m-titled > .m-headline { margin-top: 24px; }
+.m-newtab { margin-inline-end: -12px; color: var(--fg-secondary); } .m-newtab:hover { color: var(--fg-primary); } .m-newtab svg { width: 18px; height: 18px; }
+:is(.m-work__doc, .m-turn) > div:not(.m-work__head, .m-by, .m-anchor) ~ .m-titled > .m-headline ~ .m-desk-only > .m-newtab { margin-top: 16px; }
+/* 目录: stays in sight while the report is read, under the bar of an item. */
+.m-toc { position: sticky; top: 0; z-index: 4; margin-bottom: 8px; background: var(--bg-reading); } .m-toc .m-val { color: var(--fg-secondary); font-size: 13px; }
+.m-work__doc:has(> .m-work__head) .m-toc { top: 44px; } .m-work__doc:has(.m-toc:not(.m-toc--bar)) .m-sec { scroll-margin-top: 48px; } .m-work__doc:has(> .m-work__head):has(.m-toc:not(.m-toc--bar)) .m-sec { scroll-margin-top: 92px; }
+.m-toc.m-toc--bar { position: static; flex: none; margin: 0 8px; }
+/* 概览 */
+.m-overview { margin-top: 16px; } .m-overview .m-kv dd { min-width: 0; } .m-kv .m-val { min-height: 48px; max-width: 100%; margin-block: -12px; } .m-overview .m-kv .m-pill { min-height: 44px; margin-block: -12px; margin-inline-start: -8px; padding: 0 8px; }
+.m-menu__item[aria-selected="true"] .m-menu__sub { font-weight: 400; }
+/* 概览: its buttons stay at the bottom edge while the text scrolls. */
+.m-sheet:has(.m-overview) .m-sheet__foot { position: sticky; bottom: -24px; z-index: 1; margin: 16px -24px -24px; padding: 12px 24px 16px; background: var(--bg-surface); box-shadow: 0 -1px 0 var(--border-hairline); }
+
+/* Several questions of one report, one under the other */
+.m-slot { scroll-margin-top: 4px; }
+.m-slot + .m-slot, .m-all + .m-slot { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-hairline); }
+.m-slot:has(> .m-settled, .m-ask > .m-settled) + .m-slot:has(> .m-settled, .m-ask > .m-settled) { margin-top: 0; padding-top: 0; }
+.m-all { display: flex; align-items: center; gap: 12px; min-height: 44px; } .m-all .s-btn { gap: 8px; } .m-all .s-btn svg { width: 14px; height: 14px; fill: currentColor; flex: none; }
+.m-ask__h { display: flex; align-items: flex-start; gap: 8px; min-height: 36px; } .m-ask__h h2 { flex: 1; min-width: 0; padding-block: 8px; font-size: 15px; line-height: 20px; font-weight: 500; overflow-wrap: anywhere; }
+.m-ask__tools { display: flex; align-items: center; gap: 8px; flex: none; margin-inline-end: -8px; }
+/* Drawn at 36, but the finger gets 44. */
+.m-ask__tools .m-iconbtn { position: relative; width: 36px; height: 36px; color: var(--fg-secondary); } .m-ask__tools .m-iconbtn::after { content: ""; position: absolute; inset: -4px; } .m-ask__tools svg { width: 18px; height: 18px; }
+.m-lock { display: inline-grid; place-items: center; width: 36px; height: 36px; color: var(--fg-secondary); }
+.m-ask > .m-note { margin-top: -4px; }
+.m-ask > .m-link { min-height: 32px; font-size: 13px; }
+/* Options that fit share a line; a long one takes its own. */
+.m-opts { display: flex; flex-wrap: wrap; gap: 8px; }
+.m-opt { flex: 1 1 auto; width: auto; max-width: 100%; font-size: 15px; } .m-opt__t { min-width: 0; overflow-wrap: anywhere; }
+.m-opts--cut .m-opt__t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.m-opt__rec { display: inline-grid; flex: none; } .m-opt__rec svg { width: 14px; height: 14px; fill: currentColor; }
+.m-opt__on { width: 18px; height: 18px; flex: none; margin-inline-start: auto; } .m-opt__on + .m-kbd { margin-inline-start: 0; }
+.m-settled { display: flex; align-items: center; gap: 8px; width: calc(100% + 16px); min-height: 44px; margin-inline: -8px; padding: 0 8px; border: 0; border-radius: var(--radius-chip); corner-shape: var(--corner); background: none; color: inherit; font-size: 15px; line-height: 20px; text-align: start; }
+button.m-settled { cursor: pointer; } button.m-settled:hover { background: var(--bg-fill); }
+.m-settled > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .m-settled__q { flex: 0 1 auto; min-width: 42%; max-width: 50%; color: var(--fg-secondary); } .m-settled__a { flex: 1 1 0; min-width: 0; }
+.m-settled--row { display: flex; align-items: center; } .m-settled--row > .m-settled { flex: 1; min-width: 0; } .m-settled--row > .m-link { flex: none; justify-content: flex-end; } .m-settled .m-link { flex: none; justify-content: flex-end; }
+/* A menu line is one line; who it belongs to is never cut away. */
+.m-menu__b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .m-menu__end { flex: none; max-width: 104px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-menu:has(.m-menu__end) { width: min(440px, calc(100vw - 32px)); max-width: none; }
+
+/* What stands below the text on a phone, as one line. Only there. */
+.m-oneline { display: none; }
+.m-work__side[data-folded] > .m-oneline > svg:last-child { transform: rotate(180deg); }
+/* The bar gives its room to the title: what does not fit is in 更多. */
+.m-work__main { container: talk / inline-size; }
+.m-work__head > h2 { flex: 0 1 auto; min-width: 0; }
+@container talk (max-width: 640px) { .m-quick > .m-iconbtn:nth-last-child(n + 3) { display: none; } }
+@container talk (max-width: 480px) { .m-quick > .m-iconbtn:not(:last-child) { display: none; } }
+/* The error as it came */
+.m-raw { margin-top: 4px; color: var(--fg-secondary); font-size: 13px; line-height: 20px; } .m-raw > summary { display: inline-flex; align-items: center; min-height: 44px; cursor: pointer; } .m-raw > p { overflow-wrap: anywhere; }
+/* The files of a message, by name */
+.m-sentfiles { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .m-sentfiles > li { max-width: 100%; min-width: 0; }
+.m-sentfile { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: var(--radius-control); corner-shape: var(--corner); background: var(--bg-fill); color: inherit; font: inherit; font-size: 15px; } button.m-sentfile { cursor: pointer; } button.m-sentfile:hover { background: var(--bg-fill-hover); }
+.m-sentfile > svg { width: 16px; height: 16px; flex: none; } .m-sentfile > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .m-sentfile > .m-note { flex: none; }
+/* Nothing more can be said */
+.m-dock--over { padding-block: 16px; text-align: center; } .m-dock__left { color: var(--fg-primary); white-space: pre-wrap; user-select: text; }
+.m-slot > .m-fail { margin-top: 8px; background: var(--bg-fill); }
+
+/* A toast never covers the box you type in, or the options on a phone. */
+body:has(.m-dock) .m-toast { bottom: 72px; }
+
+@media (max-width: 760px) {
+  .m-headline { -webkit-line-clamp: 2; font-size: 17px; line-height: 24px; margin-top: 4px; }
+  .m-sheet:has(.m-overview) .m-sheet__foot { bottom: calc(-16px - env(safe-area-inset-bottom)); margin: 12px -16px calc(-16px - env(safe-area-inset-bottom)); padding: 8px 16px calc(12px + env(safe-area-inset-bottom)); }
+  .m-work__side { padding: 8px var(--gutter); max-height: calc(45dvh / var(--app-font-scale, 1)); }
+  .m-work__side:has(> .m-oneline) { padding-top: 0; } .m-work__side[data-folded] { padding-bottom: 0; } .m-work__side[data-folded] > :not(.m-oneline) { display: none; }
+  .m-oneline { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; width: calc(100% + 2 * var(--gutter)); min-height: 44px; margin-inline: calc(-1 * var(--gutter)); padding: 0 var(--gutter); border: 0; background: var(--bg-reading); color: var(--fg-secondary); font: inherit; font-size: 15px; text-align: start; cursor: pointer; }
+  .m-oneline > svg { width: 18px; height: 18px; flex: none; } .m-oneline > .m-num { flex: none; font-weight: 500; color: var(--status-caution); } .m-oneline > .m-clamp1 { flex: 1; min-width: 0; color: var(--fg-primary); }
+  body:has(.m-work__side) .m-toast { top: 48px; bottom: auto; }
+  body:has(.m-bar):has(.m-work__side) .m-toast { top: 104px; }
+  .m-steps li { grid-template-columns: 88px minmax(0, 1fr); gap: 12px; }
+  .m-bars li { grid-template-columns: minmax(72px, 34%) minmax(0, 1fr); gap: 12px; }
+  .m-bars li > span:last-child { min-width: 0; } .m-bars i { flex-shrink: 1; }
+  .m-diagram svg { min-width: 640px; }
+  .m-table table { width: max-content; min-width: 100%; } .m-table td { max-width: 240px; }
+  .m-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .m-doc p:has(> .m-asset ~ .m-asset) { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+  .m-done { padding: 16px var(--gutter) 40px; }
+}
+/* What is decided here waits: the item it goes to stands still. */
+.m-heldnote { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; } .m-heldnote > .m-note { flex: 1 1 auto; min-width: 0; margin: 0; } .m-heldnote > button { flex: none; }
+/* None of the options: the last one opens a box in its own place. */
+.m-opt--own { color: var(--fg-secondary); } .m-opt--own[aria-pressed="true"] { color: inherit; }
+.m-sayown { flex: 1 0 100%; display: flex; align-items: flex-end; gap: 8px; min-width: 0; padding: 4px 4px 4px 12px; border-radius: var(--radius-control); corner-shape: var(--corner); background: var(--bg-fill); }
+.m-sayown > textarea { flex: 1; min-width: 0; max-height: 200px; padding: 8px 0; border: 0; background: none; color: inherit; font: inherit; font-size: 15px; line-height: 20px; resize: none; field-sizing: content; outline: none; } .m-sayown > textarea:focus-visible { outline: none; box-shadow: none; } .m-sayown:focus-within { box-shadow: inset 0 0 0 1px var(--fg-secondary); } .m-sayown > button { flex: none; } .m-sayown > .m-note { flex: 1 0 100%; padding-bottom: 4px; } .m-sayown:has(> .m-note) { flex-wrap: wrap; } .m-sayown > .m-sayown__over { color: var(--status-critical); }
+@media (max-width: 760px) { .m-sayown > textarea { font-size: 16px; } }

@@ -7,6 +7,7 @@ import { z } from 'zod'
 import type { Store, StoredReport, StoredReportAsset, StoredReportShare } from '../../store'
 import type { HandoffService } from '../../handoff/handoffService'
 import type { WebAppEnv } from '../middleware/auth'
+import { readInstanceFlags } from '../../v2/kernel/flags'
 import {
     saveReportPublicBaseUrlSetting,
     type ReportPublicBaseUrlSettings
@@ -202,12 +203,15 @@ function toApiReport(
 ) {
     const mappedShares = shares.map((share) => toApiShare(share, requestUrl, publicBaseUrl))
     const activeShare = mappedShares.find((share) => share.active)
+    // MATEMIND_PUBLIC_SHARES_DISABLED=1: /share/** answers 404 to anyone not logged in, so there is no public address to give.
+    const sharesOff = readInstanceFlags().publicSharesDisabled
 
     return {
         ...report,
         hasPage: hasPage ?? false,
         reportUrl: toAbsoluteUrl(requestUrl, `/api/reports/${encodeURIComponent(report.id)}`, publicBaseUrl),
-        publicShareUrl: activeShare?.shareUrl ?? null,
+        publicShareUrl: sharesOff ? null : activeShare?.shareUrl ?? null,
+        ...(sharesOff ? { publicShares: 'disabled' as const } : {}),
         assets: assets.map((asset) => toApiAsset(report, asset, requestUrl, publicBaseUrl)),
         shares: mappedShares
     }
@@ -553,7 +557,8 @@ export function createReportsRoutes(options: {
             createdBy: parsed.data.createdBy ?? `user:${c.get('userId')}`
         })
 
-        return c.json({ share: toApiShare(share, c.req.url, resolvePublicBaseUrl()) }, 201)
+        // A share still opens for a logged-in reader (privateShares); the flag tells tools that no public address exists.
+        return c.json({ share: toApiShare(share, c.req.url, resolvePublicBaseUrl()), ...(readInstanceFlags().publicSharesDisabled ? { publicShares: 'disabled' } : {}) }, 201)
     })
 
     app.delete('/reports/:id/shares/:shareId', (c) => {

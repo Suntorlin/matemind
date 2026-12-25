@@ -89,7 +89,7 @@ describe('public report markdown rendering', () => {
         closeStore(store)
     })
 
-    it('renders Assets section for text and binary assets', async () => {
+    it('leaves out uploads the text does not use (no attachments list)', async () => {
         const store = new Store(':memory:')
 
         const report = store.reports.createReport({
@@ -128,11 +128,10 @@ describe('public report markdown rendering', () => {
         const html = await response.text()
 
         expect(response.status).toBe(200)
-        expect(html).toContain('<h2>附件</h2>')
-        expect(html).toContain('Release Notes')
-        expect(html).toContain('/view')
-        expect(html).toContain('ZIP')
-        expect(html).toContain('下载')
+        // No attachments list: uploads the text does not use stay off the page.
+        expect(html).not.toContain('<h2>附件</h2>')
+        expect(html).not.toContain('Release Notes')
+        expect(html).not.toContain('bundle.zip')
 
         closeStore(store)
     })
@@ -157,6 +156,7 @@ describe('public report markdown rendering', () => {
             mimeType: 'text/plain',
             size: 11
         })
+        store.reports.updateReport({ id: report.id, namespace: 'default', markdown: `See [notes](asset://${asset.id})` })
 
         const storageRoot = join(tmpdir(), `matemind-report-test-${Date.now()}`)
         await mkdir(join(storageRoot, report.id), { recursive: true })
@@ -209,14 +209,14 @@ describe('public report inline media', () => {
 
         const app = createPublicReportsRoutes({ store, reportsStorageDir: '/tmp' })
         const html = await (await app.request(`http://localhost/share/r/${share.token}`)).text()
-        const [body, assetsList = ''] = html.split('<h2>附件</h2>')
+        const body = html
 
         expect(body).toContain(`<video controls playsinline preload="metadata" src="/share/r/${share.token}/assets/${video.id}"></video><figcaption>Demo run</figcaption>`)
         expect(body).toContain(`<audio controls preload="metadata" src="/share/r/${share.token}/assets/${audio.id}"></audio>`)
-        expect(body).toContain(`<img src="/share/r/${share.token}/assets/${shot.id}"`)
-        expect(body).toContain(`<a href="/share/r/${share.token}/assets/${pdf.id}" target="_blank" rel="noreferrer">Spec</a>`)
-        expect(assetsList).toContain(unused.id)
-        for (const used of [video, audio, shot, pdf]) expect(assetsList).not.toContain(used.id)
+        expect(body).toContain(`<img loading="lazy" decoding="async" src="/share/r/${share.token}/assets/${shot.id}"`)
+        expect(body).toContain(`<a href="/share/r/${share.token}/assets/${pdf.id}" target="_blank" rel="noreferrer">Spec</a> <a class="dl" href="/share/r/${share.token}/assets/${pdf.id}?download=1" download>下载</a>`)
+        expect(body).not.toContain('<h2>附件</h2>')
+        expect(body).not.toContain(unused.id)
 
         closeStore(store)
     })
@@ -228,6 +228,7 @@ describe('public report inline media', () => {
         const asset = store.reports.createAsset({
             reportId: report.id, namespace: 'default', fileName: 'demo.mp4', storageKey: 'demo.mp4', mimeType: 'video/mp4', size: 10
         })
+        store.reports.updateReport({ id: report.id, namespace: 'default', markdown: `![demo](asset://${asset.id})` })
         const storageRoot = join(tmpdir(), `matemind-report-range-${Date.now()}`)
         await mkdir(join(storageRoot, report.id), { recursive: true })
         await writeFile(join(storageRoot, report.id, asset.storageKey), '0123456789', 'utf8')
@@ -286,6 +287,8 @@ describe('public report page', () => {
         // sideways wheel / touch moves so the browser does not turn them into Back.
         expect(inApp).toContain('matemind-report-touch')
         expect(inApp).toContain('e.preventDefault();toApp({type:\'matemind-report-wheel\'')
+        // A vertical scroll the frame keeps is reported too, so the app judges the whole stream (no flip from its sideways tail).
+        expect(inApp).toContain('matemind-report-scroll')
         expect(inApp.indexOf('matemind-report-height')).toBeLessThan(inApp.indexOf('</body>'))
 
         const alone = await (await app.request(`/share/r/${share.token}`)).text()
@@ -319,7 +322,7 @@ describe('public report design', () => {
         const html = await (await app.request(`http://localhost/share/r/${share.token}`)).text()
         expect(html).not.toContain('<h1>Design Report</h1>')
         expect(html).toContain('<span class="pill ok">done</span>')
-        expect(html).toContain('<figure class="inline-media"><img src="https://example.com/a.png" alt="首页截图"><figcaption>首页截图</figcaption></figure>')
+        expect(html).toContain('<figure class="inline-media"><img loading="lazy" decoding="async" src="https://example.com/a.png" alt="首页截图"><figcaption>首页截图</figcaption></figure>')
         expect(html).toContain('<div class="dec" data-dec="H 级：维持不能加入，还是允许加入？">')
         expect(html).toContain('<button class="seg rec" type="button" data-opt="维持不能加入">维持不能加入（推荐）</button>')
         expect(html).toContain('<button class="seg" type="button" data-opt="允许加入但强提醒">')
@@ -384,7 +387,7 @@ describe('report layout blocks', () => {
 
         expect(html).toContain('<div class="tile key"><div class="tv">265</div><div class="tk">整页 HTML</div><div class="tn">37%</div></div>')
         expect(html).toContain('<div class="callout warn"><div class="cl">风险</div><p>旧报告不变。</p>')
-        expect(html).toContain('<div class="gallery"><figure class="inline-media"><img src="https://example.com/a.png"')
+        expect(html).toContain('<div class="gallery"><figure class="inline-media"><img loading="lazy" decoding="async" src="https://example.com/a.png"')
         expect(html).toContain('<div class="split media"><div class="col m">')
         expect(html).toContain('<div class="card rec"><h3>甲（推荐）</h3>')
         expect(html).toContain('<details class="fold"><summary>日志</summary><div class="fold-body"><pre><code>log line')
@@ -452,5 +455,79 @@ describe('reply page safety', () => {
         const big = await app.request('/share/r/_kit/render', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Length': String(600 * 1024) }, body: JSON.stringify({ markdown: 'x'.repeat(600 * 1024) }) })
         expect(big.status).toBe(413)
         closeStore(store)
+    })
+})
+
+describe('public share serves only the assets the current text uses', () => {
+    async function setup() {
+        const store = new Store(':memory:')
+        const report = store.reports.createReport({ namespace: 'default', title: 'Takedown Report', markdown: '' })
+        const share = store.reports.createShare({ reportId: report.id, namespace: 'default' })
+        const make = (fileName: string, mimeType: string) =>
+            store.reports.createAsset({ reportId: report.id, namespace: 'default', fileName, storageKey: fileName, mimeType, size: 4 })
+        const clip = make('clip.mp4', 'video/mp4')
+        const kept = make('kept.png', 'image/png')
+        const notes = make('notes.md', 'text/markdown')
+        const linked = make('linked.png', 'image/png')
+        const storageRoot = join(tmpdir(), `matemind-report-takedown-${Date.now()}-${Math.random()}`)
+        await mkdir(join(storageRoot, report.id), { recursive: true })
+        for (const a of [clip, kept, linked]) await writeFile(join(storageRoot, report.id, a.storageKey), 'data', 'utf8')
+        await writeFile(join(storageRoot, report.id, notes.storageKey), `![linked](asset://${linked.id})`, 'utf8')
+        const app = createPublicReportsRoutes({ store, reportsStorageDir: storageRoot })
+        const get = async (assetId: string, token = share.token) => (await app.request(`http://localhost/share/r/${token}/assets/${assetId}`)).status
+        const view = async (assetId: string) => (await app.request(`http://localhost/share/r/${share.token}/assets/${assetId}/view`)).status
+        return { store, report, share, clip, kept, notes, linked, app, get, view }
+    }
+
+    it('① an asset the text uses answers 200 (markdown, a pasted share link, a markdown asset one level down)', async () => {
+        const t = await setup()
+        t.store.reports.updateReport({
+            id: t.report.id,
+            namespace: 'default',
+            markdown: `![clip](asset://${t.clip.id})\n\n![kept](https://example.com/share/r/old-token/assets/${t.kept.id})\n\n[notes](asset://${t.notes.id})`
+        })
+        expect(await t.get(t.clip.id)).toBe(200)
+        expect(await t.get(t.kept.id)).toBe(200)
+        expect(await t.view(t.notes.id)).toBe(200)
+        expect(await t.get(t.linked.id)).toBe(200)
+        const res = await t.app.request(`http://localhost/share/r/${t.share.token}/assets/${t.clip.id}`)
+        expect(res.headers.get('cache-control')).toBe('private, max-age=300')
+        closeStore(t.store)
+    })
+
+    it('② an asset the text no longer uses answers 404 at the same share link, right after the update', async () => {
+        const t = await setup()
+        t.store.reports.updateReport({ id: t.report.id, namespace: 'default', markdown: `![clip](asset://${t.clip.id})\n\n![kept](asset://${t.kept.id})` })
+        expect(await t.get(t.clip.id)).toBe(200)
+        // The clip is taken down: same link, same id.
+        t.store.reports.updateReport({ id: t.report.id, namespace: 'default', markdown: `![kept](asset://${t.kept.id})` })
+        expect(await t.get(t.clip.id)).toBe(404)
+        expect(await (await t.app.request(`http://localhost/share/r/${t.share.token}/assets/${t.clip.id}`, { headers: { Range: 'bytes=0-0' } })).status).toBe(404)
+        expect(await t.get(t.kept.id)).toBe(200)
+        // A new share link of the same report does not bring it back.
+        const fresh = t.store.reports.createShare({ reportId: t.report.id, namespace: 'default' })
+        expect(await t.get(t.clip.id, fresh.token)).toBe(404)
+        // Never used at all: 404 too, and the markdown text asset viewer follows the same rule.
+        expect(await t.get(t.linked.id)).toBe(404)
+        expect(await t.view(t.notes.id)).toBe(404)
+        closeStore(t.store)
+    })
+
+    it('a full page counts as the text', async () => {
+        const t = await setup()
+        t.store.reports.setPage(t.report.id, 'default', `<img src="/share/r/${t.share.token}/assets/${t.kept.id}">`)
+        expect(await t.get(t.kept.id)).toBe(200)
+        expect(await t.get(t.clip.id)).toBe(404)
+        closeStore(t.store)
+    })
+
+    it('③ a revoked share answers 404 even for an asset the text uses', async () => {
+        const t = await setup()
+        t.store.reports.updateReport({ id: t.report.id, namespace: 'default', markdown: `![kept](asset://${t.kept.id})` })
+        expect(await t.get(t.kept.id)).toBe(200)
+        t.store.reports.revokeShareByNamespace(t.report.id, t.share.id, 'default')
+        expect(await t.get(t.kept.id)).toBe(404)
+        expect((await t.app.request(`http://localhost/share/r/${t.share.token}`)).status).toBe(404)
+        closeStore(t.store)
     })
 })

@@ -4,6 +4,7 @@ import type { HighlighterCore, LanguageInput } from 'shiki/core'
 import { useState, useEffect, useMemo, type ReactNode } from 'react'
 import { toJsxRuntime } from 'hast-util-to-jsx-runtime'
 import { jsx, jsxs, Fragment } from 'react/jsx-runtime'
+import { langAlias } from '@/lib/langAlias'
 
 // Lazy per-language loaders so opening a chat never fires 30+ grammar downloads up front.
 const LANG_LOADERS: Record<string, () => Promise<{ default: LanguageInput }>> = {
@@ -54,33 +55,6 @@ export const SHIKI_THEMES = {
     light: 'github-light',
     dark: 'github-dark',
 } as const
-
-// Alias common code fence language names to canonical names
-export const langAlias: Record<string, string> = {
-    sh: 'shellscript',
-    bash: 'shellscript',
-    zsh: 'shellscript',
-    shell: 'shellscript',
-    ps1: 'powershell',
-    js: 'javascript',
-    ts: 'typescript',
-    mjs: 'javascript',
-    cjs: 'javascript',
-    mts: 'typescript',
-    cts: 'typescript',
-    yml: 'yaml',
-    md: 'markdown',
-    htm: 'html',
-    pgsql: 'sql',
-    mysql: 'sql',
-    postgres: 'sql',
-    gql: 'graphql',
-    py: 'python',
-    rs: 'rust',
-    kt: 'kotlin',
-    cs: 'csharp',
-    makefile: 'make',
-}
 
 // Singleton highlighter instance (created lazily on first code block render)
 let highlighterPromise: Promise<HighlighterCore> | null = null

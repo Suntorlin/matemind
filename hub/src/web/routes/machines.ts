@@ -16,7 +16,7 @@ const spawnBodySchema = z.object({
     directory: z.string().min(1),
     agent: z.enum(['claude', 'codex', 'cursor', 'gemini', 'opencode']).optional(),
     model: z.string().optional(),
-    thinkEffort: z.enum(['auto', 'low', 'medium', 'high', 'max', 'xhigh']).optional(),
+    thinkEffort: z.enum(['auto', 'low', 'medium', 'high', 'max', 'xhigh', 'ultra', 'persistent']).optional(),
     serviceTier: z.enum(['fast', 'flex']).optional(),
     yolo: z.boolean().optional(),
     sessionType: z.enum(['simple', 'worktree']).optional(),
@@ -95,7 +95,7 @@ export function createMachinesRoutes(getSyncEngine: () => SyncEngine | null): Ho
                 }
             }
             return c.json({ ...data, usage })
-        } catch { return c.json({ error: '账号管理不可用：请确认隔离 Runner 已启动并支持此功能' }, 503) }
+        } catch { return c.json({ error: '没读到这台机器的账号。过一会再试，还不行就更新那台机器上的程序' }, 503) }
     })
     for (const operation of ['save', 'check'] as const) {
         app.post(`/machines/:id/claude-accounts/${operation}`, async c => {
@@ -218,8 +218,8 @@ export function createMachinesRoutes(getSyncEngine: () => SyncEngine | null): Ho
             return c.json({ error: previewUrl.error }, 400)
         }
 
-        if (parsed.data.agent === 'claude' && parsed.data.thinkEffort === 'xhigh') {
-            return c.json({ error: 'Claude thinkEffort does not support xhigh (expected low/medium/high)' }, 400)
+        if (parsed.data.agent === 'claude' && (parsed.data.thinkEffort === 'xhigh' || parsed.data.thinkEffort === 'ultra' || parsed.data.thinkEffort === 'persistent')) {
+            return c.json({ error: `Claude thinkEffort does not support ${parsed.data.thinkEffort} (expected low/medium/high/max)` }, 400)
         }
 
         const result = await engine.spawnSession(

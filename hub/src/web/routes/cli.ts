@@ -5,6 +5,7 @@ import { configuration } from '../../configuration'
 import { constantTimeEquals } from '../../utils/crypto'
 import { parseAccessToken } from '../../utils/accessToken'
 import type { Machine, Session, SyncEngine } from '../../sync/syncEngine'
+import type { McpRouter } from '../../v2/api/mcp'
 
 const bearerSchema = z.string().regex(/^Bearer\s+(.+)$/i)
 
@@ -62,7 +63,7 @@ function resolveMachineForNamespace(
     return { ok: false, status: 404, error: 'Machine not found' }
 }
 
-export function createCliRoutes(getSyncEngine: () => SyncEngine | null): Hono<CliEnv> {
+export function createCliRoutes(getSyncEngine: () => SyncEngine | null, v2Mcp?: McpRouter): Hono<CliEnv> {
     const app = new Hono<CliEnv>()
 
     app.use('*', async (c, next) => {
@@ -89,6 +90,9 @@ export function createCliRoutes(getSyncEngine: () => SyncEngine | null): Hono<Cl
         c.set('namespace', parsedToken.namespace)
         return await next()
     })
+
+    // v2 MCP tools (POST /cli/v2/mcp/:tool), after CLI bearer auth.
+    v2Mcp?.mount(app)
 
     app.post('/sessions', async (c) => {
         const engine = getSyncEngine()

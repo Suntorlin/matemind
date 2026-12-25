@@ -1,0 +1,399 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { onlineManager } from '@tanstack/react-query'
+import { createMockSource } from '../api/mock'
+import { SourceError, type DataSource } from '../api/source'
+import type { DispatchInput, Turn } from '../api/model'
+import { Work, returnDraft } from '../kit'
+import { PageFrame, fileName } from '../kit/parts/read'
+import { calm } from '../testing/calm'
+import { renderAt, renderPage } from '../testing/renderPage'
+
+const base = createMockSource({ latency: 0 })
+const box = () => screen.findByLabelText<HTMLTextAreaElement>(/^接着说/)
+const say = async (text: string) => { const b = await box(); fireEvent.change(b, { target: { value: text } }); fireEvent.keyDown(b, { key: 'Enter' }) }
+const click = (el: HTMLElement) => { calm(); fireEvent.click(el) }
+const me = (id: string, text: string, more: object = {}): Turn => ({ id, role: 'me', text, ...more })
+const him = (id: string, text: string, more: object = {}): Turn => ({ id, role: 'agent', employeeId: 'hq', when: '', text, blocks: [], memories: 0, ...more })
+const talk = (turns: Turn[], more: object = {}): Partial<DataSource> => ({ conversation: async (id) => ({ ...(await base.conversation(id)), turns, ...more }) })
+/** The query client hears of the network only while a page is up, so it is told as well. */
+const net = (on: boolean) => { onlineManager.setOnline(on); vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(on); act(() => { window.dispatchEvent(new Event(on ? 'online' : 'offline')) }) }
+
+beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn()
+    window.matchMedia ??= vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }) as never
+})
+afterEach(() => { cleanup(); localStorage.clear(); net(true); vi.restoreAllMocks(); sessionStorage.clear() })
+
+describe('the words of the user', () => {
+    it('撤回 with words in the box keeps both, the ones that come back first', async () => {
+        renderAt('/items/i-x', { ...talk([me('q9', '第一段', { waiting: true })]), takeBackMessage: async () => {} })
+        fireEvent.change(await box(), { target: { value: '后来写的' } })
+        click(screen.getByRole('button', { name: '撤回' }))
+        await waitFor(async () => expect((await box()).value).toBe('第一段\n后来写的'))
+        expect(localStorage.getItem('matemind.draft.item:c-qh') ?? localStorage.getItem('matemind.draft.item:i-x')).toBe('第一段\n后来写的')
+    })
+    it('the same words come back once', () => {
+        returnDraft('k', '一'); returnDraft('k', '一')
+        expect(localStorage.getItem('matemind.draft.k')).toBe('一')
+    })
+    it('said without a network, twice: both stay on the page, live through a reload, and go out once from any page', async () => {
+        const reply = vi.fn(async (..._: unknown[]) => {})
+        renderAt('/items/i-x', { reply })
+        await box(); net(false)
+        await say('断网一'); await say('断网二')
+        expect(await screen.findByText('没有网络。存着 2 条，连上就发。')).toBeInTheDocument()
+        expect(screen.getByText('4 / 4')).toBeInTheDocument()
+        expect((await box()).value).toBe('')
+        cleanup()
+        expect(reply).not.toHaveBeenCalled()
+        net(true)
+        renderAt('/staff', { reply })
+        await screen.findByText('先存着的 2 条发出去了')
+        expect(reply.mock.calls.map((c) => c[1])).toEqual(['断网一', '断网二'])
+        expect(new Set(reply.mock.calls.map((c) => c[3])).size).toBe(2)
+    })
+    it('kept words can be taken back into the box', async () => {
+        renderAt('/items/i-x')
+        await box(); net(false)
+        await say('先别发')
+        click(await screen.findByRole('button', { name: '撤回' }))
+        await waitFor(async () => expect((await box()).value).toBe('先别发'))
+        expect(localStorage.getItem('matemind.outbox')).toBeNull()
+        net(true)
+    })
+    it('a page that closes while the words are on their way sends them again with the same id', async () => {
+        const first = vi.fn((..._: unknown[]) => new Promise<void>(() => {}))
+        renderAt('/items/i-x', { reply: first })
+        await say('正在发')
+        await waitFor(() => expect(first).toHaveBeenCalled())
+        const id = first.mock.calls[0]![3]
+        expect(JSON.parse(localStorage.getItem('matemind.outbox')!)[0]).toMatchObject({ id, text: '正在发' })
+    })
+})
+
+describe('words said while he works on the ones before', () => {
+    const busy = { id: 'thinking', role: 'agent', employeeId: 'hq', when: '', text: '', blocks: [], memories: 0, thinking: true, work: { since: Date.now() - 35_000, until: null, steps: [{ at: 1, tool: 'WebSearch', about: '夏日短片', done: false }] } } as Turn
+    it('the first goes on in sight, the second says that it waits its turn, and leads there', async () => {
+        renderAt('/items/i-x', { ...talk([me('a', '改成两分钟'), busy, me('b', '还需要一个连载', { waiting: true })]), takeBackMessage: async () => {} })
+        expect(await screen.findByText('还需要一个连载')).toBeInTheDocument()
+        expect(screen.getByText(/排着队，他做完上一句就看/)).toBeInTheDocument(); expect(screen.getByRole('button', { name: '撤回' })).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: '看他正在做的那句' })).toHaveTextContent(/上一句在做，已经 3\d 秒/)
+        click(screen.getByRole('button', { name: '看他正在做的那句' }))
+        expect(await screen.findByText('改成两分钟')).toBeInTheDocument()
+        expect(screen.getByText(/在做，已经/)).toBeInTheDocument(); expect(screen.getByText('在搜「夏日短片」')).toBeInTheDocument()
+        expect(screen.queryByText(/还没答/)).toBeNull(); expect(screen.getByRole('button', { name: '停下' })).toBeInTheDocument()
+    })
+    it('a third one counts what is in front of it', async () => {
+        renderAt('/items/i-x', talk([me('a', '一'), busy, me('b', '二', { waiting: true }), me('c', '三', { waiting: true })]))
+        expect(await screen.findByText(/排着队，前面还有 2 句/)).toBeInTheDocument()
+    })
+})
+
+describe('a long dialogue', () => {
+    it('reads the older part by itself, counts all, and stays on the page the user is on', async () => {
+        let more = true
+        const old = [me('a', '最早的一问'), him('a1', '答一')], late = [me('b', '第二问'), him('b1', '答二'), me('c', '第三问'), him('c1', '答三')]
+        let open!: () => void
+        const gate = new Promise<void>((r) => { open = r })
+        renderAt('/items/i-x', { conversation: async (id) => ({ ...(await base.conversation(id)), turns: more ? late : [...old, ...late], earlier: more || undefined }), earlier: async () => { await gate; more = false } })
+        expect(await screen.findByText('2 / 2+')).toBeInTheDocument()
+        await act(async () => {})
+        fireEvent.keyDown(document.body, { key: 'ArrowLeft' })
+        await screen.findByText('第二问')
+        await act(async () => { open() })
+        expect(await screen.findByText('2 / 3')).toBeInTheDocument()
+        expect(screen.getByText('第二问')).toBeInTheDocument()
+        fireEvent.keyDown(document.body, { key: 'ArrowLeft' })
+        expect(await screen.findByText('最早的一问')).toBeInTheDocument()
+    })
+})
+
+describe('several answers to one question', () => {
+    it('says how many came before the last one, in words, and which model answered', async () => {
+        renderAt('/items/i-x', talk([me('q', '你是什么模型？'), him('a', '我看一下'), him('b', '我是主管', { work: { since: 0, until: 19_000, steps: [], model: 'gpt-6.2-sol' } })]))
+        expect(await screen.findByText('用时 19 秒，GPT-6.2 Sol')).toBeInTheDocument()
+        click(screen.getByRole('button', { name: '前面还有 1 句' })); expect(await screen.findByText('我看一下')).toBeInTheDocument()
+    })
+})
+
+describe('an answer that did not come', () => {
+    it('says why in words, with 重试 and the original folded away', async () => {
+        const reply = vi.fn(async () => {})
+        renderAt('/items/i-x', { ...talk([me('q', '接着做'), him('x', '', { error: '员工用的 Claude 账号登录过期了，要重新登录', raw: 'Failed to authenticate' })]), reply })
+        expect(await screen.findByRole('alert')).toHaveTextContent('没答完：员工用的 Claude 账号登录过期了，要重新登录')
+        expect(screen.getByText('Failed to authenticate').closest('details')).not.toHaveAttribute('open')
+        click(screen.getByRole('button', { name: '重试' }))
+        await waitFor(() => expect(reply).toHaveBeenCalledWith('c-qh', '接着做', [], expect.any(String)))
+    })
+    it('a model the account cannot run: one press takes the default, or 5.5 when the default is the one that cannot run, keeps how long it thinks, and asks again', async () => {
+        const reply = vi.fn(async () => {}), setRun = vi.fn(async () => {})
+        const raw = "There's an issue with the selected model (claude-opus-5-6). It may not exist or you may not have access to it."
+        renderAt('/items/i-x', { ...talk([me('q', '接着做'), him('x', '', { error: '员工用的 Claude 账号用不了 Opus 5.6', raw })]), item: async (id) => ({ ...(await base.item(id)), runs: { model: 'claude-opus-5-6', effort: 'high', own: { model: 'claude-opus-5-6', effort: 'high' } } }), reply, setRun })
+        click(await screen.findByRole('button', { name: '换 Opus 5.5 再试' }))
+        await waitFor(() => expect(reply).toHaveBeenCalledWith('c-qh', '接着做', [], expect.any(String)))
+        expect(setRun).toHaveBeenCalledWith('i-x', { model: 'claude-opus-5-5', effort: 'high' })
+        expect(setRun.mock.invocationCallOrder[0]).toBeLessThan(reply.mock.invocationCallOrder[0]!)
+    })
+})
+
+describe('what the employee does, while it works and after', () => {
+    const st = (tool: string, about: string | null, done = true) => ({ at: 1, tool, about, done })
+    it('says each step and how long it takes; no word twice', async () => {
+        renderAt('/items/i-x', { ...talk([me('q', '查一下'), { id: 'thinking', role: 'agent', employeeId: 'qh', when: '', text: '', blocks: [], memories: 0, thinking: true, work: { since: Date.now() - 23_000, until: null, steps: [st('think', null), ...[1, 2, 3, 4].map((n) => st('WebSearch', `词${n}`)), st('WebFetch', 'x.com', false)] } }]) })
+        const list = await screen.findByRole('list', { name: '正在做的步骤' })
+        expect(within(list).getByText('在看 x.com').closest('li')).toHaveAttribute('data-now')
+        expect(within(list).queryByText('搜了「词1」')).toBeNull()
+        click(within(list).getByRole('button', { name: '前面还有 2 步' }))
+        expect(within(list).getByText('搜了「词1」')).toBeInTheDocument()
+        expect(screen.getByText(/已经/)).toHaveTextContent(/在做，已经 2\d 秒/)
+    })
+    it('an answer says how it came about, in one line that opens', async () => {
+        renderAt('/items/i-x', { ...talk([me('q', '查一下'), him('a', '答案', { work: { since: 0, until: 41_000, steps: [st('WebSearch', '词'), st('say', '答案')] } })]) })
+        const b = await screen.findByRole('button', { name: '搜了 1 次，用时 41 秒' })
+        expect(screen.queryByText('搜了「词」')).toBeNull()
+        click(b); expect(screen.getByText('搜了「词」')).toBeInTheDocument()
+    })
+    it('另开一件 stands beside the words, not under them', async () => {
+        renderAt('/items/i-x', talk([me('q0', '先做首页'), him('a0', '好了'), me('q', '顺便做张海报')]))
+        const b = await screen.findByRole('button', { name: '这句另开一件，不算这件的' })
+        expect(b.parentElement!.textContent).toContain('顺便做张海报')
+        // One icon: its words are the tip, and take no room beside the words of the user.
+        expect(b.textContent).toBe('')
+    })
+})
+
+describe('另开一件', () => {
+    const go = (q: Turn, over: Partial<DataSource> = {}) => {
+        const did: string[] = [], dispatch = vi.fn(async (i: DispatchInput) => { did.push(i.itemId ? `tell ${i.itemId}` : `new ${i.employeeId}`); return { itemId: i.itemId ?? 'i-new', conversationId: 'x' } })
+        const stopWork = vi.fn(async (id: string) => { did.push(`stop ${id}`) }), takeBackMessage = vi.fn(async (id: string) => { did.push(`back ${id}`) })
+        renderAt('/items/i-x', { ...talk([me('q0', '先做首页'), him('a0', '好了'), q]), dispatch, stopWork, takeBackMessage, ...over })
+        return { did, dispatch }
+    }
+    const press = async () => { await screen.findAllByText(/橱窗编辑/); click(await screen.findByRole('button', { name: '这句另开一件，不算这件的' })) }
+    it('not read yet: out of this item, into a new one with the same employee and files', async () => {
+        const { did, dispatch } = go(me('q', '顺便做张海报', { waiting: true, files: [{ name: 'a.png', size: '3 KB', url: '/api/v2/attachments/att_9f' }] }))
+        await press()
+        expect(await screen.findByText('另开了一件，还是给橱窗编辑')).toBeInTheDocument()
+        expect(did).toEqual(['back q', 'new qh'])
+        expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ text: '顺便做张海报', attachments: [expect.objectContaining({ id: 'att_9f' })] }), expect.any(String))
+    })
+    it('read already: he stops here and is told; words with notes and words of others have no such button', async () => {
+        const { did } = go(me('q', '顺便做张海报'))
+        await press()
+        expect(await screen.findByText('另开了一件，还是给橱窗编辑。也告诉他了，那句不算这件的')).toBeInTheDocument()
+        expect(did).toEqual(['new qh', 'stop c-qh', 'tell c-qh'])
+    })
+    it('not on what it was opened with, and not on 批注', async () => {
+        renderAt('/items/i-x', talk([me('q', '先做首页')])); await screen.findByText('先做首页')
+        expect(screen.queryByRole('button', { name: /这句另开一件/ })).toBeNull()
+        cleanup()
+        go(me('q', '2 条批注，请逐条处理。报告《X》'))
+        await screen.findByText(/条批注，请逐条处理/)
+        expect(screen.queryByRole('button', { name: /这句另开一件/ })).toBeNull()
+    })
+})
+
+describe('what is over, and what has not begun', () => {
+    it('words open a finished thing again, then go out', async () => {
+        const did: string[] = [], reopenItem = vi.fn(async (id: string) => { did.push(`open ${id}`) }), reply = vi.fn(async () => { did.push('say'); return undefined as never })
+        renderAt('/items/i-x', { item: async (id) => ({ ...(await base.item(id)), side: 'done', status: '做完了', reopens: true }), reopenItem, reply })
+        const box = await screen.findByRole('textbox', { name: '做完了，再说就重启' })
+        fireEvent.change(box, { target: { value: '再起一个' } })
+        click(screen.getByRole('button', { name: '发送' }))
+        await waitFor(() => expect(did).toEqual(['open i-x', 'say']))
+    })
+    it('a closed thing says so, has no box, and shows words that were never sent', async () => {
+        localStorage.setItem('matemind.draft.item:c-qh', '没发的话')
+        renderAt('/items/i-x', { item: async (id) => ({ ...(await base.item(id)), side: 'done', status: '做完了', paused: true, pauseReason: 'draft' }) })
+        expect(await screen.findByText('做完了，不能接着说了')).toBeInTheDocument()
+        expect(screen.queryByRole('textbox')).toBeNull()
+        expect(screen.getByText('没发的话')).toBeInTheDocument()
+        click(await screen.findByRole('button', { name: '更多' }))
+        click(await screen.findByRole('menuitem', { name: '概览' }))
+        expect(await screen.findByText('做完了')).toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: /^(继续|暂停)$/ })).toBeNull()
+    })
+    it('概览 of a thing only written down offers no 继续, and says 归谁', async () => {
+        renderAt('/items/i-x', { item: async (id) => ({ ...(await base.item(id)), side: 'note', paused: true, pauseReason: 'draft' }) })
+        click(await screen.findByRole('button', { name: '概览' }))
+        const sheet = await screen.findByRole('dialog', { name: '概览' })
+        expect(within(sheet).queryByRole('button', { name: '继续' })).toBeNull()
+        expect(within(sheet).getByText('归谁')).toBeInTheDocument()
+    })
+})
+
+describe('要你定的', () => {
+    it('what was not decided is said under its question, and in a toast', async () => {
+        const asks = await base.asks(), two = asks.filter((a) => a.reportId === 'r-home')
+        renderAt(`/r/r-home`, { asks: async () => two, answerAsk: async () => { throw new SourceError('x', 'unavailable') } })
+        const first = await screen.findByRole('region', { name: two[0]!.question })
+        click(within(first).getAllByRole('button').find((b) => b.className.includes('m-opt'))!)
+        await waitFor(() => expect(first.closest('.m-slot')!.querySelector('[role="alert"]')).toHaveTextContent('没定成'))
+        expect(await screen.findByText(new RegExp(`「${two[0]!.question.slice(0, 8)}.*没定成`))).toBeInTheDocument()
+    })
+    it('the same question of two reports is asked once, and one answer settles both', async () => {
+        const one = (await base.asks()).find((a) => a.options.length > 1)!, answerAsk = vi.fn(async (..._: unknown[]) => {})
+        const twin = (id: string) => ({ ...one, id, reportId: null, lineId: 'i-x', lock: null })
+        renderAt('/items/i-x', { asks: async () => [twin('inbox:1'), twin('inbox:2')], asksOfItem: async () => [], answerAsk, ...talk([me('q', '问'), him('a', '答')]) })
+        expect(await screen.findAllByRole('region', { name: one.question })).toHaveLength(1)
+        click(within(screen.getByRole('region', { name: one.question })).getAllByRole('button').find((b) => b.className.includes('m-opt'))!)
+        await waitFor(() => expect(answerAsk.mock.calls.map((c) => c[0])).toEqual(['inbox:1', 'inbox:2']))
+    })
+    it('an earlier version of a question, from the old system, is not asked beside the new one, also after that is decided', async () => {
+        const one = (await base.asks()).find((a) => a.reportId === 'r-home')!, link = 'https://mate.example.com/share/r/'
+        const live = { ...one, id: 'report:new:0', reportId: 'r-new_890123456789' }, old = { ...one, id: 'report:old:0', reportId: 'r-old_890123456789', old: true, answer: null, options: [{ id: 'x', label: '别的说法', recommended: true, note: null }] }
+        let list = [live], done: object[] = []
+        const answerAsk = vi.fn(async (..._: unknown[]) => { list = []; done = [{ ...live, old: false, answer: live.options[0]!.label }] })
+        const over = { asks: async () => list, asksOfItem: async () => [old, ...done] as never, answerAsk, report: async (id: string) => ({ ...(await base.report('r-home')), id }), ...talk([me('q', '问'), him('a', `${link}r-new_890123456789 ${link}r-old_890123456789`)]) }
+        renderAt('/items/i-x', over)
+        expect(await screen.findAllByRole('region', { name: one.question })).toHaveLength(1)
+        click(within(screen.getByRole('region', { name: one.question })).getAllByRole('button').find((b) => b.className.includes('m-opt'))!)
+        await waitFor(() => expect(answerAsk.mock.calls.map((c) => c[0])).toEqual(['report:new:0']))
+        cleanup()
+        renderAt('/items/i-x', over)
+        await screen.findByRole('group', { name: new RegExp('你定了：') })
+        expect(screen.getAllByRole('region', { name: one.question })).toHaveLength(1)
+    })
+    it('an answered question of the last answer stays in reach when words wait behind it', async () => {
+        const decision = { id: 'd1', question: '用哪个？', options: [{ id: 'a', label: '甲' }], answer: '甲' }
+        renderAt('/items/i-x', { asks: async () => [], asksOfItem: async () => [], ...talk([me('q', '问'), him('a', '答', { blocks: [{ kind: 'ask', decision }] }), me('w', '再说一句', { waiting: true })]) })
+        await screen.findByText('再说一句')
+        expect(await screen.findByRole('group', { name: '用哪个？你定了：甲' })).toBeInTheDocument()
+    })
+    it('on a phone it folds when the user reads on, and a tap opens it', () => {
+        renderPage(<Work side={<p>选项</p>} fold={{ key: 1, n: 3, first: '用哪个？' }}>正文</Work>)
+        return screen.findByRole('button', { name: '3 个要你定' }).then((line) => {
+            const text = screen.getByText('正文').parentElement!
+            const scroll = (top: number) => { text.scrollTop = top; fireEvent.scroll(text) }
+            scroll(400) // a jump to a report, not the user
+            expect(line).toHaveAttribute('aria-expanded', 'true')
+            fireEvent.touchMove(text); scroll(410); scroll(440)
+            expect(line).toHaveAttribute('aria-expanded', 'false')
+            expect(line).toHaveTextContent('用哪个？')
+            fireEvent.click(line)
+            expect(line).toHaveAttribute('aria-expanded', 'true')
+        })
+    })
+})
+
+describe('files and links', () => {
+    const show = (ui: React.ReactNode, over: Partial<DataSource> = {}) => renderPage(ui, Object.assign(createMockSource({ latency: 0 }), over))
+    it('a file that was sent has its name and opens', async () => {
+        const attachment = vi.fn(async () => new Blob(['x'], { type: 'image/png' })), opened = vi.fn()
+        URL.createObjectURL = vi.fn(() => 'blob:x')
+        window.addEventListener('matemind-report-image', opened)
+        renderAt('/items/i-x', { attachment, ...talk([me('q', '看这张', { files: [{ name: '首页.png', size: '3 KB', url: '/api/v2/attachments/att_1' }, { name: '旧的.txt', size: '1 KB' }] })]) })
+        click(await screen.findByRole('button', { name: /首页\.png/ }))
+        await waitFor(() => expect((opened.mock.calls[0]?.[0] as CustomEvent)?.detail.items[0]).toMatchObject({ name: '首页.png' }))
+        expect(attachment).toHaveBeenCalledWith('/api/v2/attachments/att_1')
+        expect(screen.getByText('旧的.txt').closest('button')).toBeNull()
+        window.removeEventListener('matemind-report-image', opened)
+    })
+    it('a report on this page has a way to its own page in a new tab: a short one, and one that is a web page', async () => {
+        const way = async () => (await screen.findByRole('link', { name: '在新标签页打开这份报告' }))
+        renderAt('/items/i-x?r=r-9', { report: async () => ({ ...(await base.report('r-home')), id: 'r-9', html: undefined, markdown: '短短一句' }), ...talk([me('q', '问'), him('a', '好')]) })
+        const a = await way()
+        expect([a.getAttribute('href'), a.getAttribute('target'), a.getAttribute('rel')]).toEqual(['/r/r-9', '_blank', 'noopener'])
+        expect(screen.queryByRole('button', { name: '目录' })).toBeNull()
+        cleanup()
+        renderAt('/items/i-x?r=r-9', { report: async () => ({ ...(await base.report('r-home')), id: 'r-9', html: '<p>网页</p>' }), ...talk([me('q', '问'), him('a', '好')]) })
+        expect((await way()).getAttribute('href')).toBe('/r/r-9')
+        cleanup()
+        // On its own page there is nothing to open.
+        renderAt('/r/r-9', { report: async () => ({ ...(await base.report('r-home')), id: 'r-9', markdown: '短短一句' }) })
+        await screen.findByText('短短一句')
+        expect(screen.queryByRole('link', { name: '在新标签页打开这份报告' })).toBeNull()
+    })
+    it('a report link opens here when the report is here, else where it leads', async () => {
+        const away = vi.spyOn(window, 'open').mockReturnValue(null), link = (t: string) => `[${t}](https://mate.example.com/share/r/${t})`
+        const { router } = renderAt('/items/i-x', { report: async (id) => { if (id.startsWith('gone')) throw new SourceError('没有', 'not_found'); return { ...(await base.report('r-home')), id } }, ...talk([me('q', '问'), him('a', `${link('here_567890123456')} ${link('gone_567890123456')}`)]) })
+        const find = (t: string) => screen.findByRole('link', { name: t })
+        fireEvent.click(await find('gone_567890123456'))
+        await waitFor(() => expect(away).toHaveBeenCalledWith('https://mate.example.com/share/r/gone_567890123456', '_blank', 'noopener'))
+        fireEvent.click(await find('here_567890123456'))
+        await waitFor(() => expect(router.state.location.pathname).toBe('/r/here_567890123456'))
+        expect(away).toHaveBeenCalledTimes(1)
+    })
+    it('a picture is saved under its words, not under a number', () => {
+        expect(fileName('首页 / 改后', 'image/jpeg')).toBe('首页 改后.jpg')
+        expect(fileName('图.png', 'image/png')).toBe('图.png')
+        expect(fileName('', 'image/svg+xml')).toBe('图.svg')
+    })
+    it('a place in a web page report: the app scrolls to it, and only for its own frame', async () => {
+        show(<div data-testid="box" style={{ overflowY: 'auto' }}><PageFrame html={'<body><a href="#s1">一</a></body>'} title="网页" /></div>)
+        const frame = await screen.findByTitle<HTMLIFrameElement>('网页'), scrollBy = vi.fn()
+        screen.getByTestId('box').scrollBy = scrollBy as never
+        expect(frame.srcdoc).toContain("matemind-report-goto")
+        const post = (source: unknown, y: number) => window.dispatchEvent(new MessageEvent('message', { data: { type: 'matemind-report-goto', y }, source: source as Window }))
+        post(window, 900); expect(scrollBy).not.toHaveBeenCalled()
+        post(frame.contentWindow, 900); expect(scrollBy).toHaveBeenCalledWith(expect.objectContaining({ top: 892 }))
+    })
+})
+
+it('交付物 counts what opens, newest first, and says what did not move here', async () => {
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) as never
+    const at = (id: string, n: number, refs = [id]) => ({ id, title: `报告 ${id}`, when: '', at: n, refs })
+    const link = (t: string) => `https://mate.example.com/share/r/${t}`
+    renderAt('/items/i-x', { item: async (id) => ({ ...(await base.item(id)), deliveries: [] }), reportsHere: async () => [at('r2', 2, ['tok_new_90123456']), at('r1', 1, ['tok_old_90123456'])], report: async () => { throw new SourceError('没有', 'not_found') }, asks: async () => [], ...talk([me('q', '问'), him('a', `${link('tok_old_90123456')} ${link('tok_lost_0123456')}`), me('q2', '再问'), him('b', link('tok_new_90123456'))]) })
+    const list = await screen.findByRole('list', { name: '交付物' })
+    expect(within(list).getAllByRole('button').map((b) => b.textContent)).toEqual(['报告 r2', '报告 r1'])
+    expect(screen.getByText('另有 1 份没迁来')).toBeInTheDocument()
+})
+
+describe('one of several parts of one thing', () => {
+    beforeEach(() => { window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }) as never })
+    it('what went along stands under the words in one line and opens; it is not in the words, also not in the list of questions', async () => {
+        renderAt('/items/i-site-words')
+        const line = await screen.findByRole('button', { name: '带上了：这是「官网改版」的一部分，另一半是店面设计师在做「官网首页改版」' })
+        expect(screen.getByText('官网的文案重写一遍，短一点。')).toBeTruthy()
+        expect(screen.queryByText(/【背景】/)).toBeNull()
+        expect(screen.queryByText(/要滑三次/)).toBeNull()
+        fireEvent.click(line)
+        expect(screen.getByText(/要滑三次/)).toBeTruthy()
+    })
+    it('撤回 gives back only the words of the user', async () => {
+        renderAt('/items/i-x', { ...talk([me('q9', '改首页', { waiting: true, background: '这是「官网改版」的一部分。' })]), takeBackMessage: async () => {} })
+        await screen.findByText('带上了：这是「官网改版」的一部分')
+        click(screen.getByRole('button', { name: '撤回' }))
+        await waitFor(async () => expect((await box()).value).toBe('改首页'))
+    })
+    it('概览 says what it belongs to; the other half stands under it and leads there', async () => {
+        const { router } = renderAt('/items/i-site-words')
+        fireEvent.click(await screen.findByRole('button', { name: '更多' }))
+        fireEvent.click(await screen.findByRole('menuitem', { name: '概览' }))
+        const d = within(await screen.findByRole('dialog', { name: '概览' })), whole = await d.findByRole('button', { name: /官网改版/ })
+        expect(whole.getAttribute('aria-expanded')).toBe('true')
+        const other = within(d.getByRole('list', { name: '另一半' })).getByRole('link')
+        expect(other.textContent).toBe('店面设计师交了第一版，等你看第一屏只留一个按钮，其余往下排')
+        fireEvent.click(other)
+        await waitFor(() => expect(router.state.location.pathname).toBe('/items/i-site'))
+    })
+    it('a thing that stands alone has no such line', async () => {
+        renderAt('/items/i-x')
+        fireEvent.click(await screen.findByRole('button', { name: '更多' }))
+        fireEvent.click(await screen.findByRole('menuitem', { name: '概览' }))
+        await within(await screen.findByRole('dialog', { name: '概览' })).findByText('归谁')
+        expect(screen.queryByText('属于')).toBeNull()
+    })
+})
+
+describe('between employees, and what 小哈 answers', () => {
+    const q = { id: 'q', role: 'me' as const, text: '夏天做什么？' }
+    it('what colleagues said is one line, opened by a click; the answer stands on the page', async () => {
+        renderAt('/items/i-x', talk([q, { id: 'p', role: 'peer', who: '橱窗编辑', way: 'gave', text: '三个方向，风筝最稳' }, { id: 'a', role: 'agent', employeeId: 'ds', when: '刚刚', text: '做风筝', blocks: [], memories: 0 }]))
+        expect(await screen.findByText('做风筝')).toBeTruthy()
+        expect(screen.queryByText('三个方向，风筝最稳')).toBeNull()
+        fireEvent.click(screen.getByRole('button', { name: /和橱窗编辑来往 1 句/ }))
+        expect(screen.getByText('三个方向，风筝最稳')).toBeTruthy(); expect(screen.getByText('橱窗编辑交回')).toBeTruthy()
+    })
+    it('小哈 is asked: it says so, and nothing about 暂停', async () => {
+        renderAt('/items/i-x', talk([q], { asksXiaoha: true, busy: false }))
+        expect(await screen.findByText('等小哈回答，答了就出现在这里')).toBeTruthy(); expect(screen.queryByText(/还没答|暂停着/)).toBeNull()
+    })
+    it('a card answered in own words on another day says 你说 as well', async () => {
+        const decision = { id: 'd', question: '用什么颜色？', options: [{ id: 'a', label: '红', recommended: false }], answer: '浅蓝' }
+        renderAt('/items/i-x', { asks: async () => [], asksOfItem: async () => [], ...talk([me('q', '问'), him('a', '答', { blocks: [{ kind: 'ask', decision }] })]) })
+        expect(await screen.findByText(/你说：浅蓝/)).toBeTruthy()
+    })
+})

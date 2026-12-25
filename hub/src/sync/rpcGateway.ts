@@ -179,12 +179,17 @@ export class RpcGateway {
             permissionMode?: PermissionMode
             modelMode?: ModelMode
             model?: string
-            thinkEffort?: 'auto' | 'low' | 'medium' | 'high' | 'max' | 'xhigh'
+            thinkEffort?: 'auto' | 'low' | 'medium' | 'high' | 'max' | 'xhigh' | 'ultra' | 'persistent'
             serviceTier?: 'fast' | 'flex'
             collaborationMode?: string | null
         }
     ): Promise<unknown> {
         return await this.sessionRpc(sessionId, 'set-session-config', config)
+    }
+
+    /** v2 round protocol RPCs to the session CLI: round-query, round-abort, abort. */
+    async roundRpc(sessionId: string, method: 'round-query' | 'round-abort' | 'abort', params: unknown): Promise<unknown> {
+        return await this.sessionRpc(sessionId, method, params, 10_000)
     }
 
     async killSession(sessionId: string): Promise<void> {
@@ -221,7 +226,7 @@ export class RpcGateway {
         directory: string,
         agent: 'claude' | 'codex' | 'cursor' | 'gemini' | 'opencode' = 'claude',
         model?: string,
-        thinkEffort?: 'auto' | 'low' | 'medium' | 'high' | 'max' | 'xhigh',
+        thinkEffort?: 'auto' | 'low' | 'medium' | 'high' | 'max' | 'xhigh' | 'ultra' | 'persistent',
         serviceTier?: 'fast' | 'flex',
         yolo?: boolean,
         sessionType?: 'simple' | 'worktree',
@@ -688,6 +693,13 @@ export class RpcGateway {
 
     private async sessionRpc(sessionId: string, method: string, params: unknown, timeoutMs?: number): Promise<unknown> {
         return await this.rpcCall(`${sessionId}:${method}`, params, timeoutMs)
+    }
+
+    /** v2: the sessions a runner tracks now (RPC list-sessions). Throws when the runner cannot tell (old runner, offline). */
+    async listRunnerSessions(machineId: string): Promise<string[]> {
+        const r = (await this.machineRpc(machineId, 'list-sessions', {})) as { sessions?: { sessionId?: unknown }[] } | null
+        if (!r || !Array.isArray(r.sessions)) throw new Error(`runner ${machineId} did not list its sessions`)
+        return r.sessions.map((x) => x.sessionId).filter((x): x is string => typeof x === 'string')
     }
 
     private async machineRpc(machineId: string, method: string, params: unknown): Promise<unknown> {

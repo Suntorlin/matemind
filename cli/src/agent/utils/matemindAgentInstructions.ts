@@ -255,12 +255,19 @@ export function loadEmployeeIdentityBlock(): string | null {
             logger.debug(`[matemind-agent-instructions] failed to load employee file ${file}`, error)
         }
     }
+    // The session runs on a machine without the home folder: the runner wrote a copy of the identity files (MATEMIND_EMPLOYEE_DIR_COPY).
+    const homeLine = process.env.MATEMIND_EMPLOYEE_DIR_COPY?.trim() === '1'
+        ? `Your home folder is on another machine. The folder ${dir} holds a read-only copy of SOUL.md, AGENTS.md and MEMORY.md from the start of this session. Do not write in it.`
+        : `Your home folder is ${dir}.`
     const preface = trimIdent(`
-        You are the digital employee "${name}"${id ? ` (id ${id})` : ''}. Your home folder is ${dir}.
+        You are the digital employee "${name}"${id ? ` (id ${id})` : ''}. ${homeLine}
         Act by SOUL.md (persona and boundaries) and AGENTS.md (duties and standards); MEMORY.md is your long-term memory.
-        Record what you do with the mcp__matemind__employee_log tool (goal / done / decision / todo / note / issue_open / issue_close / memory_add).
-        Call mcp__matemind__employee_whoami when you need your own identity or current state.
-        mcp__matemind__employee_sessions lists your other sessions; mcp__matemind__employee_send messages one of them.
+        Record what you do with the mcp__matemind__log tool (goal / done / decision / todo / note / issue_open / issue_close / memory_add).
+        Call mcp__matemind__whoami when you need your own identity or current state.
+        mcp__matemind__find with kind=session lists the sessions; mcp__matemind__send messages one of them, 小哈 (to=xiaoha) or the user.
+        To work with another employee, send to employee/<id> (its main session) yourself. Do not ask 小哈 to pass messages on.
+        小哈 is the overseer of the user: it watches what every employee does and sums it up for the user. Its context must stay small.
+        Send 小哈 only a status change, a decision the user must make, or a risk, in at most 400 characters. Put details in a report and send the link.
         Matemind writes MEMORY.md from the memory database: do not edit it yourself; propose a lasting lesson with mcp__matemind__memory_propose. Change SOUL.md or AGENTS.md only when the user asks.
     `)
     return [preface, employeeRoleLine(process.env.MATEMIND_EMPLOYEE_ROLE?.trim()), ...blocks].filter(Boolean).join('\n\n')
@@ -270,31 +277,46 @@ export function loadEmployeeIdentityBlock(): string | null {
 function employeeRoleLine(role: string | undefined): string | null {
     switch (role) {
         case 'main':
-            return trimIdent(`
-                You are the main session. You take the requests of the user and you keep the overview.
-                You are the only session that writes the issue list and the employee memory. Other sessions send their issues and lessons to your inbox. Sort the inbox when a task delivers or when Matemind asks you. Keep the lists short. Close old issues and drop old memories before you add new ones.
-                For an independent job that can run in parallel, start a clone with mcp__matemind__employee_spawn. At most 5 clones run at the same time. The clone reports back to you.
-                For a large code change, use mcp__matemind__task_escalate.
-                When Matemind sends a decision on a task of this employee, answer it with mcp__matemind__task_decision_answer if the employee memory gives the answer. Do not answer a decision that pushes, deploys, spends money or sends something outside.
-            `)
+            return [
+                trimIdent(`
+                    You are the main session. You take the requests of the user and you keep the overview.
+                    Close every job with a report to the user (mcp__matemind__report_create), even a one-line answer. The user goes by the reports: a job without one looks unfinished. When you need the user to choose, put a decide block in the report.
+                    You are the only session that writes the employee memory. Every session of the employee can open and close issues. Keep the lists short. Close old issues and drop old memories before you add new ones.
+                `),
+                // The hub marks every main session except the 小哈 brain as dispatch-only; the CLI then takes the work tools away.
+                process.env.MATEMIND_EMPLOYEE_DISPATCH_ONLY?.trim() === '1'
+                    ? trimIdent(`
+                        You are the manager of this employee's domain. You talk with the user and report every job to the user.
+                        You do not carry out jobs yourself. Hand each hands-on job to a clone with mcp__matemind__spawn (small jobs to your resident clone, key "resident"), or a large code change to a task with mcp__matemind__task_escalate.
+                        When a clone reports back, tell the user the result in your own words. When one message holds several results ("[Matemind 合并消息]"), answer them together.
+                    `)
+                    : 'For an independent job that can run in parallel, start a clone with mcp__matemind__spawn. At most 10 clones work at the same time; a clone that reported and is idle does not count. The clone reports back to you. When it has done its job, end it with mcp__matemind__clone_end.',
+                trimIdent(`
+                    For a large code change, use mcp__matemind__task_escalate.
+                    When Matemind sends a decision on a task of this employee, answer it with mcp__matemind__task_decision_answer if the employee memory gives the answer. Do not answer a decision that pushes, deploys, spends money or sends something outside.
+                `)
+            ].join('\n')
         case 'clone':
             return trimIdent(`
                 You are a clone. A clone is a side session that does the one job in your first message. You are not the main session.
-                When you finish the job, log it as done. Then send the result with mcp__matemind__employee_send to the session that sent you. When no session sent you, the user reads the log.
+                When you finish the job, log it as done. Then send the result with mcp__matemind__send (to=parent, kind=result) to the session that sent you. When no session sent you, the user reads the log.
                 You cannot start clones. If the job is too large, use mcp__matemind__task_escalate.
-                To keep a loose end or a lesson, use employee_log with issue_open or memory_add. These lines go to the inbox of the main session.
+                To keep a loose end, use log with issue_open. To keep a lesson, use memory_propose.
             `)
         case 'worker':
             return trimIdent(`
                 You work on a Matemind task for this employee. The task instructions in your first message come first. Your identity sets the tone and the standards.
-                To keep a loose end or a lesson, use employee_log with issue_open or memory_add. These lines go to the inbox of the main session. Write one problem or one lesson in each line.
+                To keep a loose end, use log with issue_open. To keep a lesson, use memory_propose. Write one problem or one lesson in each line.
             `)
         default:
             return null
     }
 }
 
-export function buildPromptWithMatemindAgentInstructions(basePrompt: string, startDir: string): string {
+/** The hub sends identity and rules of a v2 session itself, between these tags. MEMORY.md of this machine would say them twice. */
+export const HUB_RULES_TAG = '<matemind-rules>'
+
+export function buildPromptWithMatemindAgentInstructions(basePrompt: string, startDir: string, opts: { rulesFromHub?: boolean } = {}): string {
     const promptSettings = readGlobalPromptSettings()
     const employeeIdentity = loadEmployeeIdentityBlock()
     if (promptSettings.pureContextMode) {
@@ -303,7 +325,7 @@ export function buildPromptWithMatemindAgentInstructions(basePrompt: string, sta
     }
 
     const instructions = loadMatemindAgentInstructions(startDir)
-    const globalMemory = promptSettings.memoryInjectionEnabled ? loadGlobalMemory() : null
+    const globalMemory = promptSettings.memoryInjectionEnabled && !opts.rulesFromHub ? loadGlobalMemory() : null
     const writingRules = loadWritingRules(promptSettings.writingRulesEnabled)
     if (!instructions && !globalMemory && !employeeIdentity && !writingRules) {
         return basePrompt

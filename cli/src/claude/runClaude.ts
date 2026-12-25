@@ -3,13 +3,14 @@ import { loop } from '@/claude/loop';
 import { AgentState, MessageRouteContextSchema, SessionModelMode } from '@/api/types';
 import { EnhancedMode, PermissionMode } from './loop';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
+import { DISPATCH_REMINDER, createGroupMessageMerger, isEmployeeMainSession, withMainSessionDisallowedTools } from '@/agent/utils/mainSessionDispatch';
 import { hashObject } from '@/utils/deterministicJson';
 import { extractSDKMetadataAsync } from '@/claude/sdk/metadataExtractor';
 import { parseSpecialCommand } from '@/parsers/specialCommands';
 import { getEnvironmentInfo } from '@/ui/doctor';
 import { startHappyServer } from '@/claude/utils/startHappyServer';
 import { startHookServer } from '@/claude/utils/startHookServer';
-import { shareLinkReminder } from '@/claude/utils/shareLinkReminder';
+import { hubHasNoPublicShares, shareLinkReminder } from '@/claude/utils/shareLinkReminder';
 import { readSettings } from '@/persistence';
 import type { HookResponse } from '@/claude/hooks';
 import { generateHookSettingsFile, cleanupHookSettingsFile } from '@/modules/common/hooks/generateHookSettings';
@@ -103,7 +104,9 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
     let currentCustomSystemPrompt: string | undefined = undefined; // Track current custom system prompt
     let currentAppendSystemPrompt: string | undefined = undefined; // Track current append system prompt
     let currentAllowedTools: string[] | undefined = undefined; // Track current allowed tools
-    let currentDisallowedTools: string[] | undefined = undefined; // Track current disallowed tools
+    // The main session of a digital employee only talks and hands out work: it never gets the tools that do the work.
+    const employeeMainSession = isEmployeeMainSession();
+    let currentDisallowedTools: string[] | undefined = withMainSessionDisallowedTools(undefined, employeeMainSession); // Track current disallowed tools
 
     const normalizeConfiguredModel = (value: unknown): string | undefined => {
         if (typeof value !== 'string') {
@@ -193,7 +196,8 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
 
             if (data.hook_event_name === 'Stop') {
                 // A held Stop is not a turn end: Claude goes on, so the session must not read as ready.
-                const held = shareLinkReminder(data, (await readSettings()).requireShareLink === true);
+                const wanted = (await readSettings()).requireShareLink === true;
+                const held = shareLinkReminder(data, wanted && !(await hubHasNoPublicShares(sessionInfo.id, requestHubJson)));
                 if (held) return held;
             }
 
@@ -246,6 +250,18 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
         disallowedTools: mode.disallowedTools,
         routeContext: mode.routeContext
     }));
+    // A resumed main session carries its old turns, in which it did the work itself. The first message of this process
+    // reminds it of the dispatcher rule, so the old habit does not win over the system prompt.
+    let dispatchReminderSent = false;
+    const withDispatchReminder = (text: string): string => {
+        if (!employeeMainSession || dispatchReminderSent) return text;
+        dispatchReminderSent = true;
+        return `${DISPATCH_REMINDER}\n\n${text}`;
+    };
+    if (employeeMainSession) {
+        // Results of clones that queue up while the main session is busy go into one turn, not one turn each.
+        messageQueue.setMerger(createGroupMessageMerger(messageQueue.modeHasher));
+    }
 
     function syncSessionModes() {
         const sessionInstance = currentSessionRef.current;
@@ -516,7 +532,7 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
         // Resolve disallowed tools - use message.meta.disallowedTools if provided, otherwise use current
         let messageDisallowedTools = currentDisallowedTools;
         if (message.meta?.hasOwnProperty('disallowedTools')) {
-            messageDisallowedTools = message.meta.disallowedTools || undefined; // null becomes undefined
+            messageDisallowedTools = withMainSessionDisallowedTools(message.meta.disallowedTools || undefined, employeeMainSession); // null becomes undefined
             currentDisallowedTools = messageDisallowedTools;
             logger.debug(`[loop] Disallowed tools updated from user message: ${messageDisallowedTools ? messageDisallowedTools.join(', ') : 'reset to none'}`);
         } else {
@@ -527,7 +543,7 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
         const specialCommand = parseSpecialCommand(message.content.text);
 
         // Format message text with attachments for Claude
-        const formattedText = formatMessageWithAttachments(message.content.text, message.content.attachments);
+        const formattedText = withDispatchReminder(formatMessageWithAttachments(message.content.text, message.content.attachments));
 
         if (specialCommand.type === 'compact') {
             logger.debug('[start] Detected /compact command');
@@ -945,9 +961,8 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
         });
     };
 
-    const allowedTools = Array.from(new Set(
-        happyServer.toolNames.map((toolName) => `mcp__matemind__${toolName}`)
-    ));
+    // One MCP server, registered once as "matemind" (Matemind protocol v1). A second alias would double every tool name.
+    const allowedTools = happyServer.toolNames.map((toolName) => `mcp__matemind__${toolName}`);
 
     let loopError: unknown = null;
     let loopFailed = false;

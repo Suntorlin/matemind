@@ -1,0 +1,135 @@
+import { describe, expect, test } from 'bun:test'
+import { DESK_ROUTES } from '@matemind/protocol/v2'
+import { askedAgain } from './older'
+import { DECIDE, deskApp } from './testkit'
+
+const DIRECTION = ['固定规则：《纸船醒了》3 部（羊 / 鱼 / 喜鹊）', '固定人物：同一对母女的三个夏天', '固定主题：“今年去不去海边”，三家人三种结局']
+const AGAIN = ['固定规则：《纸船醒了》3 部，羊 / 鱼 / 喜鹊', '固定人物：同一对母女的三个夏天，脚本重写', '固定主题：“今年去不去海边”，三家人三种结局，脚本重写']
+
+async function desk() {
+    const t = await deskApp({ gate: 'off' })
+    const { mainId } = await t.employee('emp1')
+    const item = await t.item(mainId, '改首页')
+    const mark = (op: string, ids: string[], more: object = {}, requestId = t.rid()) => t.http('POST', '/ask-marks', { op, ids, requestId, ...more })
+    const list = async () => (await t.http('GET', '/asks')).body as { items: any[]; later: any[] }
+    const askUser = async (question = '先看哪块？') => `inbox:${((await t.app.mcp.call('ask_user', item.actor, { question, options: [{ id: 'a', label: '甲（推荐：少一步）' }, { id: 'b', label: '乙' }], request_id: t.rid() })).body as any).inbox_item_id}`
+    /** Everything that could wake the employee or count as the user's choice. */
+    const traces = () => ({
+        queue: (t.db.query('SELECT count(*) AS n FROM line_queue').get() as any).n, outbox: (t.db.query("SELECT count(*) AS n FROM outbox WHERE topic IN ('desk.say','inbox.answered')").get() as any).n,
+        answers: (t.db.query('SELECT count(*) AS n FROM report_ask_answers').get() as any).n, decisions: (t.db.query('SELECT count(*) AS n FROM decision_records').get() as any).n, rounds: (t.db.query('SELECT count(*) AS n FROM line_rounds').get() as any).n,
+    })
+    return { ...t, mainId, item, mark, list, askUser, traces }
+}
+
+describe('不用定了', () => {
+    test('a whole report at once: off the list, no answer, nobody is woken; 撤回 brings all of it back', async () => {
+        const t = await desk()
+        t.report('R1', '方案', [DECIDE('用哪个？', '甲（推荐）', '乙'), DECIDE('先后？', '先甲', '先乙')].join('\n'), { sessionId: t.item.sessionId })
+        const ids = (await t.list()).items.map((a) => a.id), before = t.traces()
+        const res = await t.mark('close', ids)
+        expect(DESK_ROUTES.askMark.response.safeParse(res.body).success).toBe(true)
+        expect(res.body.changed).toEqual(ids)
+        await t.s.tick(); await t.s.drain()
+        expect((await t.list()).items).toEqual([])
+        expect(t.traces()).toEqual(before)
+        expect((await t.http('GET', `/items/${t.item.lineId}/asks?reports=R1`)).body.items.map((a: any) => a.answer)).toEqual(['不用定了', '不用定了'])
+        // An old page that still shows it cannot answer it by accident.
+        expect((await t.http('POST', `/asks/${encodeURIComponent(ids[0])}/answer`, { note: '好', requestId: t.rid() })).status).toBe(409)
+        await t.mark('open', ids)
+        expect((await t.list()).items.map((a) => a.id)).toEqual(ids)
+        expect(t.traces()).toEqual(before)
+    })
+    test('a question of ask_user too, also back through the 撤回 of an answer', async () => {
+        const t = await desk(), id = await t.askUser(), before = t.traces()
+        expect((await t.mark('close', [id])).status).toBe(200)
+        expect((await t.list()).items).toEqual([])
+        expect(t.db.query('SELECT status FROM inbox_items WHERE id = ?').get(id.slice(6))).toEqual({ status: 'dismissed' })
+        expect(t.traces()).toEqual(before)
+        await t.http('POST', `/asks/${encodeURIComponent(id)}/reopen`, { requestId: t.rid() })
+        expect((await t.list()).items.map((a) => a.id)).toEqual([id])
+    })
+    test('answered meanwhile: left out; nothing left is refused; the same request twice is one', async () => {
+        const t = await desk(), a = await t.askUser('一？'), b = await t.askUser('二？')
+        await t.http('POST', `/asks/${encodeURIComponent(a)}/answer`, { optionId: 'a', requestId: t.rid() })
+        expect((await t.mark('close', [a, b], {}, 'same')).body.changed).toEqual([b])
+        expect((await t.mark('close', [a, b], {}, 'same')).body.changed).toEqual([b])
+        expect((await t.mark('close', [a])).status).toBe(409)
+        expect((await t.mark('close', ['report:none:0123456789abcdef'])).status).toBe(404)
+    })
+    test('the employee reads it with the next thing it gets, once, and hears it when it is open again', async () => {
+        const t = await desk()
+        t.report('R1', '方案', DECIDE('用哪个？', '甲（推荐）', '乙'), { sessionId: t.item.sessionId })
+        const id = (await t.list()).items[0].id
+        const asks = t.app.kernel.roundNotes!
+        await t.mark('close', [id])
+        expect(asks.note(t.mainId, 'x')).toBe('') // not its question
+        const said = asks.note(t.item.lineId, 'round-1')
+        expect(said).toContain('《方案》：用哪个？')
+        expect(said).toContain('不是同意任何选项')
+        expect(asks.note(t.item.lineId, 'round-1')).toBe(said) // sent again: the same words
+        expect(asks.note(t.item.lineId, 'round-2')).toBe('')
+        await t.mark('open', [id])
+        expect(asks.note(t.item.lineId, 'round-3')).toContain('又打开了')
+        expect(asks.note(t.item.lineId, 'round-4')).toBe('')
+    })
+    test('it goes under the words of a real round', async () => {
+        const t = await desk(), emp = await t.employee('emp2')
+        t.report('R2', '另一份', DECIDE('发不发？', '发', '不发'), { sessionId: emp.session.id })
+        await t.mark('close', [(await t.list()).items[0].id])
+        await t.s.post({ kind: 'user' }, { requestId: 'p1', to: [emp.mainId], kind: 'message', text: '进度如何', workLineId: emp.mainId } as never)
+        await t.s.tick(); await t.s.drain()
+        expect(t.runner.lastRound(emp.session.id).items[0]!.text).toMatch(/^进度如何\n\n【背景】\n用户关掉了下面的问题[\s\S]*《另一份》：发不发？$/)
+    })
+})
+
+describe('先放着', () => {
+    test('kept on the hub: off the list until its time, then back by itself', async () => {
+        const t = await desk(), id = await t.askUser(), until = t.clock.now() + 3_600_000
+        expect((await t.mark('later', [id], { until: t.clock.now() })).status).toBe(400)
+        await t.mark('later', [id], { until })
+        let l = await t.list()
+        expect(l.items).toEqual([]); expect(l.later).toMatchObject([{ id, snoozedUntil: until }])
+        t.clock.advance(3_600_001)
+        l = await t.list()
+        expect(l.items.map((a) => a.id)).toEqual([id]); expect(l.later).toEqual([])
+        await t.mark('later', [id], { until: t.clock.now() + 1000 }); await t.mark('open', [id])
+        expect((await t.list()).items).toHaveLength(1)
+    })
+})
+
+describe('a newer report asks it again', () => {
+    test('the same question goes into the newer one, also after that is decided; 撤回 takes it out', async () => {
+        const t = await desk()
+        t.report('OLD', '三部片子', DECIDE('系列方向怎么定？', ...DIRECTION), { sessionId: t.item.sessionId })
+        const old = (await t.list()).items[0].id
+        t.clock.advance(1000)
+        t.report('NEW', '汇总', DECIDE('系列方向定哪个？', ...AGAIN), { sessionId: t.item.sessionId })
+        const [now, ...rest] = (await t.list()).items
+        expect(rest).toEqual([])
+        expect(now).toMatchObject({ reportId: 'NEW', older: [{ id: old, reportId: 'OLD', title: '三部片子' }] })
+        await t.http('POST', `/asks/${encodeURIComponent(now.id)}/answer`, { optionId: now.options[0].id, requestId: t.rid() })
+        expect((await t.list()).items).toEqual([])
+        expect((await t.http('GET', '/items/-/asks?reports=OLD')).body.items[0].answer).toContain('新报告')
+        await t.http('POST', `/asks/${encodeURIComponent(old)}/reopen`, { requestId: t.rid() })
+        expect((await t.list()).items.map((a) => a.id)).toEqual([old])
+    })
+    test('only alike: both stay, and the older one says that it may be old; another employee never counts', async () => {
+        const t = await desk(), two = await t.employee('emp2')
+        t.report('A', '概念海报', DECIDE('下一步做哪个？', '纸船里的羊：出分镜', '夜班零号车厢：重出海报', '月兔打工记：先定角色'), { sessionId: t.item.sessionId })
+        t.clock.advance(1000)
+        t.report('B', '题材', DECIDE('往下选哪个题材？', '纸船里的羊', '夜班零号车厢', '月兔打工记'), { sessionId: t.item.sessionId })
+        t.report('C', '别人的', DECIDE('下一步做哪个？', '纸船里的羊：出分镜', '夜班零号车厢：重出海报', '月兔打工记：先定角色'), { sessionId: two.session.id })
+        const l = (await t.list()).items
+        expect(l).toHaveLength(3)
+        expect(l.map((a) => a.maybeOld?.reportId)).toEqual(['B', undefined, undefined])
+    })
+    test('short options prove nothing; another number is another question', () => {
+        const q = (question: string, options: string[], lineId = 'l') => ({ question, lineId, q: { options: options.map((label) => ({ label })) } as never })
+        const YES = ['上线', '先不上']
+        expect(askedAgain(q('登录页要不要上线？', YES), q('定价页要不要上线？', YES))).not.toBe('same')
+        expect(askedAgain(q('登录页要不要上线？', YES), q('登录页要不要上线？', YES))).toBe('same')
+        expect(askedAgain(q('登录页要不要上线？', YES), q('登录页要不要上线？', YES, 'other'))).not.toBe('same')
+        const pay = (n: number) => [`先投 ${n} 美元看看效果`, '这个月先不投任何广告']
+        expect(askedAgain(q('广告要投多少？', pay(100)), q('广告要投多少？', pay(200)))).not.toBe('same')
+    })
+})

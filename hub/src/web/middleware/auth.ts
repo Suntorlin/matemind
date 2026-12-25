@@ -24,7 +24,8 @@ export function createAuthMiddleware(jwtSecret: Uint8Array): MiddlewareHandler<W
 
         const authorization = c.req.header('authorization')
         const tokenFromHeader = authorization?.startsWith('Bearer ') ? authorization.slice('Bearer '.length) : undefined
-        const tokenFromQuery = path === '/api/events' ? c.req.query().token : undefined
+        // EventSource cannot send headers: the SSE endpoints take the JWT from ?token=.
+        const tokenFromQuery = path === '/api/events' || path === '/api/v2/stream' ? c.req.query().token : undefined
         const token = tokenFromHeader ?? tokenFromQuery
 
         if (!token) {

@@ -63,6 +63,8 @@ function isIOS(): boolean {
 function applyTheme(scheme: ColorScheme): void {
     if (typeof document === 'undefined') return
     document.documentElement.setAttribute('data-theme', scheme)
+    // The bar of the browser around the page. The same two colors as in index.html.
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', scheme === 'dark' ? '#1c1c1e' : '#ffffff')
 }
 
 function applyPlatform(): void {

@@ -1,12 +1,5 @@
 import { z } from 'zod'
 
-export type MatemindMcpToolDefinition = {
-    name: string
-    title: string
-    description: string
-    inputSchema: z.ZodTypeAny
-}
-
 const HTML_PATH_DESCRIPTION = 'Absolute path of a full HTML page (up to 10 MB) on this machine. The share link then shows this page in place of the markdown, and keeps the same link when you update it. Use a page only when markdown cannot show the content, for example a gallery or an interactive prototype. The page must use the Matemind report look: put <link rel="stylesheet" href="/share/r/_kit/report.css"> in the head, put the content in <div class="layout"><main class="doc">, and put <script src="/share/r/_kit/report.js" defer></script> at the end of the body. Do not write your own fonts, colors or page layout.'
 
 /** A full HTML page that does not link the report kit gets this line in the tool result, so the agent fixes it. */
@@ -140,45 +133,92 @@ export const MEMORY_SEARCH_DESCRIPTION = "Search the user's long-term memory by 
 
 export const MEMORY_PROPOSE_DESCRIPTION = "Offer one sentence for the user's long-term memory: a standing preference or rule the user stated, or a durable lesson or fact about this project. Matemind decides whether it is a fact, experience or principle, global or for this project, and may hold it for the user's review. Not for task progress, temporary details, secrets, or anything the code or git history already shows."
 
-export const employeeWhoamiInputSchema: z.ZodTypeAny = z.object({})
+export const whoamiInputSchema: z.ZodTypeAny = z.object({})
 
-export const EMPLOYEE_WHOAMI_DESCRIPTION = 'Who you are as a digital employee: name, home folder, main session, open issues and the current state package. Only works in a session that belongs to an employee.'
+export const WHOAMI_DESCRIPTION = 'Show who you are in Matemind: your address, your role, your machine, your groups with their latest note, and the tools you can use. In a session of a digital employee, it also shows the employee state package and the open issues. Use it at the start of a job, and when you do not know what you can do. All sessions can use it. It changes nothing.'
 
-export const employeeLogInputSchema: z.ZodTypeAny = z.object({
-    kind: z.enum(['goal', 'done', 'decision', 'todo', 'issue_open', 'issue_close', 'memory_add', 'memory_drop', 'inbox_done', 'note']).describe('What the line records. issue_open, issue_close, memory_add, memory_drop and inbox_done also change the issue list, the employee memory or the inbox.'),
-    text: z.string().min(1).max(2000).describe('One short line. For issue_close, memory_drop and inbox_done, put the first 8 characters of the id here.'),
+export const logInputSchema: z.ZodTypeAny = z.object({
+    kind: z.enum(['goal', 'done', 'decision', 'todo', 'issue_open', 'issue_close', 'memory_add', 'memory_drop', 'note']).describe('What the line records. issue_open, issue_close, memory_add and memory_drop also change the issue list or the employee memory.'),
+    text: z.string().min(1).max(2000).describe('One short line. For issue_close and memory_drop, put the first 8 characters of the id here.'),
     ref: z.string().min(1).max(500).optional().describe('Optional reference: a file, a link or a close note. For memory_add: principle, experience or fact.')
 })
 
-export const EMPLOYEE_LOG_DESCRIPTION = [
+export const LOG_DESCRIPTION = [
     'Write one line into your run log as a digital employee. Use goal, done, decision, todo or note for the record.',
     'Use issue_open for a loose end. Write one problem in each line, with 120 characters at most. Use memory_add for a lesson or a fact that the employee must keep. Write one rule or one fact, with 200 characters at most.',
-    'From the main session, issue_open and memory_add write the issue list and the employee memory directly. The issue list holds 10 issues at most. The employee memory holds 20 memories or 3000 characters at most. When a list is full, the tool refuses the new line. Then use issue_close or memory_drop to remove an old line first.',
-    'From a task session or a clone, issue_open and memory_add send the line to the inbox of the main session. The main session decides what to keep.',
+    'Every session of the employee can use issue_open. The issue list holds 10 issues at most. When it is full, the tool refuses the new issue. Then use issue_close to remove an old issue first.',
+    'Only the main session can use memory_add and memory_drop. The employee memory holds 20 memories or 3000 characters at most. Other sessions use memory_propose for a lesson.',
     'Use issue_close to close an issue. Put the first 8 characters of the issue id in text. Every session can close an issue.',
-    'Use memory_drop to archive a memory. Put the first 8 characters of the memory id in text. Only the main session can do this.',
-    'Use inbox_done after you sort the inbox. Put the first 8 characters of each inbox id in text, with commas between them. Only the main session can do this.',
+    'Use memory_drop to archive a memory. Put the first 8 characters of the memory id in text.',
     'The same open issue logged again only raises its count. The tool does not make a second line for it.'
 ].join(' ')
 
-export const employeeSpawnInputSchema: z.ZodTypeAny = z.object({
+export const spawnInputSchema: z.ZodTypeAny = z.object({
     task: z.string().min(1).max(20_000).describe('The one job the clone does, with everything it needs to know'),
     title: z.string().min(1).max(80).optional().describe('Short name of the job; shown in the session list'),
-    key: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/).optional().describe('Optional name of a long-lived clone: the next job with the same key goes to it while it is alive')
+    key: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/).optional().describe('Optional name of a long-lived clone: the next job with the same key goes to it while it is alive. The key "resident" is your resident clone: it keeps its context, comes back when it went offline, and does not count against the clone limit'),
+    machine: z.string().min(1).max(200).optional().describe('The machine the clone runs on: a machine id or a machine name from find kind=machine, for example "vm-1". Leave it out to run on your own machine. The machine must be online'),
+    directory: z.string().min(1).max(1000).optional().describe('The working folder of the clone, as an absolute path on the machine it runs on. Leave it out to use your own folder, or the home folder of the other machine when machine is set')
 })
 
-export const EMPLOYEE_SPAWN_DESCRIPTION = 'Start a clone of yourself: a new session with your identity that does one job in parallel and reports back to you with employee_send. Only the main session can do this, at most 5 clones run at once, and a clone cannot start clones. Use it for independent jobs; use task_escalate for big code changes.'
+export const SPAWN_DESCRIPTION = 'Start a clone of yourself: a new session with your identity that does one job in parallel. The clone sends its result back to you with send (to=parent, kind=result). Only 小哈 and the main session of an employee can use it. At most 10 clones work at the same time: a clone that has not sent its result, or is busy, takes a place; a clone that sent its result and is idle does not. A clone cannot start clones. When a clone has done its job, end it with clone_end. Use it for independent jobs. For large code changes, use task_escalate. Set machine when the job needs something that is only on another machine: a token, a login, data, a tool or a repository. The clone then runs on that machine with your identity (a copy of SOUL.md, AGENTS.md and MEMORY.md) and with an account of that machine. Its log and its result come back to you as usual. Paths are not shared between machines: put what the clone needs in task, not a path on your machine. An offline machine is refused with the code offline.'
 
-export const employeeSessionsInputSchema: z.ZodTypeAny = z.object({})
-
-export const EMPLOYEE_SESSIONS_DESCRIPTION = "List the sessions of your digital employee: the main session, clones, task sessions and scheduled runs, with each one's job, who sent it, whether it is online, and the last result it logged."
-
-export const employeeSendInputSchema: z.ZodTypeAny = z.object({
-    to: z.string().min(1).max(80).describe('"main" for the main session (woken if needed), "all" for every other live session, or a session id from employee_sessions'),
-    text: z.string().min(1).max(20_000).describe('The message: a job, a question, or a result')
+export const cloneEndInputSchema: z.ZodTypeAny = z.object({
+    clone: z.string().min(1).max(200).describe('The clone to end: session/<id> or the session id, as spawn returned it')
 })
 
-export const EMPLOYEE_SEND_DESCRIPTION = "Send a message to another session of your digital employee. It goes through the employee's work group, so the user sees it; an offline target is woken. Clones report results to the session that sent them with this tool."
+export const CLONE_END_DESCRIPTION = 'End a clone that you started with spawn, when it has done its job. Matemind archives the clone: its process stops, its history stays, and it can be resumed. Only 小哈 and the main session of an employee can use it, and only for clones that they started. A clone that is busy, or that asked something and may wait for the answer, is refused with a next step. A clone that already ended gives outcome already_ended. Idle clones that sent their result are also archived automatically after 24 hours.'
+
+export const findInputSchema: z.ZodTypeAny = z.object({
+    kind: z.enum(['session', 'employee', 'machine', 'group', 'task', 'schedule', 'report']).describe('What to list'),
+    query: z.string().max(200).optional().describe('Words that must be in the name or title, for example "acme 部署"'),
+    limit: z.number().int().min(1).max(100).optional().describe('Most items to return (default 30)')
+})
+
+export const FIND_DESCRIPTION = 'List the items of one kind in this Matemind workspace: session, employee, machine, group, task, schedule or report. Use query to keep only the items with these words in the name or title. Each line starts with the address of the item. Use that address in get and in send. All sessions can use it. It shows names and states only, never the text of a conversation. It changes nothing.'
+
+export const getInputSchema: z.ZodTypeAny = z.object({
+    ref: z.string().min(1).max(200).describe('The address of the item, for example session/<id>, employee/<id>, task/<id>, schedule/<id> or report/<id>'),
+    turns: z.number().int().min(0).max(10).optional().describe('For a session: how many of its last turns to add (0 to 10)')
+})
+
+export const GET_DESCRIPTION = 'Show the details of one item. Give its address in ref: session/<id>, employee/<id>, machine/<id>, group/<id>, task/<id>, schedule/<id> or report/<id>. For a session, set turns to add its last turns. Only 小哈 and the sessions of the same employee can read the turns of a session. For a report, it shows the markdown. It changes nothing.'
+
+export const statsInputSchema: z.ZodTypeAny = z.object({
+    view: z.enum(['attention', 'load', 'health']).describe('attention: what waits for the user; load: live and busy sessions per machine; health: tasks and scheduled runs of the last 7 days')
+})
+
+export const STATS_DESCRIPTION = 'Show numbers about the whole workspace. view=attention: what waits for the user (decisions, drafts, reports to accept, sessions that wait for an answer). view=load: live and busy sessions on each machine. view=health: tasks and scheduled runs of the last 7 days, done and failed. Only 小哈 and the main session of an employee can use it. It changes nothing.'
+
+export const sendInputSchema: z.ZodTypeAny = z.object({
+    to: z.string().min(1).max(200).describe('xiaoha, user, parent, session/<id>, employee/<id>, employee/<id>/all, group/<id> or task/<id>'),
+    kind: z.enum(['ask', 'tell', 'result', 'notify']).optional().describe('ask: you need an answer; tell (default): no answer needed; result: the answer to an ask; notify: a reminder, only to=user'),
+    text: z.string().min(1).max(20_000).describe('The message: a job, a question or a result. Put everything the reader needs in it.'),
+    thread: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/).optional().describe('For kind=result: the thread of the ask you answer'),
+    deadline_minutes: z.number().int().min(1).max(1440).optional().describe('For kind=ask: minutes to wait for the answer (default 30)')
+})
+
+export const SEND_DESCRIPTION = [
+    'Send a message to another session through Matemind. Write the address in to:',
+    '- xiaoha: 小哈, the overseer of the user. Send only a status change, a decision the user must make, or a risk, in at most 400 characters. Put details in a report and send the link. kind=tell waits for the next digest of 小哈; use kind=ask when the user must decide now.',
+    '- user: a push notification to the user.',
+    '- parent: the session that started you.',
+    '- session/<id>: one session.',
+    '- employee/<id>: the main session of the employee. Use it to work with another employee; do not ask 小哈 to pass a message on. employee/<id>/all: its live sessions.',
+    '- group/<id>: a line on the group timeline.',
+    '- task/<id>: the lead session of the task.',
+    'Set kind:',
+    '- ask: you need an answer. Set deadline_minutes.',
+    '- tell: you need no answer.',
+    '- result: the answer to an ask. Give its thread.',
+    '- notify: a reminder for the user. Use it only with to=user.',
+    'The message goes on a group timeline, so the user sees it. Matemind starts an offline target again.',
+    '小哈 can send to all addresses. Other sessions can send to xiaoha, user, parent, employee/<id> and a group they are in.',
+    'They can also send to the sessions of their task and to the sessions of their own employee. A clone of another employee is reached through its main session.',
+    'At most 20 messages an hour go from one employee to another employee. A session that took in external content cannot message another employee.',
+    'The result gives the thread. The answer to an ask comes into this session as a new message.',
+    'A message that starts with "[Matemind 消息" came from another session. Do what it asks. Then answer with send, kind=result and its thread.'
+].join('\n')
 
 export const reportUpdateInputSchema: z.ZodTypeAny = z.object({
     report_id: z.string().min(1).max(255),
@@ -190,15 +230,6 @@ export const reportUpdateInputSchema: z.ZodTypeAny = z.object({
     html_path: z.string().max(1000).optional().describe(`${HTML_PATH_DESCRIPTION} An empty string removes the page.`),
     metadata: z.unknown().optional(),
     handoff: reportHandoffSchema.optional()
-})
-
-export const reportGetInputSchema: z.ZodTypeAny = z.object({
-    report_id: z.string().min(1).max(255)
-})
-
-export const reportListInputSchema: z.ZodTypeAny = z.object({
-    limit: z.number().int().min(1).max(200).optional(),
-    session_id: z.string().min(1).max(255).optional()
 })
 
 export const reportAddAssetInputSchema: z.ZodTypeAny = z.object({
@@ -300,8 +331,8 @@ export const subtaskDoneInputSchema: z.ZodTypeAny = z.object({
     evidence: z.array(z.string().min(1).max(1000)).max(20).optional().describe('One piece of evidence each: a command and its result, a file and line, a screenshot path')
 })
 
-export const taskDecisionAskInputSchema: z.ZodTypeAny = z.object({
-    task_id: z.string().min(1).max(40),
+export const askUserInputSchema: z.ZodTypeAny = z.object({
+    task_id: z.string().min(1).max(40).optional().describe('The task id, when you work on a Matemind task'),
     question: z.string().min(1).max(300).describe('The one thing the user has to decide'),
     context: z.string().max(1000).optional().describe('Why it needs the user, in one or two sentences'),
     options: z.array(z.object({
@@ -309,7 +340,9 @@ export const taskDecisionAskInputSchema: z.ZodTypeAny = z.object({
         good: z.string().max(120).optional().describe('What picking it gains'),
         cost: z.string().max(120).optional().describe('What it costs')
     })).min(2).max(4),
-    recommended: z.string().max(80).optional().describe('The label you recommend')
+    recommended: z.string().max(80).optional().describe('The label you recommend'),
+    force: z.boolean().optional().describe('Only after Matemind answered that you need not ask: ask the user anyway. Needs force_reason'),
+    force_reason: z.string().max(500).optional().describe('With force: why only the user can answer this')
 })
 
 export const taskEscalateInputSchema: z.ZodTypeAny = z.object({
@@ -347,10 +380,11 @@ export const TASK_RUN_TOOL_DESCRIPTIONS = {
     task_decision_answer: 'Answer a decision on a task of your employee. Only the main session of the employee who owns the task can use this tool. Use the task_id, the decision_id and the exact label of one option from the Matemind message. Write the reason in one sentence. Do not answer when the decision pushes, deploys, spends money or sends something outside. Do not answer when you are not sure. Then Matemind asks the user after 10 minutes.',
     task_plan_submit: 'Submit how a confirmed Matemind task splits into subtasks. Each subtask goes to an executor session in its own git worktree. Do not change code yourself.',
     subtask_done: 'Tell Matemind your subtask is done, with a summary and evidence. Commit to your branch first. Do not push.',
-    task_decision_ask: 'Ask the user to decide something the work needs (a disagreement, out of scope, an unclear criterion, anything that pushes, deploys, spends or sends). Give 2 to 4 options with gains and costs. Go on with the parts that do not depend on it; the answer comes back to this session.',
     task_integrated: 'Tell Matemind the subtask branches are merged into one branch, with the test results.',
     task_review_submit: 'Submit your review of a Matemind task: one result per acceptance criterion (met / not_met / unclear) with evidence.'
 } as const
+
+export const ASK_USER_DESCRIPTION = 'Ask the user to decide one thing that the work needs. Examples: a disagreement, a change of scope, an unclear criterion, or a step that pushes, deploys, spends money or sends something outside. Give 2 to 4 options with gains and costs, and the label you recommend. In a task, give task_id. The decision then shows on the task page, and the answer comes back to this session. Outside a task, Matemind sends the user a notification. Then end your turn with the question and the options. The answer comes as the next user message. Continue with the parts that do not need the answer. Do not use it to ask the user to authorize a claude.ai connector (mcp__claude_ai_*): get the data in a local way, or write that it was not checked and continue.'
 
 export const TASK_DRAFT_SUBMIT_DESCRIPTION = 'Submit the goal and acceptance criteria you drafted for a Matemind task, during its guide step. The user ticks the criteria and answers the questions in the Matemind web app. Call it again with a new draft when the user asks for changes. Do not start the work.'
 
@@ -396,123 +430,58 @@ export const scheduleCreateInputSchema: z.ZodTypeAny = z.object({
 })
 
 export const scheduleUpdateInputSchema: z.ZodTypeAny = z.object({
-    id: z.string().min(1).max(80).describe('The scheduled task id, from schedule_list'),
+    id: z.string().min(1).max(80).describe('The scheduled task id, from find with kind=schedule'),
     ...scheduleFields,
     manual: z.boolean().optional().describe('true: remove the clock; the task runs only with Run now')
 })
 
-export const scheduleListInputSchema: z.ZodTypeAny = z.object({})
-
 export const SCHEDULE_TOOL_DESCRIPTIONS = {
     scheduled_run_done: 'Report the result of this scheduled run to Matemind. Call it once, at the end of every scheduled run. A run without it counts as failed and raises an alert.',
     schedule_create: 'Create a Matemind scheduled task: at each time of its cron (or once at run_at) Matemind starts a new session on this machine and sends the prompt. Give a cron, a run_at, or neither (run only on demand).',
-    schedule_list: "List the user's Matemind scheduled tasks with their next run and last result.",
     schedule_update: 'Change a Matemind scheduled task: its prompt, schedule, folder or settings. enabled=false pauses it; enabled=true resumes it.'
 } as const
 
-export const MATEMIND_MCP_TOOL_DEFINITIONS: MatemindMcpToolDefinition[] = [
-    {
-        name: 'change_title',
-        title: 'Change Chat Title',
-        description: 'Change the title of the current chat session',
-        inputSchema: changeTitleInputSchema
-    },
-    {
-        name: 'report_create',
-        title: 'Create Report',
-        description: REPORT_CREATE_DESCRIPTION,
-        inputSchema: reportCreateInputSchema
-    },
-    {
-        name: 'memory_propose',
-        title: 'Propose Memory',
-        description: MEMORY_PROPOSE_DESCRIPTION,
-        inputSchema: memoryProposeInputSchema
-    },
-    {
-        name: 'memory_search',
-        title: 'Search Memory',
-        description: MEMORY_SEARCH_DESCRIPTION,
-        inputSchema: memorySearchInputSchema
-    },
-    {
-        name: 'employee_whoami',
-        title: 'Employee Identity',
-        description: EMPLOYEE_WHOAMI_DESCRIPTION,
-        inputSchema: employeeWhoamiInputSchema
-    },
-    {
-        name: 'employee_log',
-        title: 'Employee Run Log',
-        description: EMPLOYEE_LOG_DESCRIPTION,
-        inputSchema: employeeLogInputSchema
-    },
-    { name: 'employee_spawn', title: 'Start a Clone', description: EMPLOYEE_SPAWN_DESCRIPTION, inputSchema: employeeSpawnInputSchema },
-    { name: 'employee_sessions', title: 'List My Sessions', description: EMPLOYEE_SESSIONS_DESCRIPTION, inputSchema: employeeSessionsInputSchema },
-    { name: 'employee_send', title: 'Message My Sessions', description: EMPLOYEE_SEND_DESCRIPTION, inputSchema: employeeSendInputSchema },
-    {
-        name: 'report_update',
-        title: 'Update Report',
-        description: 'Update a report: title, status, markdown or its full HTML page (html_path). To change one part, give section (its "## " heading) and markdown for that part only; do not send the whole report again. The share link stays the same; the result is a short line, not the report.',
+/** The description and input schema of every Matemind protocol tool. The registry (@matemind/protocol/matemindProtocol) gives the name, title and audience. */
+export const MATEMIND_TOOL_TEXT: Record<string, { description: string; inputSchema: z.ZodTypeAny }> = {
+    whoami: { description: WHOAMI_DESCRIPTION, inputSchema: whoamiInputSchema },
+    change_title: { description: 'Change the title of the current chat session', inputSchema: changeTitleInputSchema },
+    log: { description: LOG_DESCRIPTION, inputSchema: logInputSchema },
+    find: { description: FIND_DESCRIPTION, inputSchema: findInputSchema },
+    get: { description: GET_DESCRIPTION, inputSchema: getInputSchema },
+    stats: { description: STATS_DESCRIPTION, inputSchema: statsInputSchema },
+    send: { description: SEND_DESCRIPTION, inputSchema: sendInputSchema },
+    spawn: { description: SPAWN_DESCRIPTION, inputSchema: spawnInputSchema },
+    clone_end: { description: CLONE_END_DESCRIPTION, inputSchema: cloneEndInputSchema },
+    task_escalate: { description: TASK_ESCALATE_DESCRIPTION, inputSchema: taskEscalateInputSchema },
+    task_draft_submit: { description: TASK_DRAFT_SUBMIT_DESCRIPTION, inputSchema: taskDraftSubmitInputSchema },
+    task_plan_submit: { description: TASK_RUN_TOOL_DESCRIPTIONS.task_plan_submit, inputSchema: taskPlanSubmitInputSchema },
+    subtask_done: { description: TASK_RUN_TOOL_DESCRIPTIONS.subtask_done, inputSchema: subtaskDoneInputSchema },
+    task_integrated: { description: TASK_RUN_TOOL_DESCRIPTIONS.task_integrated, inputSchema: taskIntegratedInputSchema },
+    task_review_submit: { description: TASK_RUN_TOOL_DESCRIPTIONS.task_review_submit, inputSchema: taskReviewSubmitInputSchema },
+    task_decision_answer: { description: TASK_RUN_TOOL_DESCRIPTIONS.task_decision_answer, inputSchema: taskDecisionAnswerInputSchema },
+    schedule_create: { description: SCHEDULE_TOOL_DESCRIPTIONS.schedule_create, inputSchema: scheduleCreateInputSchema },
+    schedule_update: { description: SCHEDULE_TOOL_DESCRIPTIONS.schedule_update, inputSchema: scheduleUpdateInputSchema },
+    scheduled_run_done: { description: SCHEDULE_TOOL_DESCRIPTIONS.scheduled_run_done, inputSchema: scheduledRunDoneInputSchema },
+    report_create: { description: REPORT_CREATE_DESCRIPTION, inputSchema: reportCreateInputSchema },
+    report_update: {
+        description: 'Update a report. To change one part, give section (its "## " heading) and markdown for that part only; do not send the whole report again. Local image paths in markdown are uploaded as in report_create. The result is a short line, not the report.',
         inputSchema: reportUpdateInputSchema
     },
-    {
-        name: 'report_get',
-        title: 'Get Report',
-        description: 'Get full report details by report_id',
-        inputSchema: reportGetInputSchema
-    },
-    {
-        name: 'report_list',
-        title: 'List Reports',
-        description: 'List reports in current namespace',
-        inputSchema: reportListInputSchema
-    },
-    {
-        name: 'report_add_asset',
-        title: 'Add Report Asset',
-        description: REPORT_ADD_ASSET_DESCRIPTION,
-        inputSchema: reportAddAssetInputSchema
-    },
-    {
-        name: 'handoff_folders',
-        title: 'Handoff Folders',
-        description: HANDOFF_FOLDERS_DESCRIPTION,
-        inputSchema: handoffFoldersInputSchema
-    },
-    {
-        name: 'report_create_share',
-        title: 'Create Report Share',
+    report_add_asset: { description: REPORT_ADD_ASSET_DESCRIPTION, inputSchema: reportAddAssetInputSchema },
+    report_create_share: {
         description: 'Create a public share link for a report. Public links use /share/r/<token> (for example <report-public-base-url>/share/r/FrG7h-uOFtuKw0Ay1S8NNWhuBB9uNgDq).',
         inputSchema: reportCreateShareInputSchema
     },
-    {
-        name: 'task_draft_submit',
-        title: 'Submit Task Draft',
-        description: TASK_DRAFT_SUBMIT_DESCRIPTION,
-        inputSchema: taskDraftSubmitInputSchema
-    },
-    { name: 'task_escalate', title: 'Escalate Into a Task', description: TASK_ESCALATE_DESCRIPTION, inputSchema: taskEscalateInputSchema },
-    { name: 'task_plan_submit', title: 'Submit Task Plan', description: TASK_RUN_TOOL_DESCRIPTIONS.task_plan_submit, inputSchema: taskPlanSubmitInputSchema },
-    { name: 'subtask_done', title: 'Subtask Done', description: TASK_RUN_TOOL_DESCRIPTIONS.subtask_done, inputSchema: subtaskDoneInputSchema },
-    { name: 'task_decision_ask', title: 'Ask the User to Decide', description: TASK_RUN_TOOL_DESCRIPTIONS.task_decision_ask, inputSchema: taskDecisionAskInputSchema },
-    { name: 'task_decision_answer', title: 'Decide for the Employee', description: TASK_RUN_TOOL_DESCRIPTIONS.task_decision_answer, inputSchema: taskDecisionAnswerInputSchema },
-    { name: 'task_integrated', title: 'Branches Merged', description: TASK_RUN_TOOL_DESCRIPTIONS.task_integrated, inputSchema: taskIntegratedInputSchema },
-    { name: 'task_review_submit', title: 'Submit Task Review', description: TASK_RUN_TOOL_DESCRIPTIONS.task_review_submit, inputSchema: taskReviewSubmitInputSchema },
-    { name: 'scheduled_run_done', title: 'Scheduled Run Done', description: SCHEDULE_TOOL_DESCRIPTIONS.scheduled_run_done, inputSchema: scheduledRunDoneInputSchema },
-    { name: 'schedule_create', title: 'Create Scheduled Task', description: SCHEDULE_TOOL_DESCRIPTIONS.schedule_create, inputSchema: scheduleCreateInputSchema },
-    { name: 'schedule_list', title: 'List Scheduled Tasks', description: SCHEDULE_TOOL_DESCRIPTIONS.schedule_list, inputSchema: scheduleListInputSchema },
-    { name: 'schedule_update', title: 'Update Scheduled Task', description: SCHEDULE_TOOL_DESCRIPTIONS.schedule_update, inputSchema: scheduleUpdateInputSchema },
-    {
-        name: 'review_loop_worker_submit',
-        title: 'Submit Review Loop Worker Output',
+    handoff_folders: { description: HANDOFF_FOLDERS_DESCRIPTION, inputSchema: handoffFoldersInputSchema },
+    memory_propose: { description: MEMORY_PROPOSE_DESCRIPTION, inputSchema: memoryProposeInputSchema },
+    memory_search: { description: MEMORY_SEARCH_DESCRIPTION, inputSchema: memorySearchInputSchema },
+    ask_user: { description: ASK_USER_DESCRIPTION, inputSchema: askUserInputSchema },
+    review_loop_worker_submit: {
         description: 'Submit your execution results for the current ReviewLoop round. Call this when you have completed the instruction.',
         inputSchema: reviewLoopWorkerSubmitInputSchema
     },
-    {
-        name: 'review_loop_reviewer_submit',
-        title: 'Submit Review Loop Verdict',
+    review_loop_reviewer_submit: {
         description: 'Submit your review verdict for the current ReviewLoop round. Use action "continue" with feedback as next instruction, "pass" if all criteria met, "abort" if task is impossible, or "notify_user" if human input needed.',
         inputSchema: reviewLoopReviewerSubmitInputSchema
     }
-]
+}

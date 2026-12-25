@@ -1,3 +1,4 @@
+import type { CompanionContext, CompanionDecision, CompanionReply } from '@matemind/protocol'
 import type { ClaudeAccountSelection, ClaudeAccountPoolView } from '@matemind/protocol/schemas'
 import type {
     AttachmentMetadata,
@@ -28,11 +29,9 @@ import type {
     GroupMessagesResponse,
     GroupConversationTurnMessagesResponse,
     GroupConversationTurnsResponse,
-    GroupTasksResponse,
     GroupNoteResponse,
     UpdateGroupNoteResponse,
     RefreshGroupNoteResponse,
-    GroupTaskActionResponse,
     GroupsResponse,
     GroupResponse,
     MemoryResponse,
@@ -117,9 +116,20 @@ export class ApiClient {
         this.onUnauthorized = options?.onUnauthorized ?? null
     }
 
-    /** A hub path as a full URL when the app talks to a hub on another origin (server URL setting). */
+    /**
+     * A hub path as a full URL when the app talks to a hub on another origin (server URL setting).
+     * A /share/ path also carries the login token (?token=): an instance with MATEMIND_PUBLIC_SHARES_DISABLED
+     * serves shares only to a logged-in reader, and an iframe or a new tab cannot send the Bearer header.
+     * The hub then sets a cookie on /share, so the report's own images load too.
+     */
     hubUrl(path: string): string {
-        return this.buildUrl(path)
+        const url = this.buildUrl(path)
+        if (!path.startsWith('/share/') || path.startsWith('/share/r/_kit/')) return url
+        const token = (this.getToken ? this.getToken() : null) ?? this.token
+        if (!token) return url
+        const hash = url.indexOf('#')
+        const [base, frag] = hash >= 0 ? [url.slice(0, hash), url.slice(hash)] : [url, '']
+        return `${base}${base.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}${frag}`
     }
 
     private buildUrl(path: string): string {
@@ -353,17 +363,6 @@ export class ApiClient {
         )
     }
 
-    async getGroupTasks(groupId: string, options?: { limit?: number }): Promise<GroupTasksResponse> {
-        const params = new URLSearchParams()
-        if (typeof options?.limit === 'number' && Number.isFinite(options.limit)) {
-            params.set('limit', `${Math.max(1, Math.floor(options.limit))}`)
-        }
-        const qs = params.toString()
-        return await this.request<GroupTasksResponse>(
-            `/api/groups/${encodeURIComponent(groupId)}/tasks${qs ? `?${qs}` : ''}`
-        )
-    }
-
     async getGroupNote(groupId: string): Promise<GroupNoteResponse> {
         return await this.request<GroupNoteResponse>(`/api/groups/${encodeURIComponent(groupId)}/note`)
     }
@@ -389,27 +388,6 @@ export class ApiClient {
         })
     }
 
-    async claimGroupTask(groupId: string, taskId: string): Promise<GroupTaskActionResponse> {
-        return await this.request<GroupTaskActionResponse>(
-            `/api/groups/${encodeURIComponent(groupId)}/tasks/${encodeURIComponent(taskId)}/claim`,
-            { method: 'POST', body: JSON.stringify({}) }
-        )
-    }
-
-    async doneGroupTask(groupId: string, taskId: string): Promise<GroupTaskActionResponse> {
-        return await this.request<GroupTaskActionResponse>(
-            `/api/groups/${encodeURIComponent(groupId)}/tasks/${encodeURIComponent(taskId)}/done`,
-            { method: 'POST', body: JSON.stringify({}) }
-        )
-    }
-
-    async cancelGroupTask(groupId: string, taskId: string): Promise<GroupTaskActionResponse> {
-        return await this.request<GroupTaskActionResponse>(
-            `/api/groups/${encodeURIComponent(groupId)}/tasks/${encodeURIComponent(taskId)}/cancel`,
-            { method: 'POST', body: JSON.stringify({}) }
-        )
-    }
-
     async getMemory(): Promise<MemoryResponse> {
         return await this.request<MemoryResponse>('/api/memory')
     }
@@ -419,6 +397,7 @@ export class ApiClient {
         enabled?: boolean
         pureContextMode?: boolean
         updatedBy?: string
+        baseVersion?: string
     }): Promise<UpdateMemoryResponse> {
         return await this.request<UpdateMemoryResponse>('/api/memory', {
             method: 'PATCH',
@@ -438,6 +417,11 @@ export class ApiClient {
         return await this.request<import('../types/api').EmployeesResponse>('/api/employees')
     }
 
+    /** The workbench overview: one row per employee (inbox, issues, memories, last log) in one request. */
+    async getEmployeesOverview(): Promise<import('../types/api').EmployeeOverview> {
+        return await this.request<import('../types/api').EmployeeOverview>('/api/employees/overview')
+    }
+
     async getEmployee(id: string): Promise<import('../types/api').EmployeeDetailResponse> {
         return await this.request<import('../types/api').EmployeeDetailResponse>(`/api/employees/${encodeURIComponent(id)}`)
     }
@@ -448,6 +432,19 @@ export class ApiClient {
 
     async updateEmployee(id: string, patch: import('../types/api').EmployeePatch): Promise<{ employee: import('../types/api').Employee }> {
         return await this.request<{ employee: import('../types/api').Employee }>(`/api/employees/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) })
+    }
+
+    async updateEmployeeItem(id: string, patch: { title?: string; status?: 'open' | 'done' }): Promise<{ ok: boolean }> {
+        return await this.request<{ ok: boolean }>(`/api/employee-items/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) })
+    }
+
+    async mergeEmployeeItem(id: string, into: string): Promise<{ ok: boolean }> {
+        return await this.request<{ ok: boolean }>(`/api/employee-items/${encodeURIComponent(id)}/merge`, { method: 'POST', body: JSON.stringify({ into }) })
+    }
+
+    /** The user's order of the staff list, top to bottom; returns the list in the new order. */
+    async reorderEmployees(ids: string[]): Promise<import('../types/api').EmployeesResponse> {
+        return await this.request<import('../types/api').EmployeesResponse>('/api/employees/order', { method: 'POST', body: JSON.stringify({ ids }) })
     }
 
     async deleteEmployee(id: string): Promise<{ ok: boolean }> {
@@ -484,8 +481,8 @@ export class ApiClient {
         return await this.request<{ changed: boolean }>(`/api/employees/${encodeURIComponent(id)}/maintain`, { method: 'POST', body: JSON.stringify({}) })
     }
 
-    async getEmployeeIdentity(id: string): Promise<{ soul: string; agents: string }> {
-        return await this.request<{ soul: string; agents: string }>(`/api/employees/${encodeURIComponent(id)}/identity`)
+    async getEmployeeIdentity(id: string): Promise<{ soul: string; agents: string; missing?: string[]; home?: string }> {
+        return await this.request<{ soul: string; agents: string; missing?: string[]; home?: string }>(`/api/employees/${encodeURIComponent(id)}/identity`)
     }
 
     async saveEmployeeIdentity(id: string, file: 'soul' | 'agents', content: string): Promise<{ ok: boolean }> {
@@ -589,6 +586,11 @@ export class ApiClient {
             method: 'PATCH',
             body: JSON.stringify(payload)
         })
+    }
+
+    /** A report's share links; `active` says which ones still open (not revoked, not expired). */
+    async getReportShares(reportId: string): Promise<{ shares: Array<{ token: string; active: boolean; expiresAt: number | null }> }> {
+        return await this.request(`/api/reports/${encodeURIComponent(reportId)}/shares`)
     }
 
     async getReportDomainSettings(): Promise<ReportDomainResponse> {
@@ -989,7 +991,7 @@ export class ApiClient {
 
     async setThinkEffort(
         sessionId: string,
-        thinkEffort: 'auto' | 'low' | 'medium' | 'high' | 'max' | 'xhigh'
+        thinkEffort: 'auto' | 'low' | 'medium' | 'high' | 'max' | 'xhigh' | 'ultra' | 'persistent'
     ): Promise<void> {
         await this.request(`/api/sessions/${encodeURIComponent(sessionId)}/think-effort`, {
             method: 'POST',
@@ -1161,7 +1163,7 @@ export class ApiClient {
         directory: string,
         agent?: 'claude' | 'codex' | 'cursor' | 'gemini' | 'opencode',
         model?: string,
-        thinkEffort?: 'auto' | 'low' | 'medium' | 'high' | 'max' | 'xhigh',
+        thinkEffort?: 'auto' | 'low' | 'medium' | 'high' | 'max' | 'xhigh' | 'ultra' | 'persistent',
         serviceTier?: 'fast' | 'flex',
         yolo?: boolean,
         sessionType?: 'simple' | 'worktree',
@@ -1232,7 +1234,7 @@ export class ApiClient {
         directory?: string
         files?: Array<{ filename: string; mimeType: string; content: string }>
         /** Defaults for every session the task starts. */
-        settings?: { model?: string; thinkEffort?: 'auto' | 'low' | 'medium' | 'high' | 'max' | 'xhigh'; permissionMode?: PermissionMode }
+        settings?: { model?: string; thinkEffort?: 'auto' | 'low' | 'medium' | 'high' | 'max' | 'xhigh' | 'ultra' | 'persistent'; permissionMode?: PermissionMode }
     }): Promise<TaskView> {
         const result = await this.request<{ task: TaskView }>('/api/tasks', { method: 'POST', body: JSON.stringify(input) })
         return result.task
@@ -1443,6 +1445,14 @@ export class ApiClient {
         return await this.request('/api/gallery')
     }
 
+    async getHandbooks(): Promise<{ handbooks: import('../types/api').Handbook[] }> {
+        return await this.request('/api/gallery/handbooks')
+    }
+
+    async openHandbook(reportId: string): Promise<{ item: import('../types/api').GalleryItem | null }> {
+        return await this.request(`/api/gallery/handbooks/${encodeURIComponent(reportId)}/open`, { method: 'POST' })
+    }
+
     async getGalleryCandidates(
         query: string,
         range: { since?: number | null; until?: number | null; before?: { at: number; id: string } | null; limit?: number } = {}
@@ -1520,6 +1530,50 @@ export class ApiClient {
         })
     }
 
+    async askCompanion(
+        question: string,
+        history: { question: string; reply: string }[],
+        signal: AbortSignal,
+        audio: 'voice' | 'text' | 'muted',
+        context?: CompanionContext
+    ): Promise<CompanionReply> {
+        return await this.request('/api/voice/companion', {
+            method: 'POST', body: JSON.stringify({ question, history, audio, context }), signal
+        })
+    }
+
+    async resolveCompanion(input: CompanionDecision, signal: AbortSignal): Promise<CompanionReply> {
+        return await this.request('/api/voice/companion', {
+            method: 'POST', body: JSON.stringify(input), signal
+        })
+    }
+
+    /** 小哈的运行记录，存在本机 Hub（见 companion/journal.ts）。 */
+    async getCompanionJournal<E>(from: number, to: number): Promise<{ entries: E[] }> {
+        return await this.request(`/api/companion/journal?from=${from}&to=${to}`, { cache: 'no-store' })
+    }
+
+    async saveCompanionJournal<E>(entries: E[]): Promise<{ saved: number }> {
+        return await this.request('/api/companion/journal', { method: 'POST', body: JSON.stringify({ entries }) })
+    }
+
+    async clearCompanionJournal(): Promise<{ deleted: number }> {
+        return await this.request('/api/companion/journal', { method: 'DELETE' })
+    }
+
+    /**
+     * The brain room (Gemini cerebellum + Matemind brain) on this Hub: /api/voice/room, live-token, brain*.
+     * Same login and token refresh as every other call, but the caller reads the status itself (410 closed, 429 busy).
+     */
+    voiceRoomFetch = async (path: string, init: RequestInit): Promise<Response> => {
+        try {
+            return await this.fetchAuthorized(path, init)
+        } catch (error) {
+            if (error instanceof ApiError) return new Response(null, { status: error.status })
+            throw error
+        }
+    }
+
     async getDictationStatus(): Promise<{ available: boolean; model?: string; segmentSeconds?: number }> {
         return await this.request('/api/voice/dictation')
     }
@@ -1547,12 +1601,13 @@ export class ApiClient {
         })
     }
 
-    async transcribeAudio(audio: Blob, options?: { hotwords?: string[] }): Promise<{ text: string; audioSeconds?: number }> {
+    async transcribeAudio(audio: Blob, options?: { hotwords?: string[]; signal?: AbortSignal }): Promise<{ text: string; audioSeconds?: number }> {
         const hotwords = options?.hotwords?.filter(Boolean) ?? []
         const query = hotwords.length > 0 ? `?hotwords=${encodeURIComponent(hotwords.join(','))}` : ''
         return await this.request(`/api/voice/transcribe${query}`, {
             method: 'POST',
             headers: { 'content-type': audio.type || 'application/octet-stream' },
+            signal: options?.signal,
             body: audio
         })
     }

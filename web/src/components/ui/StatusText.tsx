@@ -29,3 +29,26 @@ export function StatusText(props: { tone: StatusTone; children: ReactNode; class
         </span>
     )
 }
+
+/** Break a message into its sentences (Chinese and English end marks), keeping the marks. */
+export function sentences(text: string): string[] {
+    return text.match(/[^。！？!?.]+[。！？!?.]*\s*/g)?.map(s => s.trim()).filter(Boolean) ?? [text]
+}
+
+/**
+ * A centred status message that can run to two lines (an error under the 小哈 figure).
+ * The shape sits above the text, not beside it, so a wrapped line stays centred under it;
+ * each sentence keeps together, so a line never breaks inside a word like 工作进度.
+ */
+export function StatusMessage(props: { tone: StatusTone; children: string; className?: string }) {
+    return (
+        <div role="status" className={cn('flex w-full flex-col items-center gap-1.5 text-center', TONE_CLASS[props.tone], props.className)}>
+            <StatusIcon tone={props.tone} className="h-5 w-5" />
+            <p className="max-w-[22em] text-balance">
+                {sentences(props.children).map((s, i) => (
+                    <span key={i} className="inline-block">{s}</span>
+                ))}
+            </p>
+        </div>
+    )
+}

@@ -29,13 +29,13 @@ export function catalogueNumber(n: number): string {
     return `No. ${String(n).padStart(2, '0')}`
 }
 
-export function StarButton(props: { starred: boolean; onToggle: () => void; className?: string; variant?: 'muted' | 'ghost' }) {
+export function StarButton(props: { /** Which work: a wall has many of these buttons. */ title: string; starred: boolean; onToggle: () => void; className?: string; variant?: 'muted' | 'ghost' }) {
     const { t } = useTranslation()
     return (
         <IconButton
             size="xs"
             variant={props.variant ?? 'muted'}
-            label={props.starred ? t('gallery.unstar') : t('gallery.star')}
+            label={`${props.starred ? t('gallery.unstar') : t('gallery.star')}：${props.title}`}
             aria-pressed={props.starred}
             onClick={props.onToggle}
             className={cn(props.starred ? 'text-[var(--social-fg)]' : 'text-[var(--social-fg-muted)]', props.className)}
@@ -46,9 +46,10 @@ export function StarButton(props: { starred: boolean; onToggle: () => void; clas
 }
 
 /** The star on a print: always there once starred; otherwise it shows when the pointer is over the print. */
-function PrintStar(props: { starred: boolean; onToggle: () => void }) {
+function PrintStar(props: { title: string; starred: boolean; onToggle: () => void }) {
     return (
         <StarButton
+            title={props.title}
             starred={props.starred}
             onToggle={props.onToggle}
             className={cn(
@@ -76,8 +77,11 @@ export function GalleryCard(props: {
     number: number
     now: number
     hubUrl: (path: string) => string
-    onOpen: () => void
+    onOpen: (e?: React.MouseEvent) => void
     onToggleStar: () => void
+    /** v2 opens the work in place under its row (Spaces §10.2): the card's main button is the disclosure head. */
+    disclosure?: { expanded: boolean; controls: string; id: string }
+    headRef?: React.Ref<HTMLButtonElement>
 }) {
     const { t } = useTranslation()
     const { item, now } = props
@@ -87,8 +91,12 @@ export function GalleryCard(props: {
         <article className="gallery-work group" style={fadeStyle(vitalityOf(item, now))}>
             <div className="relative">
                 <button
+                    ref={props.headRef}
+                    id={props.disclosure?.id}
                     type="button"
                     onClick={props.onOpen}
+                    aria-expanded={props.disclosure ? props.disclosure.expanded : undefined}
+                    aria-controls={props.disclosure?.controls}
                     aria-label={item.title}
                     className="gallery-stage flex aspect-square w-full items-center justify-center p-[7%] outline-none md:p-[13%] focus-visible:ring-2 focus-visible:ring-[var(--social-fg-subtle)]"
                 >
@@ -99,9 +107,9 @@ export function GalleryCard(props: {
                         className="gallery-print aspect-[4/5] h-full"
                     />
                 </button>
-                <PrintStar starred={item.starredAt !== null} onToggle={props.onToggleStar} />
+                <PrintStar title={props.item.title} starred={item.starredAt !== null} onToggle={props.onToggleStar} />
             </div>
-            <button type="button" onClick={props.onOpen} className="mt-3 block w-full text-left" tabIndex={-1}>
+            <button type="button" onClick={(e) => props.onOpen(e)} className="mt-3 block w-full text-left" tabIndex={-1}>
                 <div className="gallery-mono flex items-center justify-between gap-2 text-caption uppercase text-[var(--social-fg-subtle)]">
                     <span>{catalogueNumber(props.number)}</span>
                     <span className={phase === 'ending' ? 'text-[var(--social-warning)]' : undefined}>
@@ -157,7 +165,7 @@ export function FeaturedWork(props: {
                         className="gallery-print aspect-[4/5] h-full"
                     />
                 </button>
-                <PrintStar starred={item.starredAt !== null} onToggle={props.onToggleStar} />
+                <PrintStar title={props.item.title} starred={item.starredAt !== null} onToggle={props.onToggleStar} />
             </div>
             <button type="button" onClick={props.onOpen} className="block min-w-0 text-left" tabIndex={-1}>
                 <div className="gallery-mono text-caption uppercase text-[var(--social-fg-subtle)]">

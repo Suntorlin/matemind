@@ -6,6 +6,8 @@
 import { query } from './query'
 import type { SDKSystemMessage } from './types'
 import { logger } from '@/ui/logger'
+import { configuration } from '@/configuration'
+import { accountEnvironment, loadAccounts } from '@/claude/accounts/profiles'
 
 export interface SDKMetadata {
     tools?: string[]
@@ -29,7 +31,7 @@ function resolveStringArray(value: unknown): string[] | undefined {
  * Extract SDK metadata by running a minimal query and capturing the init message
  * @returns SDK metadata containing tools and slash commands
  */
-export async function extractSDKMetadata(): Promise<SDKMetadata> {
+export async function extractSDKMetadata(env?: NodeJS.ProcessEnv): Promise<SDKMetadata> {
     const abortController = new AbortController()
     
     try {
@@ -41,7 +43,8 @@ export async function extractSDKMetadata(): Promise<SDKMetadata> {
             options: {
                 allowedTools: ['Bash(echo)'],
                 maxTurns: 1,
-                abort: abortController.signal
+                abort: abortController.signal,
+                ...(env ? { env } : {})
             }
         })
 
@@ -88,7 +91,8 @@ export async function extractSDKMetadata(): Promise<SDKMetadata> {
  * Fires the extraction and updates metadata when complete
  */
 export function extractSDKMetadataAsync(onComplete: (metadata: SDKMetadata) => void): void {
-    extractSDKMetadata()
+    metadataEnvironment()
+        .then((env): Promise<SDKMetadata> | SDKMetadata => (env === 'skip' ? {} : extractSDKMetadata(env)))
         .then(metadata => {
             if (metadata.tools || metadata.slashCommands || metadata.model || metadata.availableModels) {
                 onComplete(metadata)
@@ -97,4 +101,26 @@ export function extractSDKMetadataAsync(onComplete: (metadata: SDKMetadata) => v
         .catch(error => {
             logger.debug('[metadataExtractor] Async extraction failed:', error)
         })
+}
+
+/**
+ * The account the session runs on also runs the metadata query. A session on the account pool
+ * (MATEMIND_CLAUDE_ACCOUNT_HANDOFF=1) never falls back to the machine's default login (~/.claude):
+ * when its account cannot be resolved, the query is skipped. Other sessions keep process.env.
+ */
+export async function metadataEnvironment(
+    base: NodeJS.ProcessEnv = process.env,
+    load: (home: string) => ReturnType<typeof loadAccounts> = loadAccounts
+): Promise<NodeJS.ProcessEnv | undefined | 'skip'> {
+    if (base.MATEMIND_CLAUDE_ACCOUNT_HANDOFF !== '1') return undefined
+    try {
+        const config = await load(configuration.happyHomeDir)
+        const selected = base.MATEMIND_CLAUDE_ACCOUNT || config.initialAccount
+        const profile = config.profiles.find((p) => p.id === selected && p.enabled !== false)
+        if (!profile) return 'skip'
+        return accountEnvironment(base, profile)
+    } catch (error) {
+        logger.debug('[metadataExtractor] No account for the metadata query; skipped:', error)
+        return 'skip'
+    }
 }

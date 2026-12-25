@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiClient, ApiError } from '@/api/client'
 import { clearPersistedQueries } from '@/lib/query-cache-persist'
+import { loginFault, passes, type LoginFault } from '@/lib/login-fault'
 import type { AuthResponse } from '@/types/api'
 
 export type AuthSource =
@@ -132,6 +133,10 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
     api: ApiClient | null
     isLoading: boolean
     error: string | null
+    /** The same failure, for the page to say in words. */
+    fault: LoginFault | null
+    /** Try to log in again now. It also happens by itself when the server could not be reached. */
+    retry: () => void
     needsBinding: boolean
     requiresLogin: boolean
     bind: (accessToken: string) => Promise<void>
@@ -140,7 +145,16 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
     const [token, setToken] = useState<string | null>(() => initialCached?.token ?? null)
     const [user, setUser] = useState<AuthResponse['user'] | null>(() => initialCached?.user ?? null)
     const [isLoading, setIsLoading] = useState<boolean>(false)
-    const [error, setError] = useState<string | null>(null)
+    const [error, setErrorText] = useState<string | null>(null)
+    const [fault, setFault] = useState<LoginFault | null>(null)
+    const setError = useCallback((text: string | null, why: LoginFault = 'authFailed') => {
+        setErrorText(text)
+        setFault(text === null ? null : why)
+    }, [])
+    // tries: how often the login failed in a row. attempt: starts the login again.
+    const [attempt, setAttempt] = useState(0)
+    const [tries, setTries] = useState(0)
+    const retry = useCallback(() => setAttempt((n) => n + 1), [])
     const [needsBinding, setNeedsBinding] = useState<boolean>(false)
     const [requiresLogin, setRequiresLogin] = useState<boolean>(false)
     const refreshPromiseRef = useRef<Promise<string | null> | null>(null)
@@ -212,7 +226,7 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
                     const msg = currentSource.type === 'telegram'
                         ? 'Session expired. Reopen the Mini App from Telegram.'
                         : 'Session expired. Please login again.'
-                    setError(msg)
+                    setError(msg, 'expired')
                     return null
                 }
                 throw error
@@ -229,7 +243,7 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
                 refreshPromiseRef.current = null
             }
         }
-    }, [baseUrl])
+    }, [baseUrl, setError])
 
     const bind = useCallback(async (accessToken: string) => {
         const currentSource = authSourceRef.current
@@ -249,12 +263,12 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
             setNeedsBinding(false)
             setRequiresLogin(false)
         } catch (error) {
-            setError(error instanceof Error ? error.message : 'Binding failed')
+            setError(error instanceof Error ? error.message : 'Binding failed', loginFault(error))
             throw error
         } finally {
             setIsLoading(false)
         }
-    }, [baseUrl])
+    }, [baseUrl, setError])
 
     const api = useMemo(() => (
         token
@@ -282,7 +296,7 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
         setError(null)
         setNeedsBinding(false)
         setRequiresLogin(false)
-    }, [baseUrl])
+    }, [baseUrl, setError])
 
     useEffect(() => {
         let isCancelled = false
@@ -308,7 +322,8 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
             }
 
             setIsLoading(true)
-            setError(null)
+            // On a new try the page keeps saying what is wrong until this one is answered.
+            if (attempt === 0) setError(null)
             setNeedsBinding(false)
             setRequiresLogin(false)
             try {
@@ -318,6 +333,8 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
                 writeCachedAuth(baseUrl, authSource, auth)
                 setToken(auth.token)
                 setUser(auth.user)
+                setError(null)
+                setTries(0)
                 setNeedsBinding(false)
                 setRequiresLogin(false)
             } catch (e) {
@@ -336,7 +353,8 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
                 }
                 setNeedsBinding(false)
                 setRequiresLogin(rejected)
-                setError(e instanceof Error ? e.message : 'Auth failed')
+                setError(e instanceof Error ? e.message : 'Auth failed', rejected ? 'expired' : loginFault(e))
+                setTries((n) => n + 1)
             } finally {
                 if (!isCancelled) {
                     setIsLoading(false)
@@ -349,7 +367,30 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
         return () => {
             isCancelled = true
         }
-    }, [authSource, baseUrl])
+    }, [attempt, authSource, baseUrl, setError])
+
+    // The server did not answer: go on trying, so the page opens by itself when the network or the server is back.
+    const waits = !!authSource && !token && passes(fault)
+    useEffect(() => {
+        if (!waits) {
+            return
+        }
+        const timer = setTimeout(retry, Math.min(2_000 * 2 ** Math.max(0, tries - 1), 15_000))
+        return () => clearTimeout(timer)
+    }, [retry, tries, waits])
+    useEffect(() => {
+        if (!waits) {
+            return
+        }
+        // The browser says online a moment before requests get through.
+        let soon: ReturnType<typeof setTimeout> | undefined
+        const back = () => { clearTimeout(soon); soon = setTimeout(retry, 500) }
+        window.addEventListener('online', back)
+        return () => {
+            clearTimeout(soon)
+            window.removeEventListener('online', back)
+        }
+    }, [retry, waits])
 
     useEffect(() => {
         if (!token || !authSource) {
@@ -419,5 +460,5 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
         }
     }, [authSource, refreshAuth])
 
-    return { token, user, api, isLoading, error, needsBinding, requiresLogin, bind }
+    return { token, user, api, isLoading, error, fault, retry, needsBinding, requiresLogin, bind }
 }

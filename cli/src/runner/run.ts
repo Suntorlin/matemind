@@ -20,13 +20,16 @@ import { isBunCompiled, projectPath } from '@/projectPath';
 import { cleanupRunnerState, getInstalledCliMtimeMs, isRunnerRunningCurrentlyInstalledHappyVersion, stopRunner } from './controlClient';
 import { normalizeClaudeModelValue } from '@matemind/protocol';
 import { startRunnerControlServer } from './controlServer';
+import { allowedWorkdirRoots, checkWorkdirAllowed } from './allowedWorkdirs';
 import { createWorktree, removeWorktree, type WorktreeInfo } from './worktree';
-import { join, resolve as resolvePath } from 'path';
+import { join } from 'path';
 import { homedir } from 'os';
 import { resolveVaultRoot } from '@/modules/employees/employeeFsHandlers';
+import { resolveEmployeeDir } from '@/modules/employees/employeeIdentityCopy';
 import { buildMachineMetadata } from '@/agent/sessionFactory';
 import { configuration } from '@/configuration';
 import { getProjectPath } from '@/claude/utils/path';
+import { claudeEffortArgs } from '@/claude/modelMode';
 
 export async function startRunner(): Promise<void> {
   // We don't have cleanup function at the time of server construction
@@ -217,6 +220,13 @@ export async function startRunner(): Promise<void> {
       let worktreeInfo: WorktreeInfo | null = null;
       let happyProcess: ReturnType<typeof spawnHappyCLI> | null = null;
 
+      // Trial-instance guard (MATEMIND_ALLOWED_WORKDIRS): never start a session in a folder outside the allowed roots.
+      const workdirRefusal = checkWorkdirAllowed(directory, allowedWorkdirRoots());
+      if (workdirRefusal) {
+        logger.debug(`[RUNNER RUN] ${workdirRefusal}`);
+        return { type: 'error', errorMessage: workdirRefusal };
+      }
+
       if (sessionType === 'simple') {
         try {
           await fs.access(directory);
@@ -390,7 +400,7 @@ export async function startRunner(): Promise<void> {
           };
         }
 
-        if (agent === 'claude' && thinkEffort && thinkEffort !== 'auto' && thinkEffort !== 'xhigh' && thinkEffort !== 'max') {
+        if (agent === 'claude' && thinkEffort && (thinkEffort === 'low' || thinkEffort === 'medium' || thinkEffort === 'high')) {
           extraEnv = {
             ...extraEnv,
             CLAUDE_CODE_EFFORT_LEVEL: thinkEffort
@@ -400,19 +410,25 @@ export async function startRunner(): Promise<void> {
         if (options.employee) {
           // The child acts as this digital employee: it reads SOUL/AGENTS/MEMORY from the home folder under the
           // vault and tags its session metadata with the employee id.
-          const vaultRoot = await resolveVaultRoot();
-          if (!vaultRoot) {
-            return { type: 'error', errorMessage: 'vaultRoot is not configured on this machine; employee sessions need it' };
+          // A session away from the employee's home machine reads the copy the hub sent instead.
+          const employeeDir = await resolveEmployeeDir(options.employee, {
+            vaultRoot: await resolveVaultRoot(),
+            copyRoot: join(configuration.happyHomeDir, 'employee-identity')
+          });
+          if ('error' in employeeDir) {
+            return { type: 'error', errorMessage: employeeDir.error };
           }
           extraEnv = {
             ...extraEnv,
             MATEMIND_EMPLOYEE_ID: options.employee.id,
             MATEMIND_EMPLOYEE_NAME: options.employee.name,
-            MATEMIND_EMPLOYEE_DIR: resolvePath(vaultRoot, options.employee.home),
+            MATEMIND_EMPLOYEE_DIR: employeeDir.dir,
+            ...(employeeDir.copy ? { MATEMIND_EMPLOYEE_DIR_COPY: '1' } : {}),
             ...(typeof options.employee.compactThreshold === 'number'
               ? { MATEMIND_EMPLOYEE_COMPACT_THRESHOLD: String(options.employee.compactThreshold) }
               : {}),
-            ...(options.employee.role ? { MATEMIND_EMPLOYEE_ROLE: options.employee.role } : {})
+            ...(options.employee.role ? { MATEMIND_EMPLOYEE_ROLE: options.employee.role } : {}),
+            ...(options.employee.dispatchOnly ? { MATEMIND_EMPLOYEE_DISPATCH_ONLY: '1' } : {})
           };
         }
 
@@ -447,9 +463,7 @@ export async function startRunner(): Promise<void> {
         if (agent === 'codex' && serviceTier) {
           args.push('--service-tier', serviceTier);
         }
-        if (agent === 'claude' && (thinkEffort === 'low' || thinkEffort === 'medium' || thinkEffort === 'high' || thinkEffort === 'max')) {
-          args.push('--effort', thinkEffort);
-        }
+        if (agent === 'claude') args.push(...claudeEffortArgs(thinkEffort));
         if (yolo) {
           if (agent === 'codex') {
             args.push('--auto-approve');
@@ -774,7 +788,9 @@ export async function startRunner(): Promise<void> {
     apiMachine.setRPCHandlers({
       spawnSession,
       stopSession,
-      requestShutdown: () => requestShutdown('matemind-app')
+      requestShutdown: () => requestShutdown('matemind-app'),
+      // v2 reconnect check: the sessions this runner tracks (children with a hub session id).
+      listSessions: () => getCurrentChildren().filter((s) => !!s.happySessionId).map((s) => ({ sessionId: s.happySessionId!, pid: s.pid }))
     });
 
     // Connect to server

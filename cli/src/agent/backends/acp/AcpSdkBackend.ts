@@ -125,14 +125,19 @@ export class AcpSdkBackend implements AgentBackend {
         return sessionId;
     }
 
+    /** The model that was asked for and that the agent does not have. It would answer with another one and not say so: the caller decides. */
+    modelRefused: string | null = null;
+
     private async applySessionModel(sessionId: string): Promise<void> {
         const modelId = this.options.sessionModel;
         if (!modelId || !this.transport) return;
         try {
             await this.transport.sendRequest('session/set_model', { sessionId, modelId });
+            this.modelRefused = null;
             logger.debug(`[ACP] session/set_model ${modelId}`);
         } catch (error) {
-            logger.warn(`[ACP] session/set_model ${modelId} failed; keeping the agent default`, error);
+            this.modelRefused = modelId;
+            logger.warn(`[ACP] session/set_model ${modelId} failed; the agent would take its own default`, error);
         }
     }
 

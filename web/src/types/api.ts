@@ -99,6 +99,8 @@ export type Machine = {
         host: string
         platform: string
         happyCliVersion: string
+        /** What it can run, with a login: 'claude,codex,gemini'. */
+        agents?: string
         displayName?: string
         /** Unset means always-on. */
         role?: MachineRole
@@ -343,10 +345,6 @@ export type GroupMessagesResponse = {
     }
 }
 
-export type GroupTasksResponse = {
-    tasks: GroupTask[]
-}
-
 export type CreateGroupResponse = {
     group: GroupDetail
 }
@@ -381,10 +379,6 @@ export type RefreshGroupNoteResponse = {
     reason?: string
 }
 
-export type GroupTaskActionResponse = {
-    task: GroupTask
-}
-
 // ---- Scheduled task types ----
 
 export type {
@@ -415,7 +409,10 @@ export type {
     EmployeeInput,
     EmployeePatch,
     EmployeeIssue,
-    EmployeeSessionView
+    EmployeeSessionView,
+    EmployeeOverview,
+    EmployeeOverviewRow,
+    EmployeeOverviewMemory
 } from '@matemind/protocol/schemas'
 
 export type EmployeesResponse = { employees: import('@matemind/protocol/schemas').Employee[] }
@@ -434,7 +431,7 @@ export type EmployeeWakeResponse = {
 export type EmployeeCloneResponse = {
     sessionId: string
     /** created = a new clone; sent = the live clone with the same key got the job. */
-    outcome: 'created' | 'sent'
+    outcome: 'created' | 'sent' | 'resumed'
 }
 
 /** The sessions tab: every session of the employee with its role, plus the work group once one exists. */
@@ -459,6 +456,8 @@ export type EmployeeMetrics = {
     guard: { sessions: number; warnings: number; alerts: number }
     issues: { opened: number; closed: number; open: number; avgResolutionDays: number | null }
     corrections: { count: number }
+    /** Busy stretches of the main session; absent in reviews written before it was measured. */
+    mainBusy?: { spans: number; medianMs: number | null; p90Ms: number | null; maxMs: number | null; over60s: number }
 }
 
 /** One weekly review row; score stays null until the user reviews it. */
@@ -564,6 +563,7 @@ export type GlobalMemory = {
     content: string
     updatedAt: number
     bytes: number
+    version: string
     enabled: boolean
     pureContextMode: boolean
 }
@@ -710,7 +710,7 @@ export type NewSessionDefaults = {
     agent?: 'claude' | 'codex' | 'cursor' | 'gemini' | 'opencode'
     model?: string
     customModel?: string
-    thinkEffort?: 'auto' | 'low' | 'medium' | 'high' | 'max' | 'xhigh'
+    thinkEffort?: 'auto' | 'low' | 'medium' | 'high' | 'max' | 'xhigh' | 'ultra' | 'persistent'
     serviceTier?: 'auto' | 'fast' | 'flex'
     yoloMode?: boolean
     claudeAccountId?: string
@@ -766,6 +766,8 @@ export type UsageOverview = {
 export type UsageOverviewResponse = {
     success: boolean
     overview?: UsageOverview
+    /** A newer count is on its way. */
+    counting?: boolean
     error?: string
 }
 
@@ -1021,9 +1023,14 @@ export type GalleryItem = {
     expiresAt: number | null
     /** Set = starred: on show whatever the period says. */
     starredAt: number | null
+    /** Set = the handbook of this employee. */
+    handbook?: string | null
 }
 
 export type GalleryResponse = { items: GalleryItem[] }
+
+/** The handbook of one employee, for the employee page. */
+export type Handbook = { employeeId: string; reportId: string; title: string; lead: string | null; updatedAt: number }
 
 /** A recent report that can go into the gallery. */
 export type GalleryCandidate = {

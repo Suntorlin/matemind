@@ -29,6 +29,7 @@ type MachineAlivePayload = {
     machineId: string
     time: number
     load?: MachineLoad
+    connected?: boolean
 }
 
 export type CliHandlersDeps = {

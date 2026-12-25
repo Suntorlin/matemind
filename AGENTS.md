@@ -6,7 +6,7 @@ Short guide for AI agents in this repo. Prefer progressive loading: start with t
 
 ## What is Matemind?
 
-Local-first platform for running AI coding agents (Claude Code, Codex, Gemini) with remote control via web/phone. CLI wraps agents and connects to hub; hub serves web app and handles real-time sync.
+Local-first team of AI employees on top of coding agents (Claude Code, Codex, Gemini). User says what they want in one box; inbox shows only what needs them. CLI wraps agents and connects to hub; hub schedules work, serves web app, handles real-time sync.
 
 ## Repo layout
 
@@ -31,14 +31,14 @@ Bun workspaces; `shared` consumed by cli, hub, web.
      │                        │                        │
      ├─ Wraps Claude/Codex    ├─ SQLite persistence   ├─ TanStack Query
      ├─ Socket.IO client      ├─ Session cache        ├─ SSE for updates
-     └─ RPC handlers          ├─ RPC gateway          └─ assistant-ui
+     └─ RPC handlers          ├─ RPC gateway          └─ v2 pages
                               └─ Telegram bot
 ```
 
 **Data flow:**
 1. CLI spawns agent (claude/codex/gemini), connects to hub via Socket.IO
 2. Agent events → CLI → hub (socket `message` event) → DB + SSE broadcast
-3. Web subscribes to SSE `/api/events`, receives live updates
+3. Web subscribes to SSE `/api/v2/stream` and `/api/events`, receives live updates
 4. User actions → Web → hub REST API → RPC to CLI → agent
 
 ## Reference docs
@@ -47,7 +47,10 @@ Bun workspaces; `shared` consumed by cli, hub, web.
 - `cli/README.md` - CLI commands, config, runner
 - `hub/README.md` - Hub config, HTTP API, Socket.IO events
 - `web/README.md` - Routes, components, hooks
-- `web/DESIGN.md` - Web design system: principles, tokens, components (read before any UI change)
+- `docs/v2/ARCHITECTURE.md` - Contexts, core abstractions, invariants, decisions (Chinese; read before any hub change)
+- `docs/v2/protocols/` - Write path, injection, outbox, drills (Chinese)
+- `docs/v2/UI.md` - Rules of the web app (Chinese; read before any UI change)
+- `web/DESIGN.md` - Tokens; shared components of login, gallery, voice room, report pages
 - `docs/guide/` - User guides (installation, how-it-works, FAQ)
 
 ## Shared rules
@@ -59,7 +62,7 @@ Bun workspaces; `shared` consumed by cli, hub, web.
 - Prefer 4-space indentation
 - Zod for runtime validation (schemas in `shared/src/schemas.ts`)
 - Write necessary tests ONLY.
-- Web UI: follow `web/DESIGN.md` (tokens + `components/ui` primitives only; 44px touch targets; light + dark)
+- Web pages: only `web/src/v2/kit` pieces, per `docs/v2/UI.md` (44px touch targets; light + dark); `kit/standards.test.ts` checks it
 - The repo is public: no secrets, private hosts, personal paths, emails or internal IPs; no screenshots, recordings, logs or agent state (`.playwright-mcp/`, `.omx/`, `test-results/`). Use placeholders (`matemind.example.com`, `/Users/me`, `test@example.com`). Git hooks and CI run `scripts/safety/check-public-safety.ts`; install the hooks once with `bun run safety:install-hooks`
 
 ## Common commands (repo root)
@@ -70,6 +73,7 @@ bun run test            # cli + hub + web tests
 bun run dev             # hub + web concurrently
 bun run safety:check    # Nothing private in the tracked files
 bun run build:single-exe # All-in-one binary
+bun run --cwd web build:demo # Web app with demo data, no hub
 ```
 
 ## Local dev isolation (stable + dev)
@@ -139,6 +143,8 @@ Expected: `/health` OK; process command shows `~/.local/bin/matemind hub`.
 - `ui/` - Terminal UI (Ink components)
 
 ### Hub (`hub/src/`)
+- `v2/` - Work lines, memory, inbox, monitor, identity, planner; one folder per context, wired in `v2/boot.ts`. New code goes here
+- The folders below - sessions, machines, sockets, reports, push. `v2/` runs on top of them
 - `web/routes/` - REST API endpoints
 - `socket/` - Socket.IO setup
 - `socket/handlers/cli/` - CLI event handlers (session, terminal, machine, RPC)
@@ -151,15 +157,17 @@ Expected: `/health` OK; process command shows `~/.local/bin/matemind hub`.
 - `visibility/` - Client visibility tracking
 
 ### Web (`web/src/`)
-- `routes/` - TanStack Router pages
-- `routes/sessions/` - Session views (chat, files, terminal)
-- `components/` - Reusable UI (SessionList, SessionChat, NewSession/)
-- `hooks/queries/` - TanStack Query hooks
-- `hooks/mutations/` - Mutation hooks
+- `v2/api/` - Data: types, hooks, hub source, demo source
+- `v2/kit/` - The only place for styles
+- `v2/screens/` - Pages, built from the kit
+- `companion/` - Voice room
+- `components/` - Login, gallery, report frame
+- `demo/` - Demo build (`VITE_DEMO=1`): made-up data, no hub
 - `hooks/useSSE.ts` - SSE subscription
 - `api/client.ts` - API client wrapper
 
 ### Shared (`shared/src/`)
+- `v2/` - Contracts: lines, memory, inbox, HTTP routes, MCP tools
 - `types.ts` - Core types (Session, Message, Machine)
 - `schemas.ts` - Zod schemas for validation
 - `socket.ts` - Socket.IO event types
@@ -168,7 +176,7 @@ Expected: `/health` OK; process command shows `~/.local/bin/matemind hub`.
 
 ## Testing
 
-- Test framework: Vitest (via `bun run test`)
+- Test framework: Vitest (cli, web), `bun test` (hub)
 - Test files: `*.test.ts` next to source
 - Run: `bun run test` (from root) or `bun run test` (from package)
 - Hub tests: `hub/src/**/*.test.ts`

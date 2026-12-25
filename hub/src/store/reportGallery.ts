@@ -52,6 +52,40 @@ function toReport(row: DbGalleryReportRow): StoredReport {
     }
 }
 
+/**
+ * The employee whose handbook a report is: metadata.handbook holds the employee id. Null for every other report.
+ * Some agents send metadata as JSON text, so a string is read too.
+ */
+export function handbookOf(metadata: unknown): string | null {
+    const value = typeof metadata === 'string' ? safeJsonParse(metadata) : metadata
+    const id = value && typeof value === 'object' ? (value as Record<string, unknown>).handbook : null
+    return typeof id === 'string' && id.trim() ? id.trim() : null
+}
+
+/**
+ * How long the links of a handbook open after the user last opened it. Every opening starts the time again, so a
+ * handbook in use never closes, and one that nobody reads does not stay open to whoever has a link.
+ */
+export const HANDBOOK_OPEN_MS = 3 * 24 * 60 * 60 * 1000
+
+/** The handbook of each employee: the one changed last when two reports name the same employee. */
+export function listHandbooks(db: Database, namespace: string): Array<{ employeeId: string; report: StoredReport }> {
+    const rows = db.prepare(`
+        SELECT r.id, r.namespace, r.session_id, r.task_id, r.title, r.status, substr(r.markdown, 1, ${HEAD_CHARS}) AS head,
+               r.metadata, r.created_at, r.updated_at,
+               r.id AS report_id, 0 AS added_at, NULL AS expires_at, NULL AS starred_at
+        FROM reports r
+        WHERE r.namespace = ? AND r.metadata LIKE '%handbook%'
+        ORDER BY r.updated_at DESC, r.id DESC
+    `).all(namespace) as DbGalleryReportRow[]
+    const latest = new Map<string, StoredReport>()
+    for (const report of rows.map(toReport)) {
+        const employeeId = handbookOf(report.metadata)
+        if (employeeId && !latest.has(employeeId)) latest.set(employeeId, report)
+    }
+    return [...latest].map(([employeeId, report]) => ({ employeeId, report }))
+}
+
 /** On show: starred, kept until removed, or not yet expired. */
 export function isEntryOnShow(entry: StoredGalleryEntry, now: number = Date.now()): boolean {
     return entry.starredAt !== null || entry.expiresAt === null || entry.expiresAt > now

@@ -6,8 +6,8 @@ Matemind is hapi plus a layer that understands you. It keeps hapi's local-first 
 
 | Question | Answer |
 |---|---|
-| What does Matemind keep from hapi? | Local-first hub, single binary, relay, remote control, approvals, terminal, voice, PWA, Telegram Mini App |
-| What does Matemind add? | Memory from your own words, group chat between sessions, reports with share links, a review loop, tools to organise many sessions, multiple Claude accounts |
+| What does Matemind keep from hapi? | Local-first hub, single binary, relay, terminal, PWA, Telegram |
+| What does Matemind add? | Employees that own work, an inbox with only what needs you, memory from your own words, reports with share links, schedules, rules that repair stuck work, multiple Claude accounts |
 | What does hapi have that Matemind does not? | Native iOS and Android apps, and any upstream feature added after the fork |
 | Who should pick Matemind? | You run many agent sessions and want fewer things to read and decide |
 | Who should pick hapi? | You want native mobile apps, or a smaller tool that only does remote control |
@@ -16,26 +16,28 @@ Matemind is hapi plus a layer that understands you. It keeps hapi's local-first 
 
 hapi lets you control your agent sessions from your phone. Matemind starts from you, not from the sessions. You are the captain. Your agents are the crew. Matemind is the first mate.
 
-### Understand you
+### Say what you want
 
-- **Memory from your own words.** The hub reads your own messages and proposes lasting rules. Each rule keeps your exact quote. You approve each rule before it counts.
-- **Agent proposals wait.** Agents can call `memory_propose`. Matemind only watches these proposals. A proposal goes to you after 3 mentions in 30 days, or when you say the same thing. An agent cannot claim that you said something.
-- **Group chat between sessions.** `@name` sends a task to one session. `@all` sends it to every online member. One member keeps a shared group note with roles, goal, progress, to-dos and risks.
+- **Employees.** You give work to employees, not to sessions. Matemind starts and ends the sessions.
+- **One box.** Many things in one message become separate items, each with one owner.
+- **Supervisor and overseer.** One employee takes work that you gave to nobody. Another one, Xiaoha, watches all of them and answers your questions.
 
-Memory is experimental. It records and asks for approval. It does not yet add approved memories to sessions.
+### Decide less
+
+- **Inbox.** Only decisions, finished work, broken rules, faults and digests reach you.
+- **Reports.** Agents write reports. You mark a passage and send your notes back. A report can get a public share link.
+- **Handover.** In the morning you see what happened overnight.
 
 ### Keep watch
 
-- **Organise many sessions.** Tags, tasks, pin to top and snooze. They sync across devices.
-- **Phone-first list.** A chat-app style list with a pinned row and LIVE / ASK badges, so you see at a glance which session needs you.
-- **Multiple Claude accounts.** See the quota left on each account and switch by hand. An experimental option switches when an account hits its limit.
+- **Rules that repair.** Stuck work, lost sessions and missed schedules get one repair, then one message to you.
+- **Several Claude accounts.** See the quota left on each account. Matemind can go to the next one when one hits its limit.
 - **Usage and cost.** Token totals and cost estimates from local Claude and Codex logs.
 
-### Bottom line
+### Remember
 
-- **Reports.** Agents publish reports through MCP tools (`mcp__matemind__report_*`). A report can get a public share link.
-- **Review loop.** A reviewer session checks a worker session against your acceptance criteria. It passes the work, sends it back, stops, or asks you.
-- **Brief view.** Show only the conclusion of each turn, the replies, or all steps.
+- **Memory from your own words.** Say "always do it like this". The rule keeps your quote, and employees get it when they start work.
+- **Candidates.** What an agent proposes waits until it proves useful, and expires after 30 days.
 
 ## What hapi has that Matemind does not
 
@@ -43,6 +45,8 @@ We want you to pick the right tool. These are the gaps we know of.
 
 - **Native mobile apps.** Upstream hapi has native iOS (SwiftUI/UIKit) and Android (Kotlin Compose) clients. Matemind has only the web app, which you can install as a PWA.
 - **Newer upstream features.** hapi keeps moving. Check the [hapi README](https://github.com/tiann/hapi) for features added after Matemind forked. We have not checked each one against Matemind.
+- **Approve tool requests in the web app.** Matemind's web app cannot do this yet. Telegram can.
+- **English, in full.** The pages are in English and Chinese. The splitting of a request understands Chinese only, and phone notifications are in Chinese.
 - **The relay service.** `matemind hub --relay` uses the relay that upstream hapi runs (`relay.hapi.run` by default). Matemind does not run its own relay yet.
 - **Simplicity.** Matemind has more screens and more settings. If you only need remote control, hapi is smaller.
 

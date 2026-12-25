@@ -1,0 +1,32 @@
+/* 工位墙 the user arranges: the desk in the hand, its pin and its menu button. Tokens only. */
+.m-staffwall__at { position: fixed; pointer-events: none; }
+.m-desk--can { position: relative; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+.m-desk--can[data-lifted] { z-index: 2; border-color: transparent; border-radius: var(--radius-control); corner-shape: var(--corner); background: var(--bg-surface); box-shadow: 0 0 0 1px var(--border-hairline), 0 16px 40px rgba(0,0,0,.14); cursor: grabbing; }
+.m-desk--can[data-lifted] > a { background: none; cursor: grabbing; }
+.m-desk__pin { display: inline-block; width: 14px; height: 14px; margin-inline-start: 4px; vertical-align: -2px; color: var(--fg-secondary); }
+.m-desk__more { position: absolute; inset-inline-end: 4px; bottom: 4px; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--radius-control); corner-shape: var(--corner); background: none; color: var(--fg-secondary); opacity: 0; cursor: pointer; }
+.m-desk__more:hover { color: var(--fg-primary); }
+.m-desk__more:focus-visible, .m-desk__more[aria-expanded="true"] { opacity: 1; }
+/* The ring goes around the dots, not the whole 44: that would cover the counts above. */
+.m-desk__more:focus-visible { outline: none; box-shadow: none !important; } .m-desk__more:focus-visible svg { border-radius: 4px; box-shadow: 0 0 0 4px var(--bg-surface), 0 0 0 6px var(--fg-primary); background: var(--bg-surface); }
+.m-desk--can:has(> .m-desk__more:focus-visible) .m-desk__now { margin-inline-end: 36px; }
+/* A finger holds the desk for its menu, so nothing may stand in the way there. */
+@media (hover: none) { .m-desk__more:not(:focus-visible) { pointer-events: none; opacity: 0; } }
+@media (hover: hover) {
+  .m-desk--can:hover .m-desk__more { opacity: 1; }
+  .m-desk--can:hover .m-desk__now { margin-inline-end: 36px; }
+  .m-desk--can[data-lifted] .m-desk__more { opacity: 0; }
+}
+@media (max-width: 760px) {
+  .m-desk__more { inset-inline-end: 8px; bottom: 2px; }
+  .m-desk--can:has(> .m-desk__more:focus-visible) .m-stats1 { visibility: hidden; }
+}
+@media (max-width: 760px) and (hover: hover) { .m-desk--can:hover .m-stats1 { visibility: hidden; } }
+.m-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; } .m-form > *, .m-form > .m-field + .m-field { margin: 0; } .m-sheet > .m-heading + .m-form { margin-top: 16px; } .m-form .m-kv dd { min-width: 0; overflow-wrap: anywhere; }
+/* A phone: the title and 新建 share the first line, the words of the trial get the second. */
+@media (max-width: 760px) { .m-barhead:has(+ .m-staffwall) > .m-note { order: 1; flex: 1 0 100%; } }
+/* Two buttons at the end of the title: the second one, with the question, gives way. */
+.m-barhead__two { display: flex; align-items: center; gap: 8px; min-width: 0; } .m-barhead__two > .s-btn { flex: none; } .m-barhead__two > .s-btn:nth-child(2) { flex: 0 1 auto; min-width: 0; } .m-barhead__end:has(> .m-barhead__two) { max-width: 100%; min-width: 0; }
+/* A narrow line (a small phone, or a large 字号): what he does now is worth more than how much he made and remembers. */
+.m-staffwall { container-type: inline-size; }
+@container (max-width: 359px) { .m-staffwall .m-stat:is([title^="近 7 天交付"], [title^="记忆"]) { display: none; } }

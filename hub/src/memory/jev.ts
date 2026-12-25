@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { paidCallsFrozen } from '../v2/kernel/flags'
 
 /**
  * Jev (TypeSafe "System One") through OpenRouter: typed questions in, calibrated answers out.
@@ -31,8 +32,9 @@ export function yesProbability(answer: JevAnswer | undefined): number {
 
 let cachedKey: string | null | undefined
 
-/** settings key > JEV_API_KEY > OPENROUTER_API_KEY > macOS keychain item `claude-code-openrouter`. */
+/** null on a frozen instance (v2 kernel/flags.ts): every caller then works as without a key. Else settings key > JEV_API_KEY > OPENROUTER_API_KEY > macOS keychain item `claude-code-openrouter`. */
 export function resolveJevApiKey(settingsKey?: string | null): string | null {
+    if (paidCallsFrozen()) return null
     const direct = settingsKey?.trim() || process.env.JEV_API_KEY?.trim() || process.env.OPENROUTER_API_KEY?.trim()
     if (direct) return direct
     if (cachedKey !== undefined) return cachedKey

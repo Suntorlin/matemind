@@ -10,7 +10,7 @@ Single source for the name, the words and the identifiers. Every rename and ever
 | Short name in speech | Mate ("ask Mate") — prose only, never an identifier |
 | Meaning | *first mate* + *mastermind*. You are the captain; Matemind is the first mate who understands you, splits the work for the crew (your AI agents), keeps watch and reports back |
 | Planned site | https://matemind.ai (planned, not yet bought — do not promise it works) |
-| Repository | https://github.com/matemind/matemind (planned org; the code lives in a private repo until the org exists) |
+| Repository | https://github.com/Suntorlin/matemind |
 
 ## 2. Positioning
 
@@ -56,7 +56,7 @@ Matemind talks like a reliable first mate: the conclusion first, then the reason
 | HTTP headers `x-hapi-*` | `x-matemind-*` | Hub accepts both; CLI sends the new one |
 | Agent rules file `HAQI-Agent.md` | `MATEMIND-Agent.md` | Falls back to `HAQI-Agent.md` |
 | Web localStorage keys `hapi-*`, `hapi:*` | `matemind-*`, `matemind:*` | One-time copy of old keys on first load |
-| Links `github.com/jasonczc/haqi`, `github.com/tiann/hapi` (as "our repo") | `github.com/matemind/matemind` | Credits to tiann/hapi and jasonczc/haqi stay (see 5) |
+| Links `github.com/jasonczc/haqi`, `github.com/tiann/hapi` (as "our repo") | `github.com/Suntorlin/matemind` | Credits to tiann/hapi and jasonczc/haqi stay (see 5) |
 | `hapi.run` (as "our site") | `matemind.ai` | — |
 | Commit credit line `via [HAQI](https://hapi.run)` | `via [Matemind](https://matemind.ai)` | — |
 

@@ -1,4 +1,4 @@
-import { renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useAuth, type AuthSource } from './useAuth'
 
@@ -52,6 +52,32 @@ describe('useAuth', () => {
         expect(result.current.token).toBeNull()
         expect(result.current.requiresLogin).toBe(true)
         expect(result.current.error).toContain('HTTP 401 Unauthorized')
+    })
+
+    it('says why in one word, and logs in by itself when the server is back', async () => {
+        const jwt = createJwt(10 * 60_000), fetchMock = vi.fn().mockResolvedValueOnce(mockJsonResponse(502, {})).mockImplementation(async () => mockJsonResponse(200, { token: jwt, user: { id: 1 } }))
+        vi.stubGlobal('fetch', fetchMock)
+        const authSource: AuthSource = { type: 'accessToken', token: 'cli-token' }
+        const { result } = renderHook(() => useAuth(authSource, 'http://localhost:3016'))
+        await waitFor(() => expect(result.current.fault).toBe('server'))
+        await waitFor(() => expect(result.current.token).toBe(jwt), { timeout: 4_000 })
+        expect(result.current.fault).toBeNull()
+    })
+
+    it('tries at once on 重试 and when the network is back; a rejected token is not tried again', async () => {
+        const fetchMock = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'))
+        vi.stubGlobal('fetch', fetchMock)
+        const authSource: AuthSource = { type: 'accessToken', token: 'cli-token' }
+        const { result } = renderHook(() => useAuth(authSource, 'http://localhost:3016'))
+        await waitFor(() => expect(result.current.fault).toBe('server'))
+        act(() => result.current.retry())
+        await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+        fetchMock.mockImplementation(async () => mockJsonResponse(401, { error: 'Invalid access token' }))
+        act(() => { window.dispatchEvent(new Event('online')) })
+        await waitFor(() => expect([result.current.fault, result.current.requiresLogin]).toEqual(['expired', true]), { timeout: 1_500 })
+        const n = fetchMock.mock.calls.length
+        await new Promise((r) => setTimeout(r, 2_500))
+        expect(fetchMock).toHaveBeenCalledTimes(n)
     })
 
     it('reuses a cached unexpired token on reload without calling /api/auth', async () => {

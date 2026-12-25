@@ -1,0 +1,47 @@
+/* 一件事 in several hands: one row in the lists, a frame in the plan, and what goes along with the words. Tokens only. */
+.m-facestack { display: inline-flex; align-items: center; } .m-facestack > .m-av + .m-av { margin-inline-start: -8px; } .m-facestack > .m-av:not([data-s="stuck"]) { box-shadow: 0 0 0 2px var(--bg-reading); }
+.m-facestack > .m-av:nth-child(1) { z-index: 3; } .m-facestack > .m-av:nth-child(2) { z-index: 2; } .m-facestack > .m-num { margin-inline-start: 4px; }
+.m-bunch__f .m-chev { width: 12px; height: 12px; transition: transform .16s var(--ease-out); } .m-bunch .m-chev--up { transform: rotate(180deg); }
+.m-bunch__b.m-listrow .m-listrow__end { gap: 8px; } .m-bunch__b.m-listrow .m-stat svg { width: 14px; height: 14px; }
+.m-bunch > .m-rowwith > .m-listrow { flex: 1; min-width: 0; width: auto; }
+/* Two places to press, side by side: in, and what is in it. */
+.m-bunch__h { display: flex; align-items: center; } .m-bunch__h > .m-bunch__b { flex: 1; min-width: 0; width: auto; } .m-bunch__h > .m-listmore { inset-inline-end: 44px; } .m-bunch .m-bunch__f { flex: none; } .m-bunch__h:has(> .m-listrow[aria-current]) { border-radius: var(--radius-chip); corner-shape: var(--corner); background: var(--bg-fill-hover); } .m-bunch__h > .m-listrow[aria-current] { background: none; } .m-bunch__h > .m-row { margin-inline-end: 0; } .m-bunch__h > .m-row ~ .m-bunch__f { margin-inline-end: -8px; }
+.m-bunch__in { padding-inline-start: 24px; }
+.m-tick[data-on="mixed"]::after { content: ""; width: 8px; height: 2px; border-radius: 1px; background: currentColor; }
+.m-partof { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 144px; } .m-partof svg { flex: none; width: 14px; height: 14px; }
+.m-work__rows .m-partof { max-width: 96px; }
+
+.m-whole__h { display: flex; align-items: center; gap: 12px; min-height: var(--row-h); padding-inline-start: 8px; } .m-whole__h > svg { flex: none; width: 18px; height: 18px; margin-inline: 4px; color: var(--fg-secondary); }
+.m-whole__h > .m-rowtitle { flex: 1; min-width: 0; } .m-whole__h > .m-link { flex: none; justify-content: flex-end; padding-inline-end: 16px; font-size: 13px; }
+.m-whole > .m-rows { margin-inline-start: 20px; padding-inline-start: 12px; border-inline-start: 1px solid var(--border-hairline); }
+.m-joinline { padding-inline-start: 12px; } .m-joinline .m-link { gap: 12px; white-space: nowrap; } .m-joinline .m-link svg { flex: none; width: 18px; height: 18px; } .m-rows + .m-joinline { border-top: 1px solid var(--border-hairline); }
+.m-sheet > .m-field + .m-note { margin-top: 8px; }
+
+.m-carries { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; padding: 0 44px 8px 36px; }
+.m-past { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; color: var(--fg-primary); }
+.m-carry { position: relative; display: inline-flex; align-items: center; gap: 4px; max-width: 240px; height: 28px; padding: 0 8px; border: 0; border-radius: var(--radius-full); corner-shape: round; background: none; box-shadow: inset 0 0 0 1px var(--border-hairline); color: var(--fg-secondary); font-size: 13px; cursor: pointer; }
+.m-carry::after { content: ""; position: absolute; inset: -8px 0; } .m-carry svg { flex: none; width: 12px; height: 12px; }
+.m-carry:hover { background: var(--bg-fill); color: var(--fg-primary); } .m-carry[aria-pressed="true"] { background: var(--bg-fill-hover); box-shadow: none; color: var(--fg-primary); }
+
+.m-along { margin-top: 4px; } .m-along > button { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-height: 32px; padding: 0; border: 0; background: none; text-align: start; cursor: pointer; }
+.m-along > button:hover { color: var(--fg-primary); } .m-along .m-chev { flex: none; width: 12px; height: 12px; } .m-along .m-chev--up { transform: rotate(180deg); }
+.m-along > div { padding: 12px 16px; border-radius: var(--radius-control); corner-shape: var(--corner); background: var(--bg-fill); }
+
+/* 多选 with 合成一件事: where the bar is narrow, that one stands with the count, and the others under it. */
+.m-batch__do { display: flex; align-items: center; gap: 4px; }
+.m-work__list .m-batch--two { flex-wrap: wrap; } .m-work__list .m-batch--two > .m-batch__do { order: 1; flex: 1 0 100%; } .m-work__list .m-batch--two > .m-batch__do > .s-btn { flex: 1; }
+
+.m-half { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 12px; width: calc(100% + 16px); min-height: var(--row-h); margin-inline: -8px; padding: 12px 8px; border-radius: var(--radius-chip); corner-shape: var(--corner); } .m-half:hover { background: var(--bg-fill); }
+.m-half > .m-note { grid-column: 2; margin-top: 4px; }
+.m-openline { position: relative; display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 24px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; } .m-openline::after { content: ""; position: absolute; inset: -8px 0; }
+.m-openline:hover { color: var(--fg-secondary); } .m-openline .m-stat { flex: none; font-size: 13px; } .m-openline .m-chev { flex: none; width: 12px; height: 12px; } .m-openline .m-chev--up { transform: rotate(180deg); }
+.m-kv + .m-rows { margin-top: 8px; }
+
+@media (max-width: 760px) {
+  .m-partof { max-width: 88px; }
+  .m-whole > .m-rows { margin-inline-start: 0; padding-inline-start: 8px; }
+  .m-carries { grid-column: 2 / 6; padding: 0 12px 8px 0; } .m-carry { max-width: 100%; }
+  .m-bunch__in { padding-inline-start: 16px; }
+  .m-batch--two { flex-wrap: wrap; } .m-batch--two > .m-batch__do { order: 1; flex: 1 0 calc(100% - 12px); margin-inline-end: 12px; } .m-batch--two > .m-batch__do > .s-btn { flex: 1; }
+  body:has(.m-page > .m-batch--two) .m-toast { bottom: calc(172px + env(safe-area-inset-bottom)); }
+}

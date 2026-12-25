@@ -27,6 +27,24 @@ export function useEmployees(api: ApiClient | null) {
     }
 }
 
+/**
+ * The workbench overview of every employee in one request (GET /api/employees/overview). An older hub without the
+ * route answers 404: the overview is null and the workbench leaves those columns out. No retries, no per-employee calls.
+ */
+export function useEmployeesOverview(api: ApiClient | null) {
+    const { data, isLoading } = useQuery({
+        queryKey: queryKeys.employeesOverview,
+        queryFn: async () => {
+            if (!api) throw new Error('No API client')
+            return await api.getEmployeesOverview()
+        },
+        enabled: Boolean(api),
+        retry: false,
+        staleTime: 30_000,
+    })
+    return { overview: data ?? null, isLoading }
+}
+
 /** One employee and its open issues. */
 export function useEmployee(api: ApiClient | null, employeeId: string | null) {
     const { data, isLoading, error, refetch } = useQuery({

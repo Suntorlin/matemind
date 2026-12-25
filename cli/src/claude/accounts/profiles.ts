@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { readFile, realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative } from 'node:path';
 import { z } from 'zod';
@@ -44,6 +45,24 @@ export async function loadAccounts(home: string): Promise<AccountsConfig> {
     return config;
 }
 
+/**
+ * A claude.ai login ends at a fixed time (`refreshTokenExpiresAt`, about a month), and a headless
+ * machine cannot log in again by itself. A long-lived token from `claude setup-token`, saved in this
+ * file inside the account's own config dir, is used instead of the stored login when it is there.
+ */
+export const OAUTH_TOKEN_FILE = '.matemind-oauth-token';
+
+/** The long-lived token of this account dir, or null. Never logged or returned to a caller outside. */
+export function readAccountOAuthToken(configDir: string | undefined): string | null {
+    if (!configDir) return null;
+    try {
+        const token = readFileSync(join(configDir, OAUTH_TOKEN_FILE), 'utf8').trim();
+        return /^sk-ant-oat\S+$/.test(token) ? token : null;
+    } catch {
+        return null;
+    }
+}
+
 /** Build a fresh child environment; never modify process.env or global credentials. */
 export function accountEnvironment(base: NodeJS.ProcessEnv, profile: AccountProfile): NodeJS.ProcessEnv {
     const env = { ...base };
@@ -54,6 +73,9 @@ export function accountEnvironment(base: NodeJS.ProcessEnv, profile: AccountProf
     }
     env.CLAUDE_CONFIG_DIR = profile.configDir;
     env.DISABLE_AUTOUPDATER = '1';
+    // Only the token file of this account's own dir; a token from the parent was removed above.
+    const token = readAccountOAuthToken(profile.configDir);
+    if (token) env.CLAUDE_CODE_OAUTH_TOKEN = token;
     return env;
 }
 
@@ -73,7 +95,13 @@ export async function verifyAccount(executable: string, cwd: string, env: NodeJS
     const loggedOut = status.success && !status.data.loggedIn;
     if (exitedNonZero && !loggedOut) throw new Error(CHECK_FAILED);
     if (loggedOut) {
-        throw new Error(`账号 ${profile.email} 尚未在隔离目录登录，请先执行 CLAUDE_CONFIG_DIR="${profile.configDir}" claude auth login`);
+        throw new Error(`账号 ${profile.email} 尚未在隔离目录登录，请先执行 CLAUDE_CONFIG_DIR="${profile.configDir}" claude auth login`
+            + `（无人值守的机器可改用 claude setup-token，把长期 token 存进 ${join(profile.configDir, OAUTH_TOKEN_FILE)}）`);
+    }
+    // A long-lived token carries no email in `auth status`. It comes from the token file in this
+    // account's own dir (accountEnvironment), so the file location is the identity.
+    if (env.CLAUDE_CODE_OAUTH_TOKEN && status.success && status.data.loggedIn && status.data.authMethod === 'oauth_token') {
+        return;
     }
     const parsed = z.object({
         loggedIn: z.literal(true),

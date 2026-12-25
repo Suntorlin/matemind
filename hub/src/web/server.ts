@@ -1,12 +1,14 @@
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { logger } from 'hono/logger'
+import { redactUrlSecrets } from '../utils/redact'
 import { join, resolve } from 'node:path'
 import { existsSync } from 'node:fs'
 import { configuration } from '../configuration'
 import { PROTOCOL_VERSION } from '@matemind/protocol'
 import type { SyncEngine } from '../sync/syncEngine'
 import { createAuthMiddleware, type WebAppEnv } from './middleware/auth'
+import { brainRoomOptionsFromEnv, createBrainRoomRoutes } from './routes/brainRoom'
 import { createAuthRoutes } from './routes/auth'
 import { createBindRoutes } from './routes/bind'
 import { createEventsRoutes } from './routes/events'
@@ -22,20 +24,19 @@ import { createPushRoutes } from './routes/push'
 import { createVoiceRoutes } from './routes/voice'
 import { createUsageRoutes } from './routes/usage'
 import { createGroupsRoutes } from './routes/groups'
-import { createReviewLoopsRoutes } from './routes/reviewLoops'
 import { createMemoryRoutes } from './routes/memory'
 import { createMemoriesRoutes } from './routes/memories'
+import { createCompanionJournalRoutes } from './routes/companionJournal'
 import { createReportsRoutes } from './routes/reports'
 import { createPublicReportsRoutes } from './routes/publicReports'
+import { createPrivateSharesMiddleware } from './middleware/privateShares'
+import { readInstanceFlags } from '../v2/kernel/flags'
 import { createGalleryRoutes } from './routes/gallery'
 import { createReportNotesRoutes } from './routes/reportNotes'
 import type { ReportPublicBaseUrlSettings } from '../config/reportPublicBaseUrl'
-import { createSessionTaskRoutes } from './routes/sessionTasks'
-import { createTaskRoutes } from './routes/tasks'
-import { createScheduleRoutes } from './routes/schedules'
 import { createEmployeeRoutes } from './routes/employees'
+import { createProtocolRoutes } from './routes/protocol'
 import { createInboundRoutes } from './routes/inbound'
-import { createInsightsRoutes } from './routes/insights'
 import { createSettingsRoutes } from './routes/settings'
 import type { SSEManager } from '../sse/sseManager'
 import type { VisibilityTracker } from '../visibility/visibilityTracker'
@@ -46,6 +47,7 @@ import { loadEmbeddedAssetMap, type EmbeddedWebAsset } from './embeddedAssets'
 import { createCompressionMiddleware, serveCompressedStaticFile } from './compression'
 import { isBunCompiled } from '../utils/bunCompiled'
 import type { Store } from '../store'
+import type { V2App } from '../v2/boot'
 
 function findWebappDistDir(): { distDir: string; indexHtmlPath: string } {
     const candidates = [
@@ -121,10 +123,12 @@ function createWebApp(options: {
     embeddedAssetMap: Map<string, EmbeddedWebAsset> | null
     relayMode?: boolean
     officialWebUrl?: string
+    v2?: V2App
 }): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
 
-    app.use('*', logger())
+    // The request log prints the query too: a token in it is cut out (redact.ts).
+    app.use('*', logger((line, ...rest) => console.log(redactUrlSecrets(line), ...rest)))
     app.use('*', createCompressionMiddleware())
 
     // Health check endpoint (no auth required)
@@ -141,12 +145,15 @@ function createWebApp(options: {
     app.use('/api/*', corsMiddleware)
     app.use('/cli/*', corsMiddleware)
 
-    app.route('/cli', createCliRoutes(options.getSyncEngine))
+    app.route('/cli', createCliRoutes(options.getSyncEngine, options.v2?.mcp))
 
     app.route('/api', createAuthRoutes(options.jwtSecret, options.store))
     app.route('/api', createBindRoutes(options.jwtSecret, options.store))
 
     app.use('/api/*', createAuthMiddleware(options.jwtSecret))
+    // v2 routes (/api/v2/*), generated from the V2_ROUTES contract table.
+    options.v2?.router.mount(app as unknown as Hono)
+    options.v2?.mcp.mount(app as unknown as Hono, undefined, '/api')
     app.route('/api', createEventsRoutes(options.getSseManager, options.getSyncEngine, options.getVisibilityTracker))
     app.route('/api', createSessionsRoutes(options.getSyncEngine))
     app.route('/api', createMessagesRoutes(options.getSyncEngine))
@@ -156,18 +163,20 @@ function createWebApp(options: {
     app.route('/api', createMachinesRoutes(options.getSyncEngine))
     app.route('/api', createGitRoutes(options.getSyncEngine))
     app.route('/api', createPushRoutes(options.store, options.vapidPublicKey))
-    app.route('/api', createVoiceRoutes())
+    app.route('/api', createVoiceRoutes(async (path, init) => app.request(path, init)))
+    app.route('/api', createBrainRoomRoutes({
+        jwtSecret: options.jwtSecret,
+        dispatch: async (path, init) => app.request(path, init),
+        ...brainRoomOptionsFromEnv()
+    }))
     app.route('/api', createUsageRoutes())
     app.route('/api', createGroupsRoutes(options.getSyncEngine))
-    app.route('/api', createReviewLoopsRoutes(options.getSyncEngine))
     app.route('/api', createMemoryRoutes())
     app.route('/api', createMemoriesRoutes(options.getSyncEngine))
+    app.route('/api', createCompanionJournalRoutes(options.store))
     app.route('/api', createSettingsRoutes(options.store, undefined, options.getSyncEngine))
-    app.route('/api', createSessionTaskRoutes(options.store))
-    app.route('/api', createTaskRoutes(options.getSyncEngine))
-    app.route('/api', createScheduleRoutes(options.getSyncEngine))
     app.route('/api', createEmployeeRoutes(options.getSyncEngine))
-    app.route('/api', createInsightsRoutes(options.getSyncEngine))
+    app.route('/api', createProtocolRoutes(options.getSyncEngine, options.store, async (path, init) => app.request(path, init)))
     const reportPublicBaseUrlState: { value: ReportPublicBaseUrlSettings } = {
         value: options.reportPublicBaseUrl
     }
@@ -190,6 +199,9 @@ function createWebApp(options: {
     }))
 
     app.route('/api', createReportNotesRoutes({ store: options.store, getSyncEngine: options.getSyncEngine }))
+
+    // Trial instance: shares copied before they were revoked elsewhere must not be public (MATEMIND_PUBLIC_SHARES_DISABLED).
+    if (readInstanceFlags().publicSharesDisabled) app.use('/share/*', createPrivateSharesMiddleware(options.jwtSecret))
 
     app.route('/', createPublicReportsRoutes({
         store: options.store,
@@ -328,6 +340,7 @@ export async function startWebServer(options: {
     corsOrigins?: string[]
     relayMode?: boolean
     officialWebUrl?: string
+    v2?: V2App
 }): Promise<BunServer<WebSocketData>> {
     const isCompiled = isBunCompiled()
     const embeddedAssetMap = isCompiled ? await loadEmbeddedAssetMap() : null
@@ -345,7 +358,8 @@ export async function startWebServer(options: {
         corsOrigins: options.corsOrigins,
         embeddedAssetMap,
         relayMode: options.relayMode,
-        officialWebUrl: options.officialWebUrl
+        officialWebUrl: options.officialWebUrl,
+        v2: options.v2
     })
 
     const socketHandler = options.socketEngine.handler()

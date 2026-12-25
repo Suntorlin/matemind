@@ -1,8 +1,9 @@
 import { mkdir, readdir, readFile, stat, writeFile } from 'fs/promises'
-import { existsSync } from 'fs'
+import { existsSync, type Stats } from 'fs'
 import { join, resolve, sep } from 'path'
 
 import type { RpcHandlerManager } from '@/api/rpc/RpcHandlerManager'
+import { configuration } from '@/configuration'
 import { readSettings } from '@/persistence'
 import { logger } from '@/ui/logger'
 import { getErrorMessage, rpcError } from '../common/rpcResponses'
@@ -12,25 +13,39 @@ import { getErrorMessage, rpcError } from '../common/rpcResponses'
  * default machine only (the single reader-writer rule), so this machine is the one place the shared files are
  * read and written.
  *
- * The vault root comes from MATEMIND_VAULT_ROOT or the runner's settings.json (`vaultRoot`), an interim source until
- * the multi-machine module provides it.
+ * The vault root comes from MATEMIND_VAULT_ROOT or the runner's settings.json (`vaultRoot`). With neither it is
+ * `<MATEMIND_HOME>/vault`, so a new install can keep employees without any setting.
  */
 
 const MAX_READ_BYTES = 512 * 1024
 
-export async function resolveVaultRoot(): Promise<string | null> {
+/**
+ * stat, with null only when the path is not there. existsSync answers false for every failure, so a folder the
+ * runner may not read (macOS privacy protection on iCloud, a bad mode) looked like a missing file and the caller
+ * showed an empty one. Every other failure is thrown with its code.
+ */
+async function statOrNull(target: string): Promise<Stats | null> {
+    try {
+        return await stat(target)
+    } catch (error) {
+        const code = (error as NodeJS.ErrnoException)?.code
+        if (code === 'ENOENT' || code === 'ENOTDIR') return null
+        throw new Error(`${code ?? 'ERROR'}: cannot read ${target} (${getErrorMessage(error, 'unknown error')})`)
+    }
+}
+
+/** MATEMIND_VAULT_ROOT, else settings.vaultRoot, else <MATEMIND_HOME>/vault: a new install makes employees without a setting. The hub uses the same rule. */
+export async function resolveVaultRoot(): Promise<string> {
     const fromEnv = process.env.MATEMIND_VAULT_ROOT?.trim()
     if (fromEnv) return fromEnv
     const settings = await readSettings()
     const fromSettings = settings.vaultRoot?.trim()
-    return fromSettings || null
+    return fromSettings || join(configuration.happyHomeDir, 'vault')
 }
 
 /** The employee home and the path inside it, both resolved and fenced into the vault. */
 async function resolveEmployeePath(home: string, path: string): Promise<{ root: string; target: string } | { error: string }> {
-    const vaultRoot = await resolveVaultRoot()
-    if (!vaultRoot) return { error: 'vaultRoot is not configured on this machine (settings.json or MATEMIND_VAULT_ROOT)' }
-    const vault = resolve(vaultRoot)
+    const vault = resolve(await resolveVaultRoot())
     const root = resolve(vault, home)
     if (root !== vault && !root.startsWith(vault + sep)) return { error: 'Employee home escapes the vault root' }
     const target = resolve(root, path)
@@ -92,8 +107,8 @@ export function registerEmployeeFsHandlers(rpcHandlerManager: RpcHandlerManager)
         try {
             const resolved = await resolveEmployeePath(params?.home ?? '', params?.path ?? '')
             if ('error' in resolved) return rpcError(resolved.error)
-            if (!existsSync(resolved.target)) return { exists: false, content: '', mtimeMs: 0 }
-            const stats = await stat(resolved.target)
+            const stats = await statOrNull(resolved.target)
+            if (!stats) return { exists: false, content: '', mtimeMs: 0 }
             if (!stats.isFile()) return rpcError('Path is not a regular file')
             if (stats.size > MAX_READ_BYTES) return rpcError(`File larger than ${MAX_READ_BYTES} bytes`)
             const content = await readFile(resolved.target, 'utf8')
@@ -121,8 +136,8 @@ export function registerEmployeeFsHandlers(rpcHandlerManager: RpcHandlerManager)
         try {
             const resolved = await resolveEmployeePath(params?.home ?? '', params?.path ?? '')
             if ('error' in resolved) return rpcError(resolved.error)
-            if (!existsSync(resolved.target)) return { exists: false, mtimeMs: 0 }
-            const stats = await stat(resolved.target)
+            const stats = await statOrNull(resolved.target)
+            if (!stats) return { exists: false, mtimeMs: 0 }
             return { exists: true, mtimeMs: stats.mtimeMs }
         } catch (error) {
             return rpcError(getErrorMessage(error, 'Failed to stat employee file'))
@@ -133,7 +148,7 @@ export function registerEmployeeFsHandlers(rpcHandlerManager: RpcHandlerManager)
         try {
             const resolved = await resolveEmployeePath(params?.home ?? '', params?.path ?? '')
             if ('error' in resolved) return rpcError(resolved.error)
-            if (!existsSync(resolved.target)) return { entries: [] }
+            if (!(await statOrNull(resolved.target))) return { entries: [] }
             const entries = await readdir(resolved.target, { withFileTypes: true })
             return { entries: entries.map((entry) => ({ name: entry.name, dir: entry.isDirectory() })) }
         } catch (error) {

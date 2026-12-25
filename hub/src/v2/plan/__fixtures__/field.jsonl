@@ -1,0 +1,61 @@
+{"set": "walk", "text": "云朵的温度字太淡，在太阳底下根本看不见", "who": "cloudy"}
+{"set": "walk", "text": "Pinecone 结账页今天老是白屏，找找原因", "who": "bookweb"}
+{"set": "walk", "text": "TikTok 那个号周末拍什么，先写两条脚本", "who": "growth"}
+{"set": "walk", "text": "Loafy 的定制蛋糕选完尺寸就卡住，看一下", "who": "cake"}
+{"set": "walk", "text": "专栏那篇写候鸟的文章还差个结尾，今晚补上", "who": "blog"}
+{"set": "walk", "text": "谷歌上打店名都搜不到我们，查一下怎么回事", "who": "seo"}
+{"set": "walk", "text": "matemind 在手机上列表底下那行总被盖住", "who": "matemind|design"}
+{"set": "walk", "text": "看看抖音上这阵子什么甜点最火，挑三个能烤的", "who": "radar"}
+{"set": "walk", "text": "旧书交换那个站，付款按钮点了没反应，好几个人来问", "who": "swap"}
+{"set": "walk", "text": "oven planner 半夜自己停了，这周第三回", "who": "oven"}
+{"set": "walk", "text": "让短视频小编把抖音那条的开头剪短", "who": "growth"}
+{"set": "walk", "text": "叫推广策划把三家店这个月的活动列个表", "who": "market"}
+{"set": "walk", "text": "帮我订周日中午的位子，六个人，要能带狗", "who": "boss"}
+{"set": "walk", "text": "几家店的招牌颜色都不一样，按设计系统统一一遍", "who": "design"}
+{"set": "walk", "text": "discord 群里有人说排炉时间算错了，去回一下", "who": "bakers"}
+{"set": "walk", "text": "英国有个读者问寄一箱绘本过去要多少钱，写个页面说明白", "who": "bookmkt|bookweb"}
+{"set": "walk", "text": "菜单上那张照片里的面包看着很假，重拍一张", "who": "visual"}
+{"set": "walk", "text": "刚才那个会记一下，周三之前要定菜单", "who": "notes"}
+{"set": "walk", "text": "别让店面设计师弄了，给插画师，把橱窗海报重画一张", "who": "visual", "only": true}
+{"set": "walk", "text": "呃……就那个东西，你看着弄一下", "who": "boss"}
+{"set": "walk", "text": "Matemind 收件箱里点了已读又变回未读", "who": "matemind"}
+{"set": "new", "text": "云朵的安卓版打包又失败了，看看卡在哪", "who": "cloudy"}
+{"set": "new", "text": "Pinecone 想让澳洲那边的人知道，先列五个投放渠道", "who": "bookmkt"}
+{"set": "new", "text": "有个美国的读者想一次买两百本童书，帮我写封回信", "who": "bookmkt"}
+{"set": "new", "text": "最近推特上有什么甜点在火，能不能烤一个出来", "who": "radar"}
+{"set": "new", "text": "手工课那边有人投诉报了名没排上，查一下", "who": "swap"}
+{"set": "new", "text": "把上午开会说好的几件事抄成待办", "who": "notes"}
+{"set": "new", "text": "定制蛋糕的写字牌印反了，修一下", "who": "cake"}
+{"set": "new", "text": "oven planner 的电费老是超，给它设个上限", "who": "oven"}
+{"set": "new", "text": "群友那边谁还没回，催一下", "who": "bakers"}
+{"set": "new", "text": "必应上我们排在第四页，想办法往前挪", "who": "seo"}
+{"set": "new", "text": "让插画师看看这几张菜单照片像不像真的", "who": "visual"}
+{"set": "new", "text": "帮我把租约寄给房东", "who": "boss"}
+{"set": "new", "text": "抖音那个号好几天没发东西了，补一条", "who": "growth"}
+{"set": "new", "text": "别找推广策划，这个给检索助理：把网站地图重新交一遍", "who": "seo", "only": true}
+{"set": "new", "text": "专栏首页的文章排得太乱，按季节分一下", "who": "blog"}
+{"set": "new", "text": "价签的字体有三种，统一成一套", "who": "design"}
+{"set": "new", "text": "记忆页改完一条，列表又从头开始了", "who": "matemind"}
+{"set": "new", "text": "读书会的报名表在平板上歪了，调一下", "who": "swap"}
+{"set": "new", "text": "同行最近做了什么促销广告，列个对比", "who": "market"}
+{"set": "new", "text": "店里的灭火器该换了，安排一下", "who": "boss"}
+{"set": "fresh", "text": "云朵说今天没雨结果淋了一身，查查数据", "who": "cloudy"}
+{"set": "fresh", "text": "天气那个 app 打开要转半天，太慢了", "who": "cloudy"}
+{"set": "fresh", "text": "YouTube 上最近什么烘焙视频涨得快，列十个", "who": "radar"}
+{"set": "fresh", "text": "有个澳洲的客人想读中文书，不知道怎么下单，回一下", "who": "bookmkt"}
+{"set": "fresh", "text": "Pinecone 首页的搜索按钮按不动", "who": "bookweb"}
+{"set": "fresh", "text": "微信群里老有人问怎么设炉温，安排个人答", "who": "bakers"}
+{"set": "fresh", "text": "出炉率这周掉了，找下原因", "who": "oven"}
+{"set": "fresh", "text": "旧书交换的退款流程要点八下，砍到三下", "who": "swap"}
+{"set": "fresh", "text": "把公众号那篇长文再顺一遍", "who": "blog|boss"}
+{"set": "fresh", "text": "新账号叫什么好，想五个", "who": "growth"}
+{"set": "fresh", "text": "三个站各收录了多少页，拉个表", "who": "seo"}
+{"set": "fresh", "text": "定制蛋糕那页的图一直加载不出来", "who": "cake"}
+{"set": "fresh", "text": "片头那段狗跑步的画面很假，重新做", "who": "visual"}
+{"set": "fresh", "text": "定时昨晚没响，看下为什么", "who": "matemind"}
+{"set": "fresh", "text": "今天跟房东聊的内容帮我记下来", "who": "notes"}
+{"set": "fresh", "text": "圆角有大有小，定个规范", "who": "design"}
+{"set": "fresh", "text": "帮我给猫约个疫苗", "who": "boss"}
+{"set": "fresh", "text": "给我妈订一束花，周五送到", "who": "boss"}
+{"set": "fresh", "text": "同行都降价了，我们跟不跟，出个分析", "who": "market"}
+{"set": "fresh", "text": "别给短视频小编，让推广策划写一版春季活动方案", "who": "market", "only": true}

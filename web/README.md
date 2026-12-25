@@ -1,16 +1,7 @@
 # matemind-web
 
-React Mini App / PWA for monitoring and controlling Matemind sessions.
-
-## What it does
-
-- Session list with status, pending approvals, todos, and summaries.
-- Chat view with streaming updates and message sending.
-- Permission approval and denial workflows.
-- Permission mode and model selection.
-- Machine list and remote session spawn.
-- File browser and git status/diff views.
-- PWA install prompt and offline banner.
+The Matemind web app (PWA): the inbox, items, employees and settings on top of a Matemind hub.
+The rules of the interface are in [docs/v2/UI.md](../docs/v2/UI.md).
 
 ## Runtime behavior
 
@@ -21,71 +12,10 @@ React Mini App / PWA for monitoring and controlling Matemind sessions.
 
 ## Routes
 
-See `src/router.tsx` for route definitions.
+The pages are in `src/v2/routes.tsx`; every path is in `src/v2/kit/links.tsx`. `src/router.tsx` adds two things:
 
-- `/` - Redirect to /sessions.
-- `/sessions` - Session list.
-- `/sessions/$sessionId` - Chat interface.
-- `/sessions/new` - Create new session.
-- `/sessions/$sessionId/files` - File browser with git status.
-- `/sessions/$sessionId/file` - File viewer with diff support.
-- `/sessions/$sessionId/terminal` - Terminal interface.
-- `/settings` - Application settings.
-
-## Features
-
-### Session list (`src/components/SessionList.tsx`)
-
-- Active/inactive status indicator.
-- Session title from name, summary, or path.
-- Todo progress display.
-- Pending permission request count.
-- Agent flavor label (claude/codex/gemini).
-- Model mode display.
-
-### Chat interface (`src/components/SessionChat.tsx`)
-
-- Message thread with infinite scroll.
-- Composer for sending messages.
-- Permission mode toggle (default/acceptEdits/bypassPermissions/plan).
-- Model selection (default/sonnet/opus).
-- Session abort and mode switch controls.
-- Context size display.
-
-### File browser (`src/routes/sessions/files.tsx`)
-
-- Git status view (staged/unstaged files).
-- File search with ripgrep.
-- Navigate to file viewer.
-
-### File viewer (`src/routes/sessions/file.tsx`)
-
-- File content display with syntax highlighting.
-- Staged/unstaged diff view.
-
-### Terminal (`src/routes/sessions/terminal.tsx`)
-
-- Remote terminal via xterm.js
-- Real-time via Socket.IO
-- Resize handling
-
-### Voice assistant
-
-- ElevenLabs integration (@elevenlabs/react)
-- Real-time voice control
-
-### New session (`src/components/NewSession/`)
-
-Modular session creation:
-- Machine selector
-- Directory input with recent paths
-- Agent type selector
-- Model selector
-- Permission mode toggle (YOLO mode)
-
-## Design system
-
-Principles, tokens and component catalog: [DESIGN.md](./DESIGN.md). Live preview: `/design.html`.
+- `/companion` - the voice room, one full page.
+- `/sessions`, `/groups`, `/settings`, `/debug` - addresses of the old app. `src/v2/oldAddresses.tsx` sends each one to the page that has the thing now.
 
 ## Authentication
 
@@ -97,31 +27,25 @@ See `src/hooks/useAuth.ts` and `src/hooks/useAuthSource.ts`.
 
 ## Data fetching
 
-See `src/hooks/queries/` for query hooks and `src/hooks/mutations/` for mutations.
-
-- Sessions, messages, machines via TanStack Query.
-- Git status and file operations.
-- Optimistic updates for message sending.
+Pages read `/api/v2` through the hooks in `src/v2/api/hooks.ts`. Settings, the gallery and push use the hub API below it (`src/api/client.ts`).
 
 ## Real-time updates
 
-See `src/hooks/useSSE.ts`.
-
-- SSE connection to `/api/events`.
-- Session/message/machine update events.
-- Automatic cache invalidation on events.
+- `src/v2/api/live.tsx` - the event stream of `/api/v2`. It keeps the pages fresh.
+- `src/hooks/useSSE.ts` - `/api/events`. It brings the pop-up messages and changes of machines.
 
 ## Stack
 
-React 19 + Vite + TanStack Router/Query + Tailwind + @assistant-ui/react + xterm.js + @elevenlabs/react + socket.io-client + workbox + shiki.
+React 19 + Vite + TanStack Router/Query + workbox. The voice room uses three. The login page, the gallery and the voice room use Tailwind.
 
 ## Source structure
 
 - `src/router.tsx` - Route definitions.
-- `src/components/` - UI components.
+- `src/v2/` - The app: `api` (data), `kit` (all styles), `screens` (pages).
+- `src/companion/` - The voice room.
+- `src/components/` - Shared pieces: login, gallery, report frame.
 - `src/hooks/` - Data fetching and state hooks.
 - `src/api/client.ts` - API client.
-- `src/types/api.ts` - Type definitions.
 
 ## Development
 

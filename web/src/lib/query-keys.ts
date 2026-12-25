@@ -18,7 +18,6 @@ export const queryKeys = {
     groupMessages: (groupId: string) => ['group-messages', groupId] as const,
     groupTurns: (groupId: string) => ['group-turns', groupId] as const,
     groupNote: (groupId: string) => ['group-note', groupId] as const,
-    groupTasks: (groupId: string) => ['group-tasks', groupId] as const,
     memory: ['memory'] as const,
     memories: ['memories'] as const,
     gitStatus: (sessionId: string) => ['git-status', sessionId] as const,
@@ -34,6 +33,8 @@ export const queryKeys = {
     slashCommands: (sessionId: string) => ['slash-commands', sessionId] as const,
     skills: (sessionId: string) => ['skills', sessionId] as const,
     gallery: ['gallery'] as const,
+    /** Under `gallery`: the handbook of each employee. */
+    handbooks: ['gallery', 'handbooks'] as const,
     /** Under `gallery`, so a change to the gallery refreshes the picker too. */
     galleryCandidates: (query: string, since: number | null = null, until: number | null = null) => ['gallery', 'candidates', query, since, until] as const,
     galleryCandidateBuckets: (query: string, since: number | null, until: number | null) => ['gallery', 'candidates', 'buckets', query, since, until] as const,
@@ -45,6 +46,10 @@ export const queryKeys = {
     employees: ['employees'] as const,
     /** Under `employees`, so an employee-updated event refreshes it with the list. */
     employee: (employeeId: string) => ['employees', employeeId] as const,
+    // Under 'employees', so the employee-updated events that refresh the list refresh it too.
+    employeesOverview: ['employees', '__overview'] as const,
+    employeesAttention: ['employees', '__attention'] as const,
+    employeeAttention: (employeeId: string) => ['employees', employeeId, 'attention'] as const,
     employeeIdentity: (employeeId: string) => ['employees', employeeId, 'identity'] as const,
     employeeMemory: (employeeId: string) => ['employees', employeeId, 'memory'] as const,
     employeeMetrics: (employeeId: string) => ['employees', employeeId, 'metrics'] as const,

@@ -11,131 +11,113 @@ The first mate for your AI coding agents.
 
 **[Try the live demo →](https://suntorlin.github.io/matemind/)** It runs in your browser with demo data; no install, no AI calls. <!-- public-safety: allow -->
 
-![Matemind on the phone: session list, a chat that leads with the conclusion, and group chat between sessions](docs/assets/screenshots/phones.png)
+![Matemind on the phone: the inbox, one item with a decision to make, and the handover of last night](docs/assets/screenshots/phones-en.png)
 
-![Matemind on the desktop](docs/assets/screenshots/desktop.png)
+![Matemind on the desktop: the list of items, a report, and the decisions on the right](docs/assets/screenshots/desktop-en.png)
 
 <sub>Screenshots use demo data.</sub>
 
+> **English and Chinese.** Matemind starts in the language of your browser. Change it in Me → Settings → Language. In English, two parts are not ready yet: a request is not split up (all of it goes to the supervisor, who hands it out), and phone notifications are in Chinese.
+
 ## What is Matemind
 
-Matemind does not orchestrate agents. It learns what you want, your standards and how you decide.
-Your AI agents (Claude Code, Codex, Cursor, Gemini, OpenCode) are the crew, and they do the work.
-Matemind adds what they lack: it watches the sessions, collects reports and runs reviews, so you read less and decide less.
+You talk to a small team of AI employees. Each employee runs real agent sessions (Claude Code, Codex or Gemini) on your own machines.
+You see only the two ends: a box where you say what you want, and an inbox with what needs you.
 
 Matemind runs on your own machines. You control it from a phone or a browser.
 
 ## Features
 
-### Highlights
+### Say what you want
 
-These three features are new. They work end to end.
+- **One box.** Write one thing, or many things in one message. Matemind splits them into items and shows the plan. You change the plan before the work starts.
+- **Items.** Each piece of work is an item with one owner. You can put a new item aside for later, pause it, or give it to another employee.
+- **Supervisor (主管).** Work that you give to nobody goes to the supervisor. The supervisor does it, or gives it to the right employee.
+- **Employees.** Add an employee with a name and one sentence about the job. Each employee has a folder, rules and a memory. An employee can split work into clones that run at the same time.
+- **Xiaoha (小哈).** Your overseer. Press ⌘K and ask how things are going. It reads the work of all employees and answers you. It takes no work itself.
 
-#### Tasks
+### Decide less
 
-Write what you want in one message. Matemind runs the work and asks you only when it needs you.
-
-1. A planner session reads your repository and your memory. It writes a goal, 3 to 6 acceptance criteria, and up to 3 questions.
-2. You tick, edit, or add criteria. You answer the questions.
-3. A lead session splits the work into up to 5 subtasks. Up to 3 subtasks run at the same time. Each subtask runs in its own git worktree.
-4. When an agent needs a decision, you get 2 to 4 options. Each option shows its gain and its cost.
-5. A merge session joins the branches into one local branch. Matemind does not push.
-6. A reviewer session checks each acceptance criterion and gives evidence. A failed criterion starts a fix round. The limit is 2 review rounds.
-7. You get one report with a share link. You accept the report, or you write what to change.
-
-Tasks use Claude Code. All the sessions of one task run on one machine.
-
-#### Scheduled tasks
-
-Scheduled tasks are like the scheduled tasks of Claude Desktop. The difference: the hub keeps the clock, so no app must stay open.
-
-- Write a prompt, or give a file of instructions. Each run reads the file again.
-- Select the machine, the folder, the agent, the model, and the Claude account.
-- Select the schedule: manual, hourly, daily, weekdays, weekly, cron, or one time. The times use your time zone.
-- Each run starts a new session. The session reports its result with the `scheduled_run_done` MCP tool.
-- If the hub or the machine was off at the planned time, the run starts late. It starts one time, and only if the planned time is less than 7 days old.
-- A run fails when no session can start. A run also fails when its session stops without a result, or when the run passes its time limit.
-- Each failure goes to push, Telegram, and a Feishu or Lark webhook.
-- If a Claude account cannot start (for example, its login expired), the next account in its group starts the run.
-- Agents can create and change scheduled tasks with the `schedule_create`, `schedule_list`, and `schedule_update` MCP tools.
-
-#### Multiple machines
-
-One hub controls many machines. Each machine runs its own runner, and all runners connect to the same hub.
-
-- Select the machine when you start a session or create a scheduled task. Matemind keeps a list of recent folders for each machine.
-- Each machine has its own Claude accounts. Settings shows the accounts and the quota of each machine.
-- The terminal and the file browser of a session open on the machine of that session.
-- Give each machine its own home folder (`MATEMIND_HOME`). If two machines use a copy of one home folder, they share one machine ID, and the hub cannot tell them apart.
-
-
-### Understand you
-
-- **Memory from your own words.** The hub reads your own messages and proposes lasting rules. Each rule keeps your exact quote. You approve each rule before it counts.
-- **Agents can propose memories too.** Agents call the `memory_propose` and `memory_search` MCP tools. An agent proposal waits until it comes up 3 times in 30 days, or until you say the same thing.
-- **Group chat between sessions.** Put several sessions in one group. Write `@name` to send a task to one session, or `@all` to send it to every online member. One member keeps a shared group note: roles, goal, progress, to-dos, and risks.
-
-Memory is experimental. Today it records and asks for approval. It does not yet add approved memories to sessions. The `MEMORY.md` file that you write in Settings → Memory is added to sessions.
+- **Inbox.** Only five kinds of things reach you: decisions, finished work, a broken rule, a fault that Matemind could not repair, and the daily digest.
+- **Decisions with options.** An agent asks with the `ask_user` tool. You get options, and one of them can be the recommendation. When none of them fits, you write your own answer. It goes back to the session that waits.
+- **Review one by one.** Go through all open decisions: the report on the left, the decision on the right.
+- **Reports.** Agents write reports. You can mark a passage, write a note, and send all notes back in one message. A report can have a public share link that works without a login.
+- **Handover.** In the morning you see what was finished overnight, what was decided without you, and what was sent back.
+- **Gallery.** Put good reports on a wall. Show one to other people with its share link.
 
 ### Keep watch
 
-- **Many sessions, one list.** Tag sessions, group them into tasks, pin the important ones to the top, and snooze the rest until a set time.
-- **Phone first.** The chat list looks like a messaging app. Pinned sessions show in a top row with LIVE and ASK badges. Install it as a PWA (Progressive Web App) and get push notifications.
-- **Approve from anywhere.** Approve or deny tool requests from the phone, the browser, or Telegram.
-- **Multiple Claude accounts.** Add several Claude accounts, see the quota left on each, and switch by hand. An experimental option switches to the next account when one hits its usage limit.
-- **Usage and cost.** Settings → Usage shows token totals and cost estimates from local Claude and Codex logs.
+- **Rules that repair.** Matemind sees when work is stuck, when a session is gone, or when a schedule did not run. It tries one repair. If the problem stays, it tells you once.
+- **Runtime page.** See which sessions run, on which machine, and what they wait for. Pause one, or open its terminal and files.
+- **Schedules.** Write who does what and when, for example “every Monday at 9:00”. Cron also works. Each schedule has a time zone.
+- **Task overview.** Per employee: what waits for you, what runs, and what was delivered in the last 7 days.
 
-### Bottom line
+### Remember
 
-- **Reports with share links.** Agents write reports with the `mcp__matemind__report_*` MCP tools. A report can have a public share link (`/share/r/<token>`) that works without a login.
-- **Review loop.** Pick a worker session and a reviewer session, then write the requirement and the acceptance criteria. The reviewer passes the work, sends it back with feedback, stops the loop, or asks you. The loop stops at a round limit (10 by default).
-- **Brief view.** Pinch the chat to change the detail level: Brief, Reply, or All steps.
+- Say "always do it like this" and Matemind keeps the rule, with your own words as the source.
+- Each memory has an address: everybody, one employee, or one topic. Employees get the memories that match when they start work.
+- What an agent proposes stays a candidate until it proves useful. Candidates expire after 30 days.
+- The memory page shows what is used, what was merged at night, and lets you undo it.
+- An optional judge model sorts new memories (`JEV_API_KEY` or `OPENROUTER_API_KEY`). It sends the text of the memory to that provider and costs money. Without a key, Matemind uses its built-in rules only.
 
-### Works with
+### Models, accounts and machines
 
-- **Agents:** Claude Code, OpenAI Codex, Cursor Agent, Google Gemini, OpenCode. Matemind runs the official CLIs. It does not replace them.
-- **Seamless handoff:** Work in the terminal, switch to the phone, and press space twice in the terminal to switch back. The session keeps its context.
-- **Terminal anywhere:** Open a shell on the working machine from the phone or the browser.
-- **Voice:** Talk to your agents through the built-in voice assistant (ElevenLabs).
-- **Telegram Mini App:** Optional. Get notifications and approve requests in Telegram.
+- **Claude, Codex and Gemini.** Pick the model and the thinking level for an employee, for one item, or for one message box.
+- **Several Claude accounts.** Add accounts per machine, see the quota that is left, and set the order. Matemind can go to the next account when one is used up.
+- **Several machines.** Each machine runs its own runner. All runners connect to one hub. Give each machine its own `MATEMIND_HOME`; a copied folder has the same machine ID.
+- **Usage.** Settings shows token totals and cost estimates from the local Claude and Codex logs.
+
+### Also included
+
+- **Terminal sessions.** `matemind`, `matemind codex`, `matemind cursor`, `matemind gemini` and `matemind opencode` start the official CLI and connect the session to the hub. Continue on the phone, then press space twice in the terminal to take it back. Employees use only Claude, Codex and Gemini.
+- **Web app on the phone.** Install it as a PWA (Progressive Web App) and turn on notifications.
+- **Voice, optional.** Talk to Xiaoha in the browser. You must supply a Gemini API key. See [Voice Assistant](docs/guide/voice-assistant.md).
+- **Telegram, optional.** Get notifications and answer permission requests in Telegram.
+
+## Before you start: permissions
+
+By default, employees use tools without asking for permission first. The switch is in 设置 → 员工开工. If you turn it off, a Claude session waits for an approval that the web app cannot give yet; only Telegram can. Use a machine and folders where this is acceptable. `MATEMIND_ALLOWED_WORKDIRS` limits the folders in which employees can work.
 
 ## Quick start
 
-1. Install the CLI.
+Matemind is not on npm yet, so build it from source. You need [Bun](https://bun.sh) and at least one agent CLI (for example [Claude Code](https://claude.com/claude-code)).
+
+1. Get the code and build it.
 
    ```bash
-   npm i -g matemind
+   git clone https://github.com/Suntorlin/matemind.git # public-safety: allow
+   cd matemind
+   bun install
+   bun run build:single-exe
    ```
 
-2. Start the hub with the end-to-end encrypted relay.
+   The program is `cli/dist-exe/bun-<os>-<arch>/matemind`. Put it on your `PATH`.
+
+2. Start the hub.
 
    ```bash
-   matemind hub --relay
+   matemind hub
    ```
 
-   The terminal shows a URL, a QR code and an access token. The relay uses WireGuard + TLS.
+   The terminal shows the address and an access token. To reach it from outside, use your own tunnel or `matemind hub --relay`. See [Installation](docs/guide/installation.md).
 
-3. Start a session in your project directory.
-
-   ```bash
-   matemind            # Claude Code
-   matemind codex      # OpenAI Codex
-   matemind cursor     # Cursor Agent
-   matemind gemini     # Google Gemini
-   matemind opencode   # OpenCode
-   ```
-
-4. Open the URL on your phone, or scan the QR code. Log in with the access token.
-
-5. Optional: start the runner. Then you can start new sessions from the phone.
+3. Start the runner on the same machine, in a second terminal.
 
    ```bash
    matemind runner start
    ```
 
-Other commands: `matemind auth status|login|logout`, `matemind runner status|list|logs|stop`, `matemind doctor`, `matemind mcp`. `matemind server` is an alias for `matemind hub`.
+   When the first machine connects, Matemind creates the supervisor and Xiaoha.
 
-For self-hosting (Cloudflare Tunnel, Tailscale), see [Installation](docs/guide/installation.md).
+4. Open the address and log in with the access token.
+
+5. Go to 我 → 设置 → 账号 and add a Claude account. Employees do not use the login of the machine itself, so they cannot start with Claude before you add one.
+
+6. Go back to the inbox (收件箱) and say what you want.
+
+Employees keep their files in `~/.matemind/vault` and work in `~/Matemind/<name>`. Set `MATEMIND_VAULT_ROOT` to use another vault folder, for example an Obsidian vault.
+
+Other commands: `matemind auth status|login|logout`, `matemind runner status|list|logs|stop`, `matemind doctor`, `matemind mcp`. `matemind server` is an alias for `matemind hub`.
 
 ## Migrating from HAQI or hapi
 
@@ -149,6 +131,7 @@ For self-hosting (Cloudflare Tunnel, Tailscale), see [Installation](docs/guide/i
 | MCP tools | `mcp__haqi__*`, `mcp__hapi__*` | `mcp__matemind__*` | — |
 | Agent rules file | `HAQI-Agent.md` | `MATEMIND-Agent.md` | Falls back to `HAQI-Agent.md`. |
 | Web settings | `hapi-*` keys | `matemind-*` keys | The web app copies the old keys once, on first load. |
+| Employees, memories, reports, schedules | tables of the first version | tables of the new version | `bun hub/scripts/v2-migrate.ts` reads an old database and writes a new one. The old one stays as it is. Schedules arrive switched off. |
 
 ## Docs
 
@@ -163,14 +146,11 @@ For self-hosting (Cloudflare Tunnel, Tailscale), see [Installation](docs/guide/i
 
 ## Build from source
 
-```bash
-bun install
-bun run build:single-exe
-```
+`bun run build:single-exe` writes the all-in-one binary (CLI + hub + web app) to `cli/dist-exe/bun-<os>-<arch>/matemind`.
 
-The all-in-one binary (CLI + hub + web app) is written to `cli/dist-exe/bun-<os>-<arch>/matemind`.
+For development, see [AGENTS.md](AGENTS.md), the [architecture](docs/v2/ARCHITECTURE.md), the [interface rules](docs/v2/UI.md) (both in Chinese), and the package READMEs: [cli](cli/README.md), [hub](hub/README.md), [web](web/README.md).
 
-For development workflows, see [AGENTS.md](AGENTS.md) and the package READMEs: [cli](cli/README.md), [hub](hub/README.md), [web](web/README.md).
+To see the web app without a hub, run the demo build: `bun run --cwd web build:demo`.
 
 ## Release
 
@@ -194,4 +174,4 @@ hapi's name came from "哈皮", a Chinese transliteration of [Happy](https://git
 
 ## License
 
-[AGPL-3.0](LICENSE). Repository: https://github.com/matemind/matemind
+[AGPL-3.0](LICENSE). Repository: https://github.com/Suntorlin/matemind <!-- public-safety: allow -->

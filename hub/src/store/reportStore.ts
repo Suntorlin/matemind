@@ -20,16 +20,20 @@ import {
     listReportAssetsByNamespace,
     listReportSharesByNamespace,
     listReportsByNamespace,
+    listReportsForSessions,
     revokeReportShareByNamespace,
     updateReport
 } from './reports'
 import {
     countGalleryCandidatesByBucket,
     getGalleryEntry,
+    HANDBOOK_OPEN_MS,
+    handbookOf,
     isEntryOnShow,
     listGallery,
     listGalleryCandidates,
     listGalleryExtras,
+    listHandbooks,
     putGalleryEntry,
     removeGalleryEntry,
     type CandidateCursor,
@@ -57,7 +61,7 @@ export class ReportStore {
         markdown?: string | null
         metadata?: unknown
     }): StoredReport {
-        return createReport(this.db, options)
+        return this.hangHandbook(createReport(this.db, options), null)
     }
 
     getReport(id: string): StoredReport | null {
@@ -87,7 +91,27 @@ export class ReportStore {
         metadata?: unknown
         taskId?: string | null
     }): StoredReport | null {
-        return updateReport(this.db, options)
+        const before = getReportByNamespace(this.db, options.id, options.namespace)
+        const report = updateReport(this.db, options)
+        return report && this.hangHandbook(report, handbookOf(before?.metadata))
+    }
+
+    /** A report that becomes a handbook goes up in the gallery; its links open for HANDBOOK_OPEN_MS. Later changes do not hang it again. */
+    private hangHandbook(report: StoredReport, before: string | null): StoredReport {
+        if (handbookOf(report.metadata) && !before) {
+            putGalleryEntry(this.db, { reportId: report.id, namespace: report.namespace, expiresAt: Date.now() + HANDBOOK_OPEN_MS })
+        }
+        return report
+    }
+
+    /** The user opened a handbook: its links open for HANDBOOK_OPEN_MS from now. Null when it is no handbook or not in the gallery. */
+    keepHandbook(report: StoredReport): StoredGalleryEntry | null {
+        if (!handbookOf(report.metadata) || !getGalleryEntry(this.db, report.id)) return null
+        return putGalleryEntry(this.db, { reportId: report.id, namespace: report.namespace, expiresAt: Date.now() + HANDBOOK_OPEN_MS })
+    }
+
+    listHandbooks(namespace: string): Array<{ employeeId: string; report: StoredReport }> {
+        return listHandbooks(this.db, namespace)
     }
 
     /** null removes the page; the share link shows the markdown again. */
@@ -105,6 +129,20 @@ export class ReportStore {
     getPage(reportId: string): { html: string; updatedAt: number } | null {
         const row = this.db.prepare('SELECT html, updated_at FROM report_pages WHERE report_id = ?').get(reportId) as { html: string; updated_at: number } | null
         return row ? { html: row.html, updatedAt: row.updated_at } : null
+    }
+
+    /**
+     * A session came back under a new id (account switch, resume): its reports follow it. Without this the old
+     * session row is deleted and reports.session_id goes to NULL (ON DELETE SET NULL): the report loses its owner.
+     */
+    replaceSession(fromSessionId: string, toSessionId: string): number {
+        return this.db.prepare('UPDATE reports SET session_id = ? WHERE session_id = ?').run(toSessionId, fromSessionId).changes
+    }
+
+    /** When the full page last changed, without loading its HTML; null when the report has no page. */
+    pageUpdatedAt(reportId: string): number | null {
+        const row = this.db.prepare('SELECT updated_at FROM report_pages WHERE report_id = ?').get(reportId) as { updated_at: number } | null
+        return row ? row.updated_at : null
     }
 
     hasPage(reportId: string): boolean {
@@ -174,6 +212,10 @@ export class ReportStore {
         throw new Error('Failed to create unique share token')
     }
 
+    listForSessions(namespace: string, sessionIds: string[], since: number): StoredReport[] {
+        return listReportsForSessions(this.db, namespace, sessionIds, since)
+    }
+
     listSharesByNamespace(
         reportId: string,
         namespace: string,
@@ -218,9 +260,14 @@ export class ReportStore {
         return listGalleryExtras(this.db, namespace, reportIds)
     }
 
-    /** True while the report is on show in the gallery: its share links keep opening past their own expiry. */
+    /**
+     * True while the report is on show in the gallery: its share links keep opening past their own expiry. A star puts
+     * a handbook first, but does not keep its links open: only the user opening it does.
+     */
     isOnShow(reportId: string, now: number = Date.now()): boolean {
         const entry = getGalleryEntry(this.db, reportId)
-        return entry !== null && isEntryOnShow(entry, now)
+        if (entry === null) return false
+        const starless = entry.starredAt !== null && handbookOf(getReport(this.db, reportId)?.metadata) !== null
+        return isEntryOnShow(starless ? { ...entry, starredAt: null } : entry, now)
     }
 }

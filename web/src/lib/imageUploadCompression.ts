@@ -1,5 +1,14 @@
 import { isImageMimeType } from '@/lib/fileAttachments'
-import type { ImageUploadCompressionLevel } from '@/lib/imageUploadCompressionSettings'
+import { imageUploadCompressionTargetSizeToBytes, readImageUploadCompressionSettings, type ImageUploadCompressionLevel } from '@/lib/imageUploadCompressionSettings'
+
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+
+/** A picture gets smaller as 设置 says; any other file goes as it is. */
+export async function prepareForUpload(file: File): Promise<File> {
+    const s = readImageUploadCompressionSettings()
+    if (!s.enabled || !isImageMimeType(file.type)) return file
+    return compressImageForUpload(file, MAX_UPLOAD_BYTES, { level: s.level, targetBytes: imageUploadCompressionTargetSizeToBytes(s.targetSize) })
+}
 
 const NON_COMPRESSIBLE_MIME_TYPES = new Set([
     'image/gif',

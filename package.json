@@ -1,7 +1,14 @@
 {
     "name": "matemind",
     "private": true,
-    "workspaces": ["cli", "shared", "hub", "web", "website", "docs"],
+    "workspaces": [
+        "cli",
+        "shared",
+        "hub",
+        "web",
+        "website",
+        "docs"
+    ],
     "scripts": {
         "build:site": "bun run --cwd website build && bun run --cwd docs docs:build && cp -r docs/.vitepress/dist website/dist/public/docs",
         "dev": "concurrently \"bun run dev:hub\" \"bun run dev:web\" --kill-others-on-exit",
@@ -27,7 +34,8 @@
         "safety:self-test": "bun run scripts/safety/check-public-safety.ts --self-test",
         "safety:install-hooks": "git config core.hooksPath .githooks && echo \"[public-safety] git hooks installed (.githooks)\"",
         "clean-session": "bun run hub/scripts/cleanup-sessions.ts",
-        "release-all": "cd cli && bun run release-all"
+        "release-all": "cd cli && bun run release-all",
+        "chaos": "bun run hub/src/v2/drill/chaos/run.ts"
     },
     "devDependencies": {
         "concurrently": "^9.2.1",

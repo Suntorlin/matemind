@@ -17,6 +17,7 @@ export function SubPageHeaderButton(props: { label: string; onClick: () => void;
  * Header of second-level pages (new session, files, terminal, a chat, a group, a loop): back, an
  * optional avatar, title with a subtitle or status line, actions. With `onTitleClick` the avatar and
  * title open the page's info. The title keeps to one line: pass `titleCandidates` for shorter forms.
+ * `center` replaces the title with a control (an address bar) and keeps the same bar, back and safe area.
  */
 export function SubPageHeader(props: {
     title: ReactNode
@@ -29,6 +30,8 @@ export function SubPageHeader(props: {
     onTitleClick?: () => void
     onBack?: () => void
     actions?: ReactNode
+    /** In place of the title: a field that fills the bar (the preview page's address bar). */
+    center?: ReactNode
 }) {
     const { t } = useTranslation()
     const identity = (
@@ -50,7 +53,9 @@ export function SubPageHeader(props: {
                 ) : (
                     <span className="w-3 shrink-0" />
                 )}
-                {props.onTitleClick ? (
+                {props.center ? (
+                    <div className="min-w-0 flex-1">{props.center}</div>
+                ) : props.onTitleClick ? (
                     <button
                         type="button"
                         onClick={props.onTitleClick}

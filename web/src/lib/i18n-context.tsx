@@ -1,5 +1,8 @@
 import { createContext, useEffect, useState, useCallback, type ReactNode } from 'react'
 import { en, zhCN } from './locales'
+import { translateFrom } from './locales/translate'
+import { pickedLanguage } from '@/i18n/language'
+import { inEnglish } from '@/i18n/runtime'
 
 export type Locale = 'en' | 'zh-CN'
 
@@ -15,33 +18,21 @@ export const I18nContext = createContext<I18nContextValue | null>(null)
 
 const locales: Record<Locale, Translations> = { en, 'zh-CN': zhCN }
 
-function interpolate(str: string, params?: Record<string, string | number>): string {
-  if (!params) return str
-  return str.replace(/\{(\w+)\}/g, (match, key) => {
-    const value = params[key]
-    return value !== undefined ? String(value) : match
-  })
-}
-
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [locale, setLocaleState] = useState<Locale>(() => {
-    const saved = localStorage.getItem('matemind-lang')
-    if (saved === 'en' || saved === 'zh-CN') return saved
-    // Nothing chosen yet (e.g. a new domain): follow the browser language.
-    return navigator.languages?.some((language) => language.toLowerCase().startsWith('zh')) ? 'zh-CN' : 'en'
+    return pickedLanguage()
   })
 
   const setLocale = useCallback((newLocale: Locale) => {
     setLocaleState(newLocale)
     localStorage.setItem('matemind-lang', newLocale)
     document.documentElement.lang = newLocale
+    // The pages have their words from the start (boot.ts).
+    if ((newLocale === 'en') !== inEnglish() && import.meta.env.MODE !== 'test') window.location.reload()
   }, [])
 
   const t = useCallback((key: string, params?: Record<string, string | number>): string => {
-    const dict = locales[locale] ?? locales.en
-    const value = dict[key]
-    const fallback = locales.en[key] ?? key
-    return interpolate(value ?? fallback, params)
+    return translateFrom([locales[locale] ?? locales.en, locales.en], key, params)
   }, [locale])
 
   useEffect(() => {

@@ -1,0 +1,54 @@
+/* 批注 on a report: marks over the text, the card to write in, the line above the dialogue box. Tokens only. */
+.m-notes, .m-notes__line, .m-notes__whole, .m-notes__ask { --note: var(--status-info); --note-bg: color-mix(in srgb, var(--status-info) 16%, transparent); }
+/* The empty right side of the page belongs to it, so the way to 「+」 never leaves the box. */
+.m-notes { position: relative; margin-inline-end: -32px; padding-inline-end: 32px; }
+.m-notes__text { min-width: 0; }
+::highlight(m-note) { background-color: color-mix(in srgb, var(--status-info) 20%, transparent); }
+
+.m-notes__add, .m-notes__mark { position: absolute; inset-inline-end: 0; z-index: 2; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; corner-shape: round; cursor: pointer; }
+.m-notes__add { background: var(--bg-fill); color: var(--fg-secondary); } .m-notes__add:hover { background: var(--bg-fill-hover); color: var(--fg-primary); }
+.m-notes__mark { background: var(--note-bg); color: var(--note); }
+/* Drawn at 28, but it takes 44. */
+.m-notes__add::after, .m-notes__mark::after { content: ""; position: absolute; inset: -8px; }
+.m-notes__add svg, .m-notes__mark svg { width: 16px; height: 16px; }
+.m-notes__side { position: absolute; width: 2px; border-radius: 1px; background: var(--note); opacity: .6; pointer-events: none; }
+/* The bar that stays on top is as wide as the text. The marks beside the text go under it too. */
+.m-work__doc:has(.m-notes) > .m-work__head { box-shadow: -16px 0 0 var(--bg-reading), 32px 0 0 var(--bg-reading); }
+/* Which block 「+」 is about: a shade while the pointer is on it, or after a tap. */
+.m-notes__on { position: absolute; border-radius: var(--radius-chip); corner-shape: var(--corner); background: var(--note-bg); opacity: 0; pointer-events: none; }
+.m-notes__on[data-tap], .m-notes__add:is(:hover, :focus-visible) + .m-notes__on { opacity: .7; }
+
+.m-notes__pick { position: absolute; z-index: 4; display: inline-flex; align-items: center; gap: 4px; height: 36px; padding: 0 12px; border: 0; border-radius: var(--radius-full); corner-shape: round; background: var(--bg-surface); color: var(--fg-primary); box-shadow: 0 0 0 1px var(--border-hairline), var(--shadow-3); font-size: 15px; line-height: 20px; white-space: nowrap; cursor: pointer; }
+.m-notes__pick::after { content: ""; position: absolute; inset: -4px; } .m-notes__pick svg { width: 16px; height: 16px; color: var(--note); }
+/* For a finger the button is at the bottom of what is in sight: the phone's own menu stands at the words. */
+.m-notes__low { position: sticky; bottom: 12px; z-index: 4; height: 0; } .m-notes__low > .m-notes__pick { bottom: 0; left: 50%; height: 44px; padding: 0 16px; border-radius: var(--radius-full); corner-shape: round; transform: translateX(-50%); }
+
+.m-notes__card { position: absolute; z-index: 4; width: min(440px, 100%); display: grid; gap: 8px; padding: 12px; border-radius: var(--radius-tile); corner-shape: var(--corner); background: var(--bg-surface); box-shadow: 0 0 0 1px var(--border-hairline), var(--shadow-3); }
+.m-notes > .m-notes__card { max-width: calc(100% - 32px); }
+/* Room below it when it is the last thing on the page. */
+.m-notes__card:not(.m-notes__card--flow)::after { content: ""; position: absolute; top: 100%; width: 1px; height: 16px; }
+.m-notes__card--flow { position: static; width: 100%; box-shadow: 0 0 0 1px var(--border-hairline); }
+.m-notes__one { display: grid; gap: 4px; } .m-notes__one > .m-note { padding-inline: 4px; }
+.m-notes__box { display: flex; align-items: flex-start; border-radius: var(--radius-control); corner-shape: var(--corner); background: var(--bg-fill); } .m-notes__box:focus-within { box-shadow: 0 0 0 1.5px var(--fg-primary); }
+.m-notes__box textarea { flex: 1; min-width: 0; min-height: 44px; max-height: 40dvh; padding: 12px; border: 0; background: none; box-shadow: none !important; resize: none; font-size: 15px; line-height: 20px; field-sizing: content; } .m-notes__box .m-iconbtn { color: var(--fg-secondary); } .m-notes__box .m-iconbtn svg { width: 14px; height: 14px; }
+.m-notes__foot { display: flex; align-items: center; min-height: 32px; } .m-notes__foot > .m-link { min-height: 32px; padding-inline: 4px; font-size: 13px; } .m-notes__foot > .s-btn { margin-inline-start: auto; }
+
+.m-notes__whole { position: relative; } .m-notes__whole > .m-link svg { width: 16px; height: 16px; } .m-notes__whole[data-on] > .m-link { color: var(--note); }
+.m-notes__whole--quiet:not(:focus-within) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.m-notes__ask { display: inline-flex; } .m-notes__ask[data-on] > .m-iconbtn { background: var(--note-bg); color: var(--note); }
+
+.m-notes__line { padding-inline: 16px; } .m-notes__bar { display: flex; align-items: center; justify-content: space-between; } .m-notes__bar > .m-link:first-child { color: var(--fg-primary); }
+.m-notes__bar svg { width: 14px; height: 14px; } .m-notes__bar svg:first-child { width: 16px; height: 16px; color: var(--note); }
+.m-notes__list { max-height: 40dvh; overflow: auto; overscroll-behavior: contain; margin-inline: -16px; padding: 8px 16px; border-radius: var(--radius-tile); corner-shape: var(--corner); background: var(--bg-surface); box-shadow: var(--shadow-1), 0 8px 24px rgba(20,20,40,.08); }
+.m-notes__list li { display: flex; align-items: center; } .m-notes__list li > .m-row { flex: 1; min-width: 0; margin-inline: -8px 0; } .m-notes__list li .m-iconbtn { margin-inline-end: -12px; color: var(--fg-secondary); } .m-notes__list li .m-iconbtn svg { width: 14px; height: 14px; }
+.m-notes__list li .m-row__t { flex: 0 1 auto; max-width: 70%; } .m-notes__list li:only-child .m-row__t { max-width: 80%; }
+/* 撤回 of a note must not hide the notes. On a phone with questions the toast is at the top (read.css). */
+@media (min-width: 761px) { body:has(.m-notes__line) .m-toast { bottom: 120px; } }
+
+@media (max-width: 760px) {
+  .m-notes { margin-inline-end: calc(-1 * var(--gutter)); padding-inline-end: var(--gutter); } .m-notes > .m-notes__card { max-width: calc(100% - var(--gutter)); }
+  body:has(.m-notes__line):not(:has(.m-work__side)) .m-toast { bottom: calc(120px + env(safe-area-inset-bottom)); }
+  .m-notes__mark { width: 20px; height: 20px; margin-block: 4px; } .m-notes__mark::after { inset: -12px; } .m-notes__mark svg { width: 12px; height: 12px; }
+}
+@media (hover: none) { .m-notes .m-asset img { -webkit-touch-callout: none; } }
+@media print { .m-notes__add, .m-notes__mark, .m-notes__low, .m-notes__pick { display: none; } }

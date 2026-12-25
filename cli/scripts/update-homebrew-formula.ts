@@ -68,26 +68,26 @@ function generateFormula(version: string, shas: PlatformSha): string {
 
 class Matemind < Formula
   desc "The first mate for your AI coding agents"
-  homepage "https://github.com/matemind/matemind"
+  homepage "https://github.com/Suntorlin/matemind"
   version "${version}"
   license "MIT"
 
   on_macos do
     if Hardware::CPU.arm?
-      url "https://github.com/matemind/matemind/releases/download/v#{version}/matemind-darwin-arm64.tar.gz"
+      url "https://github.com/Suntorlin/matemind/releases/download/v#{version}/matemind-darwin-arm64.tar.gz"
       sha256 "${shas.darwinArm64}"
     else
-      url "https://github.com/matemind/matemind/releases/download/v#{version}/matemind-darwin-x64.tar.gz"
+      url "https://github.com/Suntorlin/matemind/releases/download/v#{version}/matemind-darwin-x64.tar.gz"
       sha256 "${shas.darwinX64}"
     end
   end
 
   on_linux do
     if Hardware::CPU.arm?
-      url "https://github.com/matemind/matemind/releases/download/v#{version}/matemind-linux-arm64.tar.gz"
+      url "https://github.com/Suntorlin/matemind/releases/download/v#{version}/matemind-linux-arm64.tar.gz"
       sha256 "${shas.linuxArm64}"
     else
-      url "https://github.com/matemind/matemind/releases/download/v#{version}/matemind-linux-x64.tar.gz"
+      url "https://github.com/Suntorlin/matemind/releases/download/v#{version}/matemind-linux-x64.tar.gz"
       sha256 "${shas.linuxX64}"
     end
   end

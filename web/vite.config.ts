@@ -3,34 +3,12 @@ import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import { resolve } from 'node:path'
 import { createRequire } from 'node:module'
+import { faceAssets } from './vite.face'
+import { pagesInEnglish } from './i18n/plugin'
 
 const require = createRequire(import.meta.url)
 const base = process.env.VITE_BASE_URL || '/'
 const hubTarget = process.env.VITE_HUB_PROXY || 'http://127.0.0.1:3006'
-
-function getVendorChunkName(id: string): string | undefined {
-    if (!id.includes('/node_modules/')) {
-        return undefined
-    }
-
-    if (id.includes('/node_modules/@xterm/')) {
-        return 'vendor-terminal'
-    }
-
-    if (id.includes('/node_modules/@elevenlabs/react/')) {
-        return 'vendor-voice'
-    }
-
-    if (
-        id.includes('/node_modules/@assistant-ui/')
-        || id.includes('/node_modules/remark-gfm/')
-        || id.includes('/node_modules/hast-util-to-jsx-runtime/')
-    ) {
-        return 'vendor-assistant'
-    }
-
-    return undefined
-}
 
 export default defineConfig({
     define: {
@@ -55,9 +33,14 @@ export default defineConfig({
         }
     },
     plugins: [
+        // 「看着我」 in the brain room: the on-device face runtime and model, served from /assets/face.
+        faceAssets(resolve(__dirname, 'dist')),
+        pagesInEnglish(resolve(__dirname, 'src')),
         react(),
         VitePWA({
-            registerType: 'autoUpdate',
+            // main.tsx registers sw.js itself, so that a reload can wait for the user (lib/app-update.ts).
+            registerType: 'prompt',
+            injectRegister: null,
             includeAssets: ['favicon.ico', 'apple-touch-icon-180x180.png', 'mask-icon.svg'],
             strategies: 'injectManifest',
             srcDir: 'src',
@@ -66,10 +49,11 @@ export default defineConfig({
                 id: base,
                 name: 'Matemind',
                 short_name: 'Matemind',
-                description: 'The first mate for your AI coding agents.',
-                categories: ['developer tools', 'productivity'],
+                description: '把事情交代给你的 AI 员工，看结果，做决定',
+                lang: 'zh-CN',
+                categories: ['productivity', 'business'],
                 shortcuts: [
-                    { name: 'New chat', short_name: 'New', url: `${base}sessions/new`, icons: [{ src: 'pwa-192x192.png?v=3', sizes: '192x192', type: 'image/png' }] }
+                    { name: '交代一件事', short_name: '交代', url: base, icons: [{ src: 'pwa-192x192.png?v=3', sizes: '192x192', type: 'image/png' }] }
                 ],
                 theme_color: '#ffffff',
                 background_color: '#ffffff',
@@ -110,7 +94,7 @@ export default defineConfig({
                     'favicon.ico',
                     'icon.svg',
                     'assets/index-*.{js,css}',
-                    'assets/vendor-virtuoso-*.js'
+                    'assets/main-*.{js,css}'
                 ]
             },
             devOptions: {
@@ -127,17 +111,6 @@ export default defineConfig({
     },
     build: {
         outDir: 'dist',
-        emptyOutDir: true,
-        rollupOptions: {
-            output: {
-                manualChunks(id) {
-                    const upstreamChunk = getVendorChunkName(id)
-                    if (upstreamChunk) return upstreamChunk
-                    if (id.includes('/node_modules/react-virtuoso/')) return 'vendor-virtuoso'
-                    if (id.includes('/node_modules/@dnd-kit/')) return 'vendor-dnd'
-                    return undefined
-                }
-            }
-        }
+        emptyOutDir: true
     }
 })

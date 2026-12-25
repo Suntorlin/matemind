@@ -149,6 +149,10 @@ export type TaskDecision = {
     answer: { label: string; by: 'user' | 'precedent' | 'employee'; memoryId: string | null; at: number } | null
     /** The user asked back ("Ask"): what, when, and the session it went to. The session's next question replaces this one. */
     asked?: { text: string; at: number; to: string | null } | null
+    /** The employee's main session may settle it until then; after that it goes to the user. */
+    employeeUntil?: number | null
+    /** When it went to the user because the employee did not settle it. */
+    forwardedAt?: number | null
 }
 
 /** Something the observer saw: an approval waiting, a stuck or stopped session, a risky command. */

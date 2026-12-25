@@ -12,7 +12,6 @@ const GROUP_TABLES = [
     'group_members',
     'group_messages',
     'group_conversation_turns',
-    'group_tasks',
     'group_notes'
 ] as const
 
@@ -87,7 +86,7 @@ describe('Store schema repair', () => {
         const migrated = new Store(dbPath)
         const migratedDb = (migrated as unknown as { db: Database }).db
         const versionRow = migratedDb.prepare('PRAGMA user_version').get() as { user_version: number } | undefined
-        expect(versionRow?.user_version).toBe(19)
+        expect(versionRow?.user_version).toBe(20)
 
         const placeholders = REPORT_TABLES.map(() => '?').join(', ')
         const rows = migratedDb.prepare(

@@ -8,6 +8,7 @@ import { PushableAsyncIterable } from "@/utils/PushableAsyncIterable";
 import { getProjectPath } from "./utils/path";
 import { awaitFileExist } from "@/modules/watcher/awaitFileExist";
 import { buildClaudeSystemPrompt } from "./utils/systemPrompt";
+import { HUB_RULES_TAG } from "@/agent/utils/matemindAgentInstructions";
 import { PermissionResult } from "./sdk/types";
 import { getMatemindBlobsDir } from "@/constants/uploadPaths";
 import { isPureContextModeEnabled } from "@/agent/utils/matemindAgentInstructions";
@@ -116,7 +117,7 @@ export async function claudeRemote(opts: {
         }
     }
 
-    const resolvedSystemPrompt = buildClaudeSystemPrompt(opts.path);
+    const resolvedSystemPrompt = buildClaudeSystemPrompt(opts.path, { rulesFromHub: initialMode.appendSystemPrompt?.includes(HUB_RULES_TAG) });
     const pureContextMode = isPureContextModeEnabled();
     const normalizedSystemPrompt = resolvedSystemPrompt.trim();
 

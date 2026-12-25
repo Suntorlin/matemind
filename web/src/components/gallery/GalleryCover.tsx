@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { FitText } from '@/components/ui/FitText'
 import { cn } from '@/lib/utils'
 import { hashSeed, seededRandom } from './galleryModel'
@@ -229,9 +229,12 @@ export function GalleryCover(props: {
     numberSize?: 'sm' | 'lg'
     className?: string
 }) {
+    // A picture that cannot be read gives way to the drawn print, never to a broken image.
+    const [lost, setLost] = useState<string | null>(null)
+    const imageUrl = props.imageUrl && props.imageUrl !== lost ? props.imageUrl : null
     const W = props.wide ? 178 : 100
     const H = 100 * (props.wide ? 1 : 1.25)
-    const withNumber = Boolean(props.keyStat) && !props.imageUrl && !props.wide
+    const withNumber = Boolean(props.keyStat) && !imageUrl && !props.wide
     const art = useMemo(() => {
         const hash = hashSeed(props.seed)
         const rnd = seededRandom(hash)
@@ -250,10 +253,10 @@ export function GalleryCover(props: {
     return (
         <div className={cn('gallery-grain relative overflow-hidden bg-[var(--gallery-paper)]', mat && 'p-[6%]', props.className)}>
             <div className="relative h-full w-full overflow-hidden">
-                {props.imageUrl ? (
+                {imageUrl ? (
                     // A screenshot is printed in one ink: grey first, then the ink lightens its darks.
                     <>
-                        <img src={props.imageUrl} alt="" loading="lazy" className="gallery-cover-img h-full w-full object-cover object-top grayscale contrast-150 brightness-90" />
+                        <img src={imageUrl} alt="" onError={() => setLost(imageUrl)} loading="lazy" className="gallery-cover-img h-full w-full object-cover object-top grayscale contrast-150 brightness-90" />
                         <div className="gallery-ink-screen absolute inset-0" style={{ background: art.photoInk }} />
                     </>
                 ) : (

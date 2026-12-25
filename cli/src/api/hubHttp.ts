@@ -8,6 +8,13 @@ import { getAuthToken } from "@/api/auth";
 
 type JsonObject = Record<string, unknown>;
 
+/** A refused Matemind protocol call: what went wrong, its code, and what the agent can do next. */
+export class HubProtocolError extends Error {
+    constructor(message: string, readonly code: string, readonly next: string, readonly status: number) {
+        super(message);
+    }
+}
+
 let cachedWebToken: { token: string; expiresAt: number } | null = null;
 
 export function resolveHubUrl(path: string): string {
@@ -77,7 +84,13 @@ export async function requestHubJson(path: string, init?: RequestInit): Promise<
     if (!response.ok) {
         const message = typeof payload?.error === "string"
             ? payload.error
+            : typeof payload?.message === "string"
+            ? payload.message
             : `Request failed (${response.status})`;
+        // A Matemind protocol refusal (v1) or a v2 Refusal carries a code and maybe the next step; keep both for the agent.
+        if (typeof payload?.code === "string" && (typeof payload?.next === "string" || payload?.ok === false)) {
+            throw new HubProtocolError(message, payload.code, typeof payload.next === "string" ? payload.next : "", response.status);
+        }
         throw new Error(message);
     }
 

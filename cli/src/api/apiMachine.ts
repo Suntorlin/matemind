@@ -70,6 +70,8 @@ type MachineRpcHandlers = {
     spawnSession: (options: SpawnSessionOptions) => Promise<SpawnSessionResult>
     stopSession: (sessionId: string) => boolean
     requestShutdown: () => void
+    /** v2 reconnect check: the sessions this runner tracks now (hub ids). */
+    listSessions?: () => { sessionId: string; pid: number }[]
 }
 
 interface PathExistsRequest {
@@ -161,7 +163,9 @@ export class ApiMachineClient {
         })
     }
 
-    setRPCHandlers({ spawnSession, stopSession, requestShutdown }: MachineRpcHandlers): void {
+    setRPCHandlers({ spawnSession, stopSession, requestShutdown, listSessions }: MachineRpcHandlers): void {
+        // v2 lines: after a runner reconnect the hub asks which sessions this runner still runs (snapshot check).
+        if (listSessions) this.rpcHandlerManager.registerHandler('list-sessions', () => ({ sessions: listSessions() }))
         this.rpcHandlerManager.registerHandler('spawn-happy-session', async (params: any) => {
             const {
                 directory,

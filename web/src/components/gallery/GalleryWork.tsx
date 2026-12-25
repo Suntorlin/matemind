@@ -1,19 +1,20 @@
-import { useEffect, useRef, useState } from 'react'
-import { Link } from '@tanstack/react-router'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ReportFrame } from '@/components/AssistantChat/ReportFrame'
 import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, ClipboardIcon, ExternalLinkIcon, TrashIcon } from '@/components/mobile/icons'
 import { Button } from '@/components/ui/button'
 import { FitText } from '@/components/ui/FitText'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { IconButton } from '@/components/ui/IconButton'
+import { SubPageHeader } from '@/components/mobile/SubPageHeader'
 import { SettingChip } from '@/components/ui/SettingChip'
 import { useCopyToClipboard } from '@/hooks/useCopyToClipboard'
 import { useTranslation } from '@/lib/use-translation'
 import { cn } from '@/lib/utils'
+import { oldSession, useOpenAddress } from '@/v2/oldAddresses'
 import type { GalleryItem } from '@/types/api'
 import { catalogueNumber, phaseText, StarButton, StatCells } from './GalleryCard'
 import { GalleryCover } from './GalleryCover'
-import { fadeStyle, GALLERY_PERIODS, periodDays, phaseOf, vitalityOf, type GalleryPeriod } from './galleryModel'
+import { fadeStyle, GALLERY_PERIODS, periodDays, phaseOf, statusWord, vitalityOf, type GalleryPeriod } from './galleryModel'
 
 export type GalleryWorkActions = {
     onToggleStar: () => void
@@ -38,7 +39,8 @@ function Attributes(props: { item: GalleryItem; now: number }) {
     const { t } = useTranslation()
     const { item } = props
     const rows: Array<[string, string]> = [
-        [t('gallery.attr.status'), item.status && item.status !== 'unknown' ? item.status : '—'],
+        // In Chinese, whatever word the report carries.
+        [t('gallery.attr.status'), statusWord(item.status) ?? '—'],
         [t('gallery.attr.period'), phaseText(item, phaseOf(item, props.now), props.now, t)],
         [t('gallery.attr.form'), item.hasPage ? t('gallery.attr.page') : t('gallery.attr.markdown')],
         [t('gallery.attr.assets'), String(item.assetCount)]
@@ -101,10 +103,16 @@ export function GalleryWork(props: {
     sessionTitle: string | null
     onBack: () => void
     onStep: ((step: -1 | 1) => void) | null
+    /** In place of the sub-page bar (the v2 展厅 passes its own back and pager). */
+    bar?: ReactNode
+    /** In place of the period chip and its sheet (the v2 展厅 passes its Overlay version). */
+    periodControl?: ReactNode
+    /** In place of the remove button and its ConfirmDialog (the v2 展厅 passes its Overlay version). */
+    removeControl?: ReactNode
 } & GalleryWorkActions) {
     const { t } = useTranslation()
     const { item, now } = props
-    const { copied, copy } = useCopyToClipboard()
+    const { copied, copy } = useCopyToClipboard(), open = useOpenAddress()
     const [tab, setTab] = useState<Tab>('attributes')
     const [confirming, setConfirming] = useState(false)
     const fullRef = useRef<HTMLElement>(null)
@@ -130,22 +138,20 @@ export function GalleryWork(props: {
 
     return (
         <div className="gallery-wall flex h-full min-h-0 flex-col">
-            <header className="flex h-14 shrink-0 items-center gap-1 px-2 pt-[env(safe-area-inset-top)] lg:h-[72px] lg:px-6">
-                <button type="button" onClick={props.onBack} className="gallery-mono flex h-11 items-center gap-1 px-2 text-caption uppercase text-[var(--social-fg-muted)] hover:text-[var(--social-fg)]">
-                    <ChevronLeftIcon className="h-4 w-4" />
-                    {t('gallery.back')}
-                </button>
-                <span className="flex-1" />
-                {onStep ? (
+            {/* The same sub-page bar as every second-level page (B3); safe area and height no longer share one element. */}
+            {props.bar ?? <SubPageHeader
+                title={t('gallery.title')}
+                onBack={props.onBack}
+                actions={onStep ? (
                     <>
                         <IconButton size="sm" label={t('gallery.prev')} onClick={() => onStep(-1)}><ChevronLeftIcon className="h-4 w-4" /></IconButton>
                         <span className="gallery-mono min-w-14 text-center text-caption text-[var(--social-fg-subtle)]">{props.number} / {props.total}</span>
                         <IconButton size="sm" label={t('gallery.next')} onClick={() => onStep(1)}><ChevronRightIcon className="h-4 w-4" /></IconButton>
                     </>
-                ) : null}
-            </header>
+                ) : undefined}
+            />}
             <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
-                <div className="mx-auto grid w-full max-w-[1320px] gap-8 px-4 pb-10 lg:grid-cols-[minmax(0,1.2fr)_minmax(360px,1fr)] lg:gap-14 lg:px-10">
+                <div className="mx-auto grid w-full max-w-[1320px] gap-8 px-4 pb-10 pt-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(360px,1fr)] lg:gap-14 lg:px-10">
                     <div className="lg:sticky lg:top-0 lg:self-start">
                         <div className="gallery-stage relative flex aspect-square w-full items-center justify-center p-[11%]" style={fadeStyle(vitalityOf(item, now))}>
                             <GalleryCover
@@ -163,46 +169,50 @@ export function GalleryWork(props: {
                         </div>
                         <h1 className="gallery-serif mt-3 text-title text-[var(--social-fg)] lg:text-display ">{item.title}</h1>
                         {props.sessionTitle && item.sessionId ? (
-                            <Link
-                                to="/sessions/$sessionId"
-                                params={{ sessionId: item.sessionId }}
+                            <button
+                                type="button"
+                                onClick={() => void open(oldSession(item.sessionId!))}
                                 className="mt-4 inline-flex max-w-full items-center gap-2 rounded-full border border-[var(--social-border)] px-3 py-2 text-footnote text-[var(--social-fg-muted)] hover:text-[var(--social-fg)]"
                             >
                                 <span className="shrink-0 text-[var(--social-fg-subtle)]">{t('gallery.from')}</span>
                                 <FitText kind="preview" lines={1} text={props.sessionTitle} className="min-w-0" />
-                            </Link>
+                            </button>
                         ) : null}
                         {item.lead ? <p className="mt-5 text-body leading-6 text-[var(--social-fg-muted)]">{item.lead}</p> : null}
                         <StatCells stats={item.stats} className="mt-6" />
 
                         <div className="mt-6 flex flex-wrap items-center gap-2">
                             <Button onClick={() => fullRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}>{t('gallery.read')}</Button>
-                            <StarButton starred={item.starredAt !== null} onToggle={props.onToggleStar} variant="ghost" />
+                            <StarButton title={item.title} starred={item.starredAt !== null} onToggle={props.onToggleStar} variant="ghost" />
                             <IconButton size="sm" label={copied ? t('gallery.copied') : t('gallery.copyLink')} onClick={() => void copy(item.shareUrl)}>
                                 {copied ? <CheckIcon className="h-4 w-4" /> : <ClipboardIcon className="h-4 w-4" />}
                             </IconButton>
                             <IconButton size="sm" label={t('gallery.openExternal')} onClick={() => window.open(props.hubUrl(item.sharePath), '_blank', 'noopener')}>
                                 <ExternalLinkIcon className="h-4 w-4" />
                             </IconButton>
-                            <IconButton size="sm" label={t('gallery.remove')} onClick={() => setConfirming(true)} className="text-[var(--social-danger)]">
-                                <TrashIcon className="h-4 w-4" />
-                            </IconButton>
+                            {props.removeControl ?? (
+                                <IconButton size="sm" label={t('gallery.remove')} onClick={() => setConfirming(true)} className="text-[var(--social-danger)]">
+                                    <TrashIcon className="h-4 w-4" />
+                                </IconButton>
+                            )}
                         </div>
                         <div className="mt-3">
-                            <SettingChip<GalleryPeriod | ''>
-                                title={t('gallery.period.title')}
-                                valueLabel={`${t('gallery.period.title')} · ${phaseText(item, phase, now, t)}`}
-                                valueCandidates={[phaseText(item, phase, now, t)]}
-                                group={{
-                                    value: '',
-                                    onChange: (value) => { if (value) props.onSetPeriod(value) },
-                                    options: GALLERY_PERIODS.map((period) => ({
-                                        value: period,
-                                        label: t(`gallery.period.${period}`),
-                                        description: periodDays(period) === null ? t('gallery.period.foreverHint') : t('gallery.period.fromToday')
-                                    }))
-                                }}
-                            />
+                            {props.periodControl ?? (
+                                <SettingChip<GalleryPeriod | ''>
+                                    title={t('gallery.period.title')}
+                                    valueLabel={`${t('gallery.period.title')} · ${phaseText(item, phase, now, t)}`}
+                                    valueCandidates={[phaseText(item, phase, now, t)]}
+                                    group={{
+                                        value: '',
+                                        onChange: (value) => { if (value) props.onSetPeriod(value) },
+                                        options: GALLERY_PERIODS.map((period) => ({
+                                            value: period,
+                                            label: t(`gallery.period.${period}`),
+                                            description: periodDays(period) === null ? t('gallery.period.foreverHint') : t('gallery.period.fromToday')
+                                        }))
+                                    }}
+                                />
+                            )}
                         </div>
 
                         <div role="tablist" className="mt-8 flex gap-6 border-b border-[var(--social-divider)]">
@@ -235,7 +245,7 @@ export function GalleryWork(props: {
                     </div>
                 </section>
             </div>
-            <ConfirmDialog
+            {props.removeControl ? null : <ConfirmDialog
                 isOpen={confirming}
                 onClose={() => setConfirming(false)}
                 title={t('gallery.removeConfirm.title')}
@@ -248,7 +258,7 @@ export function GalleryWork(props: {
                 }}
                 isPending={props.removing}
                 destructive
-            />
+            />}
         </div>
     )
 }

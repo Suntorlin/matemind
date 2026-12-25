@@ -8,6 +8,7 @@
 import { trimIdent } from '@/utils/trimIdent';
 import {
     buildPromptWithMatemindAgentInstructions,
+    HUB_RULES_TAG,
     isCodexReportPromptEnabledInSettings,
     isPureContextModeEnabled
 } from '@/agent/utils/matemindAgentInstructions';
@@ -76,9 +77,11 @@ ${REPORT_INSTRUCTION}`;
 /**
  * The system prompt to inject via developer_instructions in local mode.
  */
-export function buildCodexSystemPrompt(startDir: string): string {
+/** identity: who the hub says this session is, with its rules; then the general way to hand in reports is not said once more. */
+export function buildCodexSystemPrompt(startDir: string, identity = ''): string {
     if (isPureContextModeEnabled()) {
-        return '';
+        return identity;
     }
-    return buildPromptWithMatemindAgentInstructions(getCodexSystemPrompt(), startDir);
+    const base = buildPromptWithMatemindAgentInstructions(identity ? TITLE_INSTRUCTION : getCodexSystemPrompt(), startDir, { rulesFromHub: identity.includes(HUB_RULES_TAG) });
+    return identity ? `${identity}\n\n${base}` : base;
 }

@@ -294,6 +294,26 @@ export class ScheduleStore {
         return rows.map(toRun)
     }
 
+    /**
+     * Finished runs since a time whose session belongs to the run alone: runs of tasks with no employee, or with
+     * session_target=isolated. Main and named sessions outlive their runs and are left out.
+     */
+    finishedOneOffRuns(since: number): StoredScheduledRun[] {
+        const rows = this.db.prepare(`
+            SELECT r.* FROM scheduled_task_runs r
+            JOIN scheduled_tasks t ON t.id = r.schedule_id
+            WHERE r.status IN ('done', 'skipped', 'failed') AND r.session_id IS NOT NULL AND r.finished_at >= ?
+              AND (t.employee_id IS NULL OR t.session_target = 'isolated')
+            ORDER BY r.finished_at ASC
+        `).all(since) as RunRow[]
+        return rows.map(toRun)
+    }
+
+    /** A session resumed under a new id: its runs follow it, so the watchdog and the clean-up find the live one. */
+    replaceSession(fromSessionId: string, toSessionId: string): number {
+        return this.db.prepare('UPDATE scheduled_task_runs SET session_id = ? WHERE session_id = ?').run(toSessionId, fromSessionId).changes
+    }
+
     /** Runs whose session is still working or waiting for the user. */
     openRuns(): StoredScheduledRun[] {
         const rows = this.db.prepare(

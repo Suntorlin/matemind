@@ -10,8 +10,6 @@ import type {
     StoredGroupMessage,
     StoredGroupMessageType,
     StoredGroupNote,
-    StoredGroupTask,
-    StoredGroupTaskStatus,
     StoredTaskStatus
 } from './types'
 
@@ -75,24 +73,6 @@ type DbGroupMessageRow = {
     quoted_message_id: string | null
     payload: string
     created_at: number
-}
-
-type DbGroupTaskRow = {
-    id: string
-    group_id: string
-    namespace: string
-    trace_id: string
-    source: string
-    target_session_id: string
-    command: string
-    status: StoredGroupTaskStatus
-    dedupe_key: string | null
-    expires_at: number | null
-    created_at: number
-    updated_at: number
-    started_at: number | null
-    completed_at: number | null
-    error: string | null
 }
 
 type DbGroupNoteRow = {
@@ -167,26 +147,6 @@ function toStoredGroupMessage(row: DbGroupMessageRow): StoredGroupMessage {
         quotedMessageId: row.quoted_message_id,
         payload: safeJsonParse(row.payload),
         createdAt: row.created_at
-    }
-}
-
-function toStoredGroupTask(row: DbGroupTaskRow): StoredGroupTask {
-    return {
-        id: row.id,
-        groupId: row.group_id,
-        namespace: row.namespace,
-        traceId: row.trace_id,
-        source: row.source,
-        targetSessionId: row.target_session_id,
-        command: row.command,
-        status: row.status,
-        dedupeKey: row.dedupe_key,
-        expiresAt: row.expires_at,
-        createdAt: row.created_at,
-        updatedAt: row.updated_at,
-        startedAt: row.started_at,
-        completedAt: row.completed_at,
-        error: row.error
     }
 }
 
@@ -436,13 +396,6 @@ export function deleteGroup(
             namespace: options.namespace
         })
         db.prepare(`
-            DELETE FROM group_tasks
-            WHERE group_id = @group_id AND namespace = @namespace
-        `).run({
-            group_id: options.groupId,
-            namespace: options.namespace
-        })
-        db.prepare(`
             DELETE FROM group_notes
             WHERE group_id = @group_id AND namespace = @namespace
         `).run({
@@ -579,23 +532,6 @@ export function getGroupMessageByNamespace(
         LIMIT 1
     `).get(groupId, namespace, messageId) as DbGroupMessageRow | undefined
     return row ? toStoredGroupMessage(row) : null
-}
-
-export function getGroupTasks(
-    db: Database,
-    groupId: string,
-    namespace: string,
-    limit: number = 200
-): StoredGroupTask[] {
-    const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(200, limit)) : 200
-    const rows = db.prepare(`
-        SELECT *
-        FROM group_tasks
-        WHERE group_id = ? AND namespace = ?
-        ORDER BY created_at DESC
-        LIMIT ?
-    `).all(groupId, namespace, safeLimit) as DbGroupTaskRow[]
-    return rows.map(toStoredGroupTask)
 }
 
 export function getGroupNote(db: Database, groupId: string, namespace: string): StoredGroupNote | null {
@@ -765,7 +701,6 @@ export function replaceGroupSession(db: Database, options: { namespace: string; 
     const groupIds = new Set((db.prepare(`
         SELECT group_id AS id FROM group_members WHERE namespace = @namespace AND member_type = 'session' AND session_id = @from
         UNION SELECT id FROM groups WHERE namespace = @namespace AND (lead_session_id = @from OR note_session_id = @from)
-        UNION SELECT group_id AS id FROM group_tasks WHERE namespace = @namespace AND target_session_id = @from
     `).all(params) as Array<{ id: string }>).map((row) => row.id))
     if (groupIds.size === 0) return []
 
@@ -790,7 +725,6 @@ export function replaceGroupSession(db: Database, options: { namespace: string; 
         `).run(params)
         db.prepare('UPDATE groups SET lead_session_id = @to WHERE namespace = @namespace AND lead_session_id = @from').run(params)
         db.prepare('UPDATE groups SET note_session_id = @to WHERE namespace = @namespace AND note_session_id = @from').run(params)
-        db.prepare('UPDATE group_tasks SET target_session_id = @to WHERE namespace = @namespace AND target_session_id = @from').run(params)
         db.exec('COMMIT')
     } catch (error) {
         db.exec('ROLLBACK')
@@ -847,166 +781,3 @@ export function updateGroup(
     return getGroupByNamespace(db, options.groupId, options.namespace)
 }
 
-export function addGroupTask(
-    db: Database,
-    options: {
-        groupId: string
-        namespace: string
-        traceId: string
-        source: string
-        targetSessionId: string
-        command: string
-        status?: StoredGroupTaskStatus
-        dedupeKey?: string | null
-        expiresAt?: number | null
-    }
-): StoredGroupTask {
-    const now = Date.now()
-    const id = randomUUID()
-    const status = options.status ?? 'pending'
-    const dedupeKey = options.dedupeKey ?? null
-
-    try {
-        db.prepare(`
-            INSERT INTO group_tasks (
-                id, group_id, namespace, trace_id, source, target_session_id, command, status,
-                dedupe_key, expires_at, created_at, updated_at, started_at, completed_at, error
-            ) VALUES (
-                @id, @group_id, @namespace, @trace_id, @source, @target_session_id, @command, @status,
-                @dedupe_key, @expires_at, @created_at, @updated_at, NULL, NULL, NULL
-            )
-        `).run({
-            id,
-            group_id: options.groupId,
-            namespace: options.namespace,
-            trace_id: options.traceId,
-            source: options.source,
-            target_session_id: options.targetSessionId,
-            command: options.command,
-            status,
-            dedupe_key: dedupeKey,
-            expires_at: options.expiresAt ?? null,
-            created_at: now,
-            updated_at: now
-        })
-    } catch (error) {
-        if (dedupeKey) {
-            const existing = db.prepare(`
-                SELECT *
-                FROM group_tasks
-                WHERE group_id = ? AND namespace = ? AND dedupe_key = ?
-                LIMIT 1
-            `).get(options.groupId, options.namespace, dedupeKey) as DbGroupTaskRow | undefined
-            if (existing) {
-                return toStoredGroupTask(existing)
-            }
-        }
-        throw error
-    }
-
-    const row = db.prepare('SELECT * FROM group_tasks WHERE id = ?').get(id) as DbGroupTaskRow | undefined
-    if (!row) {
-        throw new Error('Failed to create group task')
-    }
-    return toStoredGroupTask(row)
-}
-
-export function getGroupTaskByNamespace(
-    db: Database,
-    groupId: string,
-    taskId: string,
-    namespace: string
-): StoredGroupTask | null {
-    const row = db.prepare(`
-        SELECT *
-        FROM group_tasks
-        WHERE id = ? AND group_id = ? AND namespace = ?
-        LIMIT 1
-    `).get(taskId, groupId, namespace) as DbGroupTaskRow | undefined
-    return row ? toStoredGroupTask(row) : null
-}
-
-export function getGroupTaskByDedupeKey(
-    db: Database,
-    groupId: string,
-    namespace: string,
-    dedupeKey: string
-): StoredGroupTask | null {
-    const row = db.prepare(`
-        SELECT *
-        FROM group_tasks
-        WHERE group_id = ? AND namespace = ? AND dedupe_key = ?
-        LIMIT 1
-    `).get(groupId, namespace, dedupeKey) as DbGroupTaskRow | undefined
-    return row ? toStoredGroupTask(row) : null
-}
-
-export function hasGroupTaskForTargetSession(
-    db: Database,
-    options: {
-        groupId: string
-        namespace: string
-        targetSessionId: string
-        excludeTaskId?: string
-    }
-): boolean {
-    const row = options.excludeTaskId
-        ? db.prepare(`
-            SELECT 1
-            FROM group_tasks
-            WHERE group_id = ?
-                AND namespace = ?
-                AND target_session_id = ?
-                AND id != ?
-            LIMIT 1
-        `).get(options.groupId, options.namespace, options.targetSessionId, options.excludeTaskId)
-        : db.prepare(`
-            SELECT 1
-            FROM group_tasks
-            WHERE group_id = ?
-                AND namespace = ?
-                AND target_session_id = ?
-            LIMIT 1
-        `).get(options.groupId, options.namespace, options.targetSessionId)
-
-    return !!row
-}
-
-export function updateGroupTaskStatus(
-    db: Database,
-    options: {
-        groupId: string
-        taskId: string
-        namespace: string
-        status: StoredGroupTaskStatus
-        error?: string | null
-    }
-): StoredGroupTask | null {
-    const now = Date.now()
-    const updates: string[] = ['status = @status', 'updated_at = @updated_at', 'error = @error']
-    if (options.status === 'running') {
-        updates.push('started_at = COALESCE(started_at, @updated_at)')
-    }
-    if (options.status === 'completed' || options.status === 'manual_done' || options.status === 'failed' || options.status === 'canceled' || options.status === 'expired') {
-        updates.push('completed_at = COALESCE(completed_at, @updated_at)')
-    }
-
-    const result = db.prepare(`
-        UPDATE group_tasks
-        SET ${updates.join(', ')}
-        WHERE id = @task_id AND group_id = @group_id AND namespace = @namespace
-    `).run({
-        task_id: options.taskId,
-        group_id: options.groupId,
-        namespace: options.namespace,
-        status: options.status,
-        updated_at: now,
-        error: options.error ?? null
-    })
-
-    if (result.changes === 0) {
-        return null
-    }
-
-    return getGroupTaskByNamespace(db, options.groupId, options.taskId, options.namespace)
-}

@@ -1,16 +1,16 @@
 Matemind CLI
 Copyright (c) 2026 Matemind contributors
 
-Matemind is derived from hapi (https://github.com/tiann/hapi) by weishu
-and haqi (https://github.com/jasonczc/haqi) by jasonczc. Both are
+Matemind is derived from matemind (https://github.com/tiann/matemind) by weishu
+and matemind (https://github.com/jasonczc/matemind) by jasonczc. Both are
 licensed under the GNU Affero General Public License v3.0.
 
-haqi
+matemind
 Copyright (c) 2026 jasonczc
 
 ---
 
-hapi CLI
+matemind CLI
 Copyright (c) 2024-2025 weishu
 
 This software contains code derived from happy-cli

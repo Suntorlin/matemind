@@ -140,4 +140,35 @@ describe('受管理 Claude 会话中止后的恢复', () => {
         await managed.run({ ...initial, signal: controller.signal }, () => false);
         expect(initial.nextMessage).toHaveBeenCalledOnce();
     });
+
+    it('登录失效后跳过同样未登录的账号，切到能核验的账号并继续', async () => {
+        const pool: AccountsConfig = {
+            version: 1, initialAccount: 'a', autoSwitch: true,
+            profiles: ['a', 'b', 'c'].map(id => ({ id, email: `${id}@example.com`, configDir: `/tmp/matemind-${id}`, trustGroup: 'personal' }))
+        };
+        const verify = vi.fn(async (_path: string, _cwd: string, _env: unknown, profile: { id: string }) => {
+            if (profile.id === 'b') throw new Error('尚未在隔离目录登录');
+        });
+        const managed = new ManagedClaudeRemote(pool, verify as never, async () => false);
+        const initial = options(null);
+        const reports: string[] = [];
+        const user = { message: '干活', mode: { permissionMode: 'default' as const } };
+        initial.nextMessage = vi.fn(async () => user);
+        const controller = new AbortController();
+        vi.mocked(claudeRemote)
+            .mockImplementationOnce(async (opts) => {
+                expect(await opts.nextMessage()).toEqual(user);
+                opts.onMessage({ type: 'assistant', message: { model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text: 'Failed to authenticate: this login reached its time limit and cannot be renewed.' }] } } as never);
+                expect(await opts.nextMessage()).toBeNull();
+            })
+            .mockImplementationOnce(async (opts) => {
+                expect((await opts.nextMessage())?.message).toContain('继续当前会话');
+                controller.abort();
+            });
+
+        await managed.run({ ...initial, signal: controller.signal, onCompletionEvent: (m: string) => { reports.push(m); } } as never, () => false);
+        expect(managed.handoff.current.id).toBe('c');
+        expect(reports.some(r => r.includes('b@example.com 接管失败'))).toBe(true);
+        expect(reports.some(r => r.includes('账号切换为 c@example.com'))).toBe(true);
+    });
 });

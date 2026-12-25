@@ -54,10 +54,10 @@ export const codexCommand: CommandDefinition = {
                     if (!effort) {
                         throw new Error('Missing --effort value')
                     }
-                    if (effort !== 'auto' && effort !== 'low' && effort !== 'medium' && effort !== 'high' && effort !== 'xhigh') {
-                        throw new Error('Invalid --effort value (expected auto, low, medium, high, or xhigh)')
+                    if (!['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'].includes(effort)) {
+                        throw new Error('Invalid --effort value (expected auto, low, medium, high, xhigh, max, ultra, or persistent)')
                     }
-                    options.effort = effort
+                    options.effort = effort as ReasoningEffort
                 } else if (arg === '--service-tier') {
                     const serviceTier = commandArgs[++i]
                     if (!serviceTier) {

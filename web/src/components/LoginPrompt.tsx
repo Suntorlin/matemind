@@ -1,16 +1,12 @@
-import { useCallback, useEffect, useId, useState } from 'react'
+import { useCallback, useId, useState, type FormEvent, type ReactNode } from 'react'
 import { ApiClient } from '@/api/client'
-import { LanguageSwitcher } from '@/components/LanguageSwitcher'
-import { Spinner } from '@/components/Spinner'
-import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { FormField } from '@/components/ui/FormControls'
-import { TextField } from '@/components/ui/TextField'
-import { useTranslation } from '@/lib/use-translation'
 import type { ServerUrlResult } from '@/hooks/useServerUrl'
-import { MatemindMark } from '@/components/brand/MatemindMark'
+import { loginFault, type LoginFault } from '@/lib/login-fault'
+import { useTranslation } from '@/lib/use-translation'
+import { Button, Gate, TextButton } from '@/v2/kit'
 
 type LoginPromptProps = {
+    illustration?: ReactNode
     mode?: 'login' | 'bind'
     onLogin?: (token: string) => void
     onBind?: (token: string) => Promise<void>
@@ -19,220 +15,75 @@ type LoginPromptProps = {
     setServerUrl: (input: string) => ServerUrlResult
     clearServerUrl: () => void
     requireServerUrl?: boolean
-    error?: string | null
+    /** Why the login that was there does not count any more. */
+    fault?: LoginFault | null
 }
 
+/** 登录: the name and one field. The address of the server shows only where the app has none of its own, or was given another. */
 export function LoginPrompt(props: LoginPromptProps) {
-    const { t } = useTranslation()
-    const serverInputId = useId()
-    const isBindMode = props.mode === 'bind'
-    const [accessToken, setAccessToken] = useState('')
-    const [isLoading, setIsLoading] = useState(false)
-    const [error, setError] = useState<string | null>(null)
-    const [isServerDialogOpen, setIsServerDialogOpen] = useState(false)
-    const [serverInput, setServerInput] = useState(props.serverUrl ?? '')
-    const [serverError, setServerError] = useState<string | null>(null)
+    const { t } = useTranslation(), id = useId(), bind = props.mode === 'bind'
+    const [accessToken, setAccessToken] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null)
+    const [server, setServer] = useState(props.serverUrl ?? ''), [serverError, setServerError] = useState<string | null>(null), [openServer, setOpenServer] = useState(false)
+    const canSetServer = !bind && (!!props.requireServerUrl || !!props.serverUrl), askServer = canSetServer && openServer
 
-    const handleSubmit = useCallback(async (e: React.FormEvent) => {
+    const submit = useCallback(async (e: FormEvent) => {
         e.preventDefault()
-
-        const trimmedToken = accessToken.trim()
-        if (!trimmedToken) {
-            setError(t('login.error.enterToken'))
-            return
-        }
-
-        if (!isBindMode && props.requireServerUrl && !props.serverUrl) {
-            setServerError(t('login.server.required'))
-            setIsServerDialogOpen(true)
-            return
-        }
-
-        setIsLoading(true)
-        setError(null)
-
+        const token = accessToken.trim()
+        if (!token) return setError(t('login.error.enterToken'))
+        if (!bind && props.requireServerUrl && !props.serverUrl) { setServerError(t('login.server.required')); return setOpenServer(true) }
+        setBusy(true); setError(null)
         try {
-            if (isBindMode) {
-                if (!props.onBind) {
-                    setError(t('login.error.bindingUnavailable'))
-                    return
-                }
-                await props.onBind(trimmedToken)
+            if (bind) {
+                if (!props.onBind) return setError(t('login.error.bindingUnavailable'))
+                await props.onBind(token)
             } else {
-                // Validate token by attempting to authenticate
-                const client = new ApiClient('', { baseUrl: props.baseUrl })
-                await client.authenticate({ accessToken: trimmedToken })
-                // If successful, pass token to parent
-                if (!props.onLogin) {
-                    setError(t('login.error.loginUnavailable'))
-                    return
-                }
-                props.onLogin(trimmedToken)
+                if (!props.onLogin) return setError(t('login.error.loginUnavailable'))
+                // Tried here first, so a wrong token stays on this page with its reason.
+                await new ApiClient('', { baseUrl: props.baseUrl }).authenticate({ accessToken: token })
+                props.onLogin(token)
             }
-        } catch (e) {
-            const fallbackMessage = isBindMode ? t('login.error.bindFailed') : t('login.error.authFailed')
-            setError(e instanceof Error ? e.message : fallbackMessage)
+        } catch (x) {
+            setError(t(`login.error.${loginFault(x)}`))
         } finally {
-            setIsLoading(false)
+            setBusy(false)
         }
-    }, [accessToken, props, t, isBindMode])
+    }, [accessToken, bind, props, t])
 
-    useEffect(() => {
-        if (!isServerDialogOpen) {
-            return
-        }
-        setServerInput(props.serverUrl ?? '')
-    }, [isServerDialogOpen, props.serverUrl])
+    const saveServer = () => {
+        const r = props.setServerUrl(server)
+        if (!r.ok) return setServerError(t('login.server.bad'))
+        setServerError(null); setServer(r.value); setOpenServer(false)
+    }
 
-    const handleSaveServer = useCallback((e: React.FormEvent) => {
-        e.preventDefault()
-        const result = props.setServerUrl(serverInput)
-        if (!result.ok) {
-            setServerError(result.error)
-            return
-        }
-        setServerError(null)
-        setServerInput(result.value)
-        setIsServerDialogOpen(false)
-    }, [props, serverInput])
-
-    const handleClearServer = useCallback(() => {
-        props.clearServerUrl()
-        setServerInput('')
-        setServerError(null)
-        setIsServerDialogOpen(false)
-    }, [props])
-
-    const handleServerDialogOpenChange = useCallback((open: boolean) => {
-        setIsServerDialogOpen(open)
-        if (!open) {
-            setServerError(null)
-        }
-    }, [])
-
-    const displayError = error || props.error
-    const serverSummary = props.serverUrl ?? `${props.baseUrl} ${t('login.server.default')}`
-    const title = isBindMode ? t('login.bind.title') : t('login.title')
-    const subtitle = t('login.subtitle')
-    const submitLabel = isBindMode ? t('login.bind.submit') : t('login.submit')
-
+    const said = error ?? (props.fault ? t(`login.error.${props.fault}`) : null)
     return (
-        <div className="relative h-full flex items-center justify-center px-5 py-4">
-            {/* Language switcher */}
-            <div className="absolute top-4 right-4">
-                <LanguageSwitcher />
-            </div>
-
-            <div className="w-full max-w-sm space-y-6">
-                {/* Header */}
-                <div className="text-center space-y-2">
-                    <MatemindMark className="mx-auto mb-4 h-14 w-14 text-[var(--social-fg)]" />
-                    <div className="text-title font-normal text-[var(--social-fg)]">{title}</div>
-                    <div className="text-body text-[var(--social-fg-muted)]">
-                        {subtitle}
-                    </div>
-                </div>
-
-                {/* Form */}
-                <form onSubmit={handleSubmit} className="space-y-4">
-                    <TextField
-                        type="password"
-                        value={accessToken}
-                        onChange={(e) => setAccessToken(e.target.value)}
-                        placeholder={t('login.placeholder')}
-                        aria-label={t('login.placeholder')}
-                        autoComplete="current-password"
-                        disabled={isLoading}
-                        invalid={Boolean(displayError)}
-                    />
-
-                    {displayError && (
-                        <div className="text-center text-footnote text-[var(--social-danger)]">
-                            {displayError}
-                        </div>
-                    )}
-
-                    <Button
-                        type="submit"
-                        disabled={isLoading || !accessToken.trim()}
-                        aria-busy={isLoading}
-                        className="w-full gap-2"
-                    >
-                        {isLoading ? (
-                            <>
-                                <Spinner size="sm" label={null} className="text-[var(--social-primary-fg)]" />
-                                {isBindMode ? t('login.bind.submitting') : t('login.submitting')}
-                            </>
-                        ) : (
-                            submitLabel
-                        )}
-                    </Button>
+        <Gate title={bind ? t('login.bind.title') : t('login.title')} picture={props.illustration}>
+            <form className="m-gate__form" onSubmit={(e) => void submit(e)}>
+                <label className="m-field"><span className="m-sr">{t('login.placeholder')}</span>
+                    <input type="password" value={accessToken} onChange={(e) => { setAccessToken(e.target.value); setError(null) }} placeholder={t('login.placeholder')} autoComplete="current-password" autoFocus disabled={busy} aria-invalid={said ? true : undefined} aria-describedby={said ? `${id}-said` : undefined} />
+                </label>
+                {said ? <p id={`${id}-said`} className="m-gate__said" role="alert">{said}</p> : null}
+                <Button submit block kind="primary" busy={busy} disabled={!accessToken.trim()}>{busy ? t(bind ? 'login.bind.submitting' : 'login.submitting') : t(bind ? 'login.bind.submit' : 'login.submit')}</Button>
+            </form>
+            {askServer ? (
+                <form className="m-gate__form" onSubmit={(e) => { e.preventDefault(); saveServer() }}>
+                    <label className="m-field"><span className="m-note">{t('login.server.origin')}</span><input type="url" value={server} onChange={(e) => { setServer(e.target.value); setServerError(null) }} placeholder={t('login.server.placeholder')} aria-invalid={serverError ? true : undefined} /></label>
+                    {serverError ? <p className="m-gate__said" role="alert">{serverError}</p> : null}
+                    <Button submit block>{t('login.server.save')}</Button>
+                    {props.serverUrl ? <TextButton onClick={() => { props.clearServerUrl(); setServer(''); setServerError(null); setOpenServer(false) }}>{t('login.server.useSameOrigin')}</TextButton> : null}
                 </form>
+            ) : canSetServer ? <TextButton onClick={() => setOpenServer(true)}>{t('login.server.change')}</TextButton> : null}
+        </Gate>
+    )
+}
 
-                {/* Help links */}
-                {!isBindMode && (
-                    <div className="flex items-center justify-between text-footnote text-[var(--social-fg-muted)]">
-                        <a href="https://matemind.ai/docs" target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center underline hover:text-[var(--social-fg)]">
-                            {t('login.help')}
-                        </a>
-                        <Dialog open={isServerDialogOpen} onOpenChange={handleServerDialogOpenChange}>
-                            <DialogTrigger asChild>
-                                <button type="button" className="inline-flex min-h-11 items-center underline hover:text-[var(--social-fg)]">
-                                    Hub {props.serverUrl ? `${t('login.server.custom')}` : `${t('login.server.default')}`}
-                                </button>
-                            </DialogTrigger>
-                            <DialogContent className="max-w-md">
-                                <DialogHeader>
-                                    <DialogTitle>{t('login.server.title')}</DialogTitle>
-                                    <DialogDescription>
-                                        {t('login.server.description')}
-                                    </DialogDescription>
-                                </DialogHeader>
-                                <form onSubmit={handleSaveServer} className="space-y-4">
-                                    <div className="text-caption text-[var(--social-fg-muted)]">
-                                        {t('login.server.current')} {serverSummary}
-                                    </div>
-                                    <FormField label={t('login.server.origin')} htmlFor={serverInputId} hint={t('login.server.hint')}>
-                                        <TextField
-                                            id={serverInputId}
-                                            type="url"
-                                            value={serverInput}
-                                            onChange={(e) => {
-                                                setServerInput(e.target.value)
-                                                setServerError(null)
-                                            }}
-                                            placeholder={t('login.server.placeholder')}
-                                            invalid={Boolean(serverError)}
-                                        />
-                                    </FormField>
-
-                                    {serverError && (
-                                        <div className="text-footnote text-[var(--social-danger)]">
-                                            {serverError}
-                                        </div>
-                                    )}
-
-                                    <div className="flex items-center justify-end gap-2">
-                                        {props.serverUrl && (
-                                            <Button type="button" variant="outline" onClick={handleClearServer}>
-                                                {t('login.server.useSameOrigin')}
-                                            </Button>
-                                        )}
-                                        <Button type="submit">
-                                            {t('login.server.save')}
-                                        </Button>
-                                    </div>
-                                </form>
-                            </DialogContent>
-                        </Dialog>
-                    </div>
-                )}
-            </div>
-
-            {/* Footer */}
-            <div className="absolute bottom-4 left-0 right-0 text-center text-caption text-[var(--social-fg-muted)]">
-                {t('login.footer.copyright')} {new Date().getFullYear()} Matemind
-            </div>
-        </div>
+/** The server did not answer at the start. The login is kept; useAuth goes on trying, and the button tries now. */
+export function NoAnswer(props: { fault: LoginFault; busy: boolean; onRetry: () => void }) {
+    const { t } = useTranslation()
+    return (
+        <Gate title={t(`login.error.${props.fault}`)}>
+            <p className="m-soft m-gate__text" role="status">{t('login.noAnswer')}</p>
+            <Button block kind="primary" busy={props.busy} onClick={props.onRetry}>{t('login.retry')}</Button>
+        </Gate>
     )
 }

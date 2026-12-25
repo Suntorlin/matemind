@@ -4,6 +4,8 @@ export default defineConfig({
   title: 'Matemind',
   description: 'The first mate for your AI coding agents.',
   base: '/docs/',
+  // For contributors: read on GitHub.
+  srcExclude: ['v2/**', 'brand/**', 'cli-design-language.md'],
 
   head: [
     ['link', { rel: 'icon', href: '/docs/favicon.ico' }],
@@ -14,7 +16,7 @@ export default defineConfig({
 
     nav: [
       { text: 'Quick Start', link: '/guide/quick-start' },
-      { text: 'GitHub', link: 'https://github.com/matemind/matemind', target: '_blank' }
+      { text: 'GitHub', link: 'https://github.com/Suntorlin/matemind', target: '_blank' }
     ],
 
     sidebar: [
@@ -29,7 +31,7 @@ export default defineConfig({
     ],
 
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/matemind/matemind' }
+      { icon: 'github', link: 'https://github.com/Suntorlin/matemind' }
     ],
 
     footer: {

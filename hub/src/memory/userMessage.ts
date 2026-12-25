@@ -9,7 +9,7 @@ import { userText } from './extract'
 const INJECTED_META = ['routeContext', 'teamControl', 'taskGuide', 'taskWork'] as const
 
 /** `meta.source` values of messages Matemind sends into employee sessions (wakes, scheduled prompts, deliveries, inbound). */
-const INJECTED_SOURCES = new Set(['employee-wake', 'employee-clone', 'scheduled-task', 'task-deliver', 'inbound'])
+const INJECTED_SOURCES = new Set(['employee-wake', 'employee-clone', 'scheduled-task', 'task-deliver', 'inbound', 'matemind-protocol'])
 
 /**
  * Claude echoes a queued message back without its meta, so the injected ones are also known by their text.
@@ -26,10 +26,11 @@ const INJECTED_TEXT = [
     /^\[Matemind 任务交付\]/,
     /^\[Matemind 入站消息/,
     /^\[Matemind 分身新任务\]/,
-    // employee_send: one session of an employee messaging another (EmployeeService.send).
+    // The old employee_send line (EmployeeService.send) and a Matemind protocol send envelope (ProtocolService.send).
     /^\[(?:总管|分身「|任务会话「|会话 )[^\]\n]*发来\]/,
+    /^\[Matemind 消息 · /,
     // The compaction flush prompt the CLI injects before /compact (compactPilot's FLUSH_MESSAGE).
-    /^上下文快满了。用 employee_log 工具/
+    /^上下文快满了。用 (?:employee_)?log 工具/
 ]
 
 /** A message that is only a slash command ("/compact", "/note refresh") runs a command; the user did not say anything. */

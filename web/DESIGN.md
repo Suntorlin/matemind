@@ -3,7 +3,7 @@
 Matemind web follows the **Spaces design system v1.2.2**. Spaces is the only source for look and behaviour: colour, type, spacing, radius, layers, motion, copy and accessibility. This file says how Matemind maps onto Spaces, and keeps the Matemind-only parts Spaces does not cover yet: the component list (section 3), the text-fit rules (section 3b) and the shared report pages (section 3c).
 
 Where this file and Spaces disagree, Spaces wins. Change Spaces first, then this file.
-Live preview of every primitive (light/dark): `bun run dev` then open `/design.html` (`?theme=dark`).
+The old app pages are gone. This file now covers what is left of their components (login, gallery, voice room) and the shared report pages. The app itself follows `docs/v2/UI.md`.
 
 Telegraph style: rules first, reasons after.
 
@@ -33,7 +33,6 @@ Single source in the app: `web/src/index.css` (`:root` = light, `[data-theme="da
 | `--social-surface` | `--bg-surface` | `#ffffff` | `#1c1c1f` | Cards, list groups, bubbles, sheets, menus, inputs |
 | `--social-muted` | `--bg-fill` | ink 7% | white 6% | Pill inputs, segmented track, secondary buttons (translucent: reads on canvas and card) |
 | `--social-hover` | - | ink 4% | white 5% | Row hover / press |
-| `--social-selected` | - | `#ffffff` | white 6% | The open row in a list on the canvas (a white card; fill on canvas drops secondary text below 4.5:1) |
 | `--social-border`, `--social-divider` | `--border-hairline` | ink 10% | white 9% | Hairlines |
 | `--social-control-border` | `--border-control` | `#8a8a91` | `#7c7c84` | Text-field edge (3:1) |
 | `--social-fg` | `--fg-primary` | `#111114` | `#f2f2f5` | Text, icons |
@@ -43,9 +42,11 @@ Single source in the app: `web/src/index.css` (`:root` = light, `[data-theme="da
 | `--social-warning` | `--status-caution` | `#b4400f` | `#ff9a5c` | Waiting, needs approval (with triangle) |
 | `--social-critical`, `--social-danger` | `--status-critical` | `#c42b3f` | `#ff6b7d` | Error, delete (with octagon) |
 | `--social-info` | `--status-info` | `#1565c0` | `#6aa8ff` | Info (with circle i) |
-| `--social-badge` | - | `#c42b3f` | `#c42b3f` | Count / live fill under white 11px text (5.6:1) |
+| `--social-on-warning` | `--fg-on-caution` | `#ffffff` | `#111114` | Text on a caution fill: count badges (`CountBadge`), offline / reconnecting banners (5.71:1 light, 9.0:1 dark) |
 | `--social-bar-bg` | `--glass-bar-bg` | canvas 90% | canvas 90% | Header / tab bar over moving content (reading 90% inside `.social-reading`) |
 | `--shadow-card` | `--shadow-2` | soft | 0.5px edge + drop | Cards |
+
+Red is only for errors. Count badges use the caution fill (no triangle); unread is an info-blue dot; running is the neutral thinking ring (`--ring-live`, turning); queue counts and screenshot pins are neutral.
 
 Spaces tertiary grey (`#8a8a91`) is not used for text under 24px. Status tints for `Badge`: `--app-badge-{info,success,warning,error}-{bg,text}` (text >= 4.5:1 on its tint). Domain tokens stay under `--app-*`: `--app-code-bg`, `--app-diff-*`, `--app-git-*` (git status, Spaces status hues), `--cli-*`, `--app-font-scale`.
 
@@ -57,7 +58,7 @@ Two canvases (Spaces 7, v1.2.2): lists, settings and boards sit on the **grouped
 
 On the reading canvas the desktop composer floats: no band behind it (`FLOATING_COMPOSER_CLASS`), the box is `.social-composer-glass` (surface 88% + blur 28 / saturate 180%, 0.5px inner hairline, `0 8px 24px` shadow; solid under `prefers-reduced-transparency`). It publishes its height as `--composer-h`; a scroll area under it pads by it (`composerPadding()`), fades over the box's top 32px (`.social-composer-edge`) and lifts its jump-to-latest button above it (`aboveComposer()`). Frames inside the thread (report, reply) are transparent.
 
-Layers on the grouped canvas follow Spaces 7: **canvas grey + white card + shadow-2**. Cards, list groups and their bubbles carry `--shadow-card`; nothing on the canvas has a border to say "card". Never put a fill (`--social-muted`) box straight on the canvas when it holds secondary text: use a white card. Floating things use `--shadow-float` (menus, popovers, toasts, dialogs), `--shadow-sheet` / `--shadow-panel`. Dim layers: `--scrim-soft` / `--scrim` / `--scrim-strong`.
+Layers on the grouped canvas follow Spaces 7: **canvas grey + white card + shadow-2**. Cards, list groups and their bubbles carry `--shadow-card`; nothing on the canvas has a border to say "card". Floating things use `--shadow-float` (menus, popovers, toasts, dialogs), `--shadow-sheet` / `--shadow-panel`. Dim layers: `--scrim-soft` / `--scrim` / `--scrim-strong`.
 
 Illustration palettes are tokens too: `--orb-<family>-<slot>` (avatar orbs), `--ring-live` / `--ring-pending` (story rings), `--filetype-<ext>`, the gallery `--riso-*` inks. Allowed raw colours: xterm fallbacks in `Terminal/TerminalView.tsx` and the rainbow keyframes of `LazyRainbowText`.
 
@@ -66,10 +67,14 @@ Illustration palettes are tokens too: `--orb-<family>-<slot>` (avatar orbs), `--
 | Class | px | Spaces role | Use |
 |---|---|---|---|
 | `rounded-full` | pill | `--radius-full` | Buttons, chips, badges, search bars, avatars, switches |
-| `rounded-3xl` | 24 | `--radius-card` | Cards, list groups (`Card`, `ListGroup`) |
-| `rounded-2xl` | 16 | `--radius-tile` | Tiles, alerts, dialogs, menus, composer |
-| `rounded-xl` | 12 | `--radius-control` | Text fields, rows inside a card, segments |
-| `rounded-md` | 8 | `--radius-chip` | Tiny tags, inline code |
+| `rounded-container` | 28 | `--radius-container` | Centred dialogs (`DIALOG_SURFACE_CLASS`) |
+| `rounded-card` / `rounded-3xl` | 24 | `--radius-card` | Cards, list groups (`Card`, `ListGroup`), composer capsule |
+| `rounded-tile` / `rounded-2xl` | 16 | `--radius-tile` | Tiles, alerts, menus |
+| `rounded-control` / `rounded-xl` | 12 | `--radius-control` | Text fields, rows inside a card, segments |
+| `rounded-chip` | 8 | `--radius-chip` | Tiny tags, inline code, chat bubble tails |
+| `rounded-t-sheet` | max(33.6, screen corner − 8) | `--radius-sheet` | Phone bottom sheets (the web cannot read the screen corner, so 33.6) |
+
+The tiers live in `tailwind.config.ts`. `xl` / `2xl` / `3xl` are kept as the same values as control / tile / card. `rounded-md` does not exist; arbitrary `rounded-[Npx]` is not allowed.
 
 Exceptions: the single-line mobile composer input (`rounded-[22px]`), chat-bubble tail corners. A press / hover highlight sits inside a rounded shape (`mx-2 w-[calc(100%-1rem)] rounded-2xl` for a standalone row).
 
@@ -99,7 +104,7 @@ Body 15 instead of Spaces 17 is a desktop-density choice for the three-column li
 - Keyline K1 = 20: page titles, section labels and card edges all start 20px from the screen or column edge (`px-5`).
 - Heights: touch 44; button 44 (sm 36, lg 48); chip 32 (hit 44); badge 24; count badge 20; row >= 48.
 - Motion: `--motion-fast` 150ms, `--motion-base` 200ms, `--motion-ease`. Press feedback `active:scale-[.98]`. Sheets 280ms, side panel 260ms, menus 180ms. Under `prefers-reduced-motion` loops stop and moves are near-instant.
-- **Paged views (one question per page) use Swiper**: the strip follows the finger 1:1, flips past 30% or on a flick, glides 280ms `cubic-bezier(.2,.8,.2,1)`. Trackpad swipes and swipes forwarded by a report frame drive the same strip (`matemind-report-wheel` / `matemind-report-touch`) through `pagerDrag.ts`. Never cancel `touchstart` on a pager.
+- **Paged views (one question per page) use Swiper**: the strip follows the finger 1:1, flips past 30% or on a flick, glides 280ms `cubic-bezier(.2,.8,.2,1)`. Trackpad swipes and swipes forwarded by a report frame drive the same strip through `pagerDrag.ts`. Never cancel `touchstart` on a pager.
 
 ### 2.6 Desktop page layout
 
@@ -124,35 +129,21 @@ All in `web/src/components/ui/` unless noted. Business pages compose these; do n
 | `Button` | `button.tsx` | `variant`: default (primary, ink) / secondary (fill) / outline / ghost / destructive (red text on fill); `size`: default 44 / sm 36 / lg 48 / xs 28 (keeps a 44px hit area); pill. `buttonVariants()` for link-as-button. |
 | `IconButton` | `IconButton.tsx` | Icon-only, `label` **required** (aria + tooltip); `variant` ghost / muted / filled; `size` default 44 / sm 36 / xs 28 (code blocks, attachments, card headers; keeps a 44px hit area). Never shrink it with `h-6`/`h-7`. |
 | `TextField` | `TextField.tsx` | 44px, 16px. `variant` field (bordered, 12px) / pill (borderless address / search bar); `leading`, `trailing`, `invalid`. Textareas: use `DIALOG_INPUT_CLASS` (`RenameSessionDialog.tsx`). |
-| `AutoTextarea` | `AutoTextarea.tsx` | Multi-line field that grows with its text (`minRows`, `maxRows`), dialog-field look. Enter is a new line; submit with a button or `onSubmitKey` (Cmd/Ctrl+Enter). New-task text and edits on a task card. |
-| `FormField`, `FieldHint`, `SelectInput`, `ChoiceChips`, `SegmentedControl` | `FormControls.tsx` | Caption + control + hint; native select skin; single-choice pills (a `flex-nowrap overflow-x-auto` row fades at its cut end); segmented control: fill track radius 12, 2px inset, picked segment radius 10, 32px, no shadow, never framed as a card (`scrollable` for many options, e.g. agents). |
-| `ViewTabs` | `ViewTabs.tsx` | Switch between views of the same level (Spaces `.s-tabs`): white 32px pills with shadow-1 and a dot that fills when picked; one row that scrolls sideways. Employee detail sections. |
-| `ScrollRow`, `useScrollEdge` | `ScrollRow.tsx` | A row that scrolls sideways: the end with more content fades over 32px (`.social-scroll-x[data-edge]`). Tags, filters, composer setting chips. |
 | `Chip` | `Chip.tsx` | 32px pill sized by its label (never squeezed), 44px hit area, `selected` = filled. Filters, choices, shortcuts. `size="sm"` (24px, `text-caption`, 44px hit area) for a chip inside a line of text. `tagChipClass()` (`tagChip.ts`) = same look for session tags. |
-| `Badge` | `badge.tsx` | **State** pill (no border): default / solid / info / success / warning / destructive; status variants show their shape icon; `dot`, `live`. Never for actions. |
 | `StatusText`, `StatusIcon` | `StatusText.tsx` | A status word in a line: shape icon + text in the status colour (`tone` positive / caution / critical / info). Use instead of colouring text. |
-| `CountBadge`, `DotBadge` | `badge.tsx` | **Unread** count: critical fill, white `text-micro`, 20px. Position with `absolute -right-1 -top-1` on a `relative` parent. |
-| `FitText` | `FitText.tsx` | Text that may not fit. `kind`: `value` (wraps, never cut: email, path, model in a key-value row), `title` (up to `lines`, default 2), `label` (narrow caption: `candidates` long -> short, shows the longest that fits), `id` (one line, cut in the middle: `~/dev/…/app`), `preview` (clamped; the full text is one tap away). Full text is the hover title when cut (`title` to say more, e.g. a full path). `ListRow` titles and `SheetRow` values already use it. `FitLine` (same file): a heading or caption that may be any node, in 1-2 lines; a string fits as a label with `candidates`. |
-| `ListGroup`, `ListRow` | `ListRow.tsx` | Grouped list: white card (radius 24, shadow-2) on the canvas, section label on K1, hairlines, >= 52px rows; `icon`, `title`, `subtitle`, `trailing`, `onClick` (adds chevron), `wrap`, `disabled`, `destructive`, `current` (the row a side pane shows). Settings rows.; `className` for a row outside a group. |
-| `FeedRow` | `FeedRow.tsx` | Avatar + title (two lines) + one preview line: the session, group, loop and scheduled-task lists. `aside` (time, badges right of the title), `status` (start of the second line), `subtitle` (string), `end` (progress). Takes button props (`onClick`, long-press handlers, `aria-current`). |
-| `CheckRow` | `CheckRow.tsx` | A row the user ticks on or off: 44px checkbox, text, optional `subtitle` and `tag` (a source `Badge`), and with `onEdit` a pencil `IconButton` on the right. Unticked stays visible, struck through. Acceptance criteria on a task card. |
+| `FitText` | `FitText.tsx` | Text that may not fit. `kind`: `value` (wraps, never cut: email, path, model in a key-value row), `title` (up to `lines`, default 2), `label` (narrow caption: `candidates` long -> short, shows the longest that fits), `id` (one line, cut in the middle: `~/dev/…/acme`), `preview` (clamped; the full text is one tap away). Full text is the hover title when cut (`title` to say more, e.g. a full path). `ListRow` titles and `SheetRow` values already use it. `FitLine` (same file): a heading or caption that may be any node, in 1-2 lines; a string fits as a label with `candidates`. |
 | `Switch`, `SwitchTrack` | `Switch.tsx` | Monochrome toggle. |
 | `SettingChip`, `ToggleChip` | `SettingChip.tsx` | Composer-toolbar setting that opens a sheet (phone) or menu (desktop). |
 | `SwitchChip` | `SettingChip.tsx` | Two-state setting shown as its value; one tap flips it (send mode: direct / queue). |
 | `Dialog*`, `ConfirmDialog` | `dialog.tsx`, `ConfirmDialog.tsx` | Radix dialog; bottom sheet on phones (`.app-dialog-content`). |
 | `Toast` | `Toast.tsx` | Transient message. |
-| `Card*` | `card.tsx` | The only card (Spaces `.s-card`): `rounded-3xl`, `bg-[var(--social-surface)]`, `shadow-[var(--shadow-card)]`, no border. Grouped settings lists use `ListGroup`; chat bubbles use `.social-bubble-self` / `.social-bubble-other` (`index.css`). |
 | `EmptyState` | `EmptyState.tsx` | Every empty list or pane. `variant` `inline` (default: one muted `text-footnote` line inside a list) or `page` (centred: `illustration`, `title`, one primary `action` or custom `children`; no explanation `subtitle`). Don't hand-write "No … yet" text. |
 | `Spinner` | `components/Spinner.tsx` | The only loading indicator. `size` xs 12 / sm 16 / md 20 / lg 24; `label={null}` when decorative. Don't hand-write `animate-spin rounded-full border`. |
 | Icons | `components/mobile/icons.tsx` | The only icon set. Same action = same icon everywhere (archive = `ArchiveBoxIcon`, close = `CloseIcon`, check = `CheckIcon`). Collapsible groups and trees use `DisclosureIcon`. Add a missing icon here, never a local `function XIcon()` in a component. |
 | `BottomSheet`, `SheetSection/Row/Option/SwitchRow`, `ContextMenu` | `components/mobile/` | Phone sheets and long-press / right-click menus (>= 44px rows, scroll when tall). `SheetOption multiple` = checkbox row. `CONTEXT_MENU_SURFACE` + `ContextMenuItem` is the one popover/menu look, also for autocomplete and the language switcher (`active` = keyboard highlight, `wrapDescription` = two-line hint). |
-| `ActionTile` | `components/mobile/ActionTile.tsx` | Icon-over-label tile for quick actions (session info card, composer "+" panel); `badge` for a count. |
-| `OptionRow` | `components/ToolCard/OptionRow.tsx` | Answer option in question / user-input prompts; `mode` single / multi. |
-| `InputHistory` | `ui/InputHistory.tsx` | Chevron on a text input that opens its history (recent paths, preview URLs) as a dropdown. Built on `CONTEXT_MENU_SURFACE` + `ContextMenuItem` (`components/mobile/ContextMenu.tsx`), the same surface and rows as menus. Never a row of chips. |
 | `.social-float-card`, `BottomSheet popoverAnchor` | `index.css`, `components/mobile/BottomSheet.tsx` | Opaque floating card anchored under a button (desktop session info). Phones keep the sheet. No frosted glass: content behind it hurts reading. |
 | `SessionDockLayout`, `useSessionDock` | `components/`, `hooks/` | Desktop: terminal / preview docked left or right of the chat, resizable, open on the right by default. |
 | `SubPageHeader`, `SubPageHeaderButton`, `MobileTabBar`, `SessionAvatar`, `MobileSearchField` | `components/mobile/` | Page chrome. Full-screen detail pages on phones (tool card, turn details) use `SubPageHeader` too; never draw a custom back row. Chat, group and loop pages on phones use it with `avatar`, `onTitleClick` (opens the info) and `titleCandidates` (one-line title). Paths as subtitle: `subtitleKind="id"`. `PaneTitle` (same folder) is the avatar + title + subtitle part shared with `DesktopPaneHeader`. |
-| Settings helpers | `components/settings/SettingsParts.tsx` | `SettingsGroup` (title only, no description line), `SettingsBlock`, `SettingsPanel` (its `description` shows as an `InfoTip`), `SettingsSelectRow`, ... built on `ListGroup` / `ListRow`. |
 | Report kit | `components/report/` | The lead's live report: `ReportSummary` + `StatTiles` (conclusion first), `DecisionCard` / `DecisionPeek` / `DecisionConfirmation` (options with upside / cost, one primary answer), `ProgressList` (ring orb + one-line status per goal), `Checklist` (acceptance checks, live rows open detail), `RiskNotice`, `SectionCaption`, `LeadComposer` (latest message + pill input), `VerdictBar` (approve / needs changes), `ProgressOrb`, `CheckRing`, `AgentTimeline` (one row per agent on a shared time axis ending at now; summary / steps views; the waiting stretch opens the decision), `CompareTable` (recommended column, one option at a time on a phone), `BarChart` (title states the conclusion, one highlighted bar), `EvidenceList` (folded rows: screenshot, command output, quoted link). Less text: `ReportDetailProvider` + `DetailSwitch` + `DetailText` / `AtDetail` (one line / key points / everything, one switch for the whole report), `SinceVisit` + `ReportBlock` (what changed since the last look; unchanged blocks fold to a line), `PinnedShot` (numbered pins on a screenshot instead of describing it), `StoryCards` (the report as a few cards on a phone). Presentational: business passes data; fixed labels via `report.*` i18n keys. |
 | `HIT_AREA_CLASS`, `TEXT_HIT_AREA_CLASS` | `components/AssistantChat/hitArea.ts` | Pad a small visual to a 44px hit area. For a 28px button use `size="xs"` instead. |
 

@@ -1,0 +1,297 @@
+/* =====================================================================
+   Spaces Design System — tokens  v1.0  (2026-11-28)
+   Three tiers. Components read tier 2 (sys) and tier 3 (comp) only.
+     1 · ref   raw values (palette, scales)          --ref-*, --m-*, --space-*, --radius-*
+     2 · sys   meaning (what a value is FOR)         --fg-*, --bg-*, --border-*, --action-*, --status-*, --gap-*, --glass-*
+     3 · comp  one component's knobs                 --button-*, --row-*, --sheet-* …
+   Themes (light / dark / increased contrast / reduced transparency) only remap tier 2.
+   Every spacing, size and line-height is a multiple of 4.
+   ===================================================================== */
+:root {
+  color-scheme: light dark;
+
+  /* =========================== 1 · REF =========================== */
+  --ref-neutral-0: #ffffff;
+  --ref-neutral-25: #f2f2f4;
+  --ref-neutral-50: #efeff3;
+  --ref-neutral-75: #e6e6eb;
+  --ref-neutral-100: #e4e4e9;
+  --ref-neutral-300: #b8b8bf;
+  --ref-neutral-400: #8a8a91;
+  --ref-neutral-500: #68686f;
+  --ref-neutral-700: #3c3c43;
+  --ref-neutral-850: #2a2a2f;
+  --ref-neutral-900: #111114;
+  /* dark ramp */
+  --ref-night-0: #0c0c0e;
+  --ref-night-50: #1c1c1f;
+  --ref-night-100: #2a2a2f;
+  --ref-night-150: #303036;
+  --ref-night-200: #34343a;
+  --ref-night-400: #7c7c84;
+  --ref-night-500: #a6a6ae;
+  --ref-night-700: #d4d4da;
+  --ref-night-900: #f2f2f5;
+  /* status hues */
+  --ref-green-700: #127a47;  --ref-green-300: #3ecf86;
+  --ref-orange-700: #b4400f; --ref-orange-300: #ff9a5c;
+  --ref-red-600: #c42b3f;    --ref-red-300: #ff6b7d;  --ref-red-50: #f6e8eb;  --ref-red-950: #3a1c22;
+  --ref-blue-700: #1565c0;   --ref-blue-300: #6aa8ff; --ref-blue-50: #e8f0fa; --ref-blue-950: #16233a;
+  /* material: deep → base → light → glint. Colour lives here, never in chrome. */
+  --m-ember-deep: #6e1a06;  --m-ember: #d4421a;  --m-ember-light: #f2864a;  --m-ember-glint: #ffd9bd;
+  --m-orchid-deep: #4e0c6e; --m-orchid: #ad27d2; --m-orchid-light: #e266f2; --m-orchid-glint: #ffd3ff;
+  --m-ocean-deep: #0a2a7e;  --m-ocean: #1b79de;  --m-ocean-light: #58c3f6;  --m-ocean-glint: #dcf5ff;
+  --m-lilac-deep: #5f5a72;  --m-lilac: #a49cb6;  --m-lilac-light: #cdc4d8;  --m-lilac-glint: #f5f0fa;
+  --m-lagoon-deep: #03433f; --m-lagoon: #0c958c; --m-lagoon-light: #39cdbd; --m-lagoon-glint: #cafff5;
+  --m-rose-deep: #6e0c37;   --m-rose: #cc356b;   --m-rose-light: #ef79a5;   --m-rose-glint: #ffd8e7;
+  --m-fern-deep: #08452a;   --m-fern: #17995a;   --m-fern-light: #55d68a;   --m-fern-glint: #d5ffe3;
+  --m-citrus-deep: #3a5506; --m-citrus: #86ae1a; --m-citrus-light: #c2e356; --m-citrus-glint: #f4ffd2;
+  --m-iris-deep: #28176e;   --m-iris: #6448dc;   --m-iris-light: #a48ff4;   --m-iris-glint: #ebe5ff;
+
+  /* spacing scale: multiples of 4 only */
+  --space-0: 0; --space-4: 4px; --space-8: 8px; --space-12: 12px; --space-16: 16px; --space-20: 20px;
+  --space-24: 24px; --space-28: 28px; --space-32: 32px; --space-40: 40px; --space-48: 48px; --space-64: 64px; --space-96: 96px;
+
+  /* radius scale; --radius-k compensates when continuous corners are on (see bottom) */
+  --radius-k: 1;
+  --radius-8: calc(8px * var(--radius-k));
+  --radius-12: calc(12px * var(--radius-k));
+  --radius-16: calc(16px * var(--radius-k));
+  --radius-24: calc(24px * var(--radius-k));
+  --radius-28: calc(28px * var(--radius-k));
+  --radius-full: 9999px;
+  --corner: round;
+
+  /* type — sizes follow iOS text styles; every line-height is a multiple of 4 */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, "Noto Sans Arabic", Helvetica, Arial, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", "Segoe UI", Roboto, "Noto Sans Arabic", sans-serif;
+  --font-mono: "Geist Mono", "SF Mono", ui-monospace, "JetBrains Mono", Menlo, monospace;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  /*                       iOS style      size / line */
+  --text-display: 34px;  --leading-display: 40px;   /* Large Title — page title   */
+  --text-title-1: 28px;  --leading-title-1: 36px;   /* Title 1                    */
+  --text-title-2: 22px;  --leading-title-2: 28px;   /* Title 2 — space card name  */
+  --text-title-3: 20px;  --leading-title-3: 24px;   /* Title 3 — sheet heading    */
+  --text-headline: 17px; --leading-headline: 24px;  /* Headline — app bar         */
+  --text-body: 17px;     --leading-body: 24px;      /* Body — rows, card titles   */
+  --text-callout: 16px;  --leading-callout: 20px;   /* Callout — buttons, notes   */
+  --text-body-sm: 15px;  --leading-body-sm: 20px;   /* Subhead — values, inputs   */
+  --text-footnote: 13px; --leading-footnote: 16px;  /* Footnote — labels, meta    */
+  --text-caption: 12px;  --leading-caption: 16px;   /* Caption 1 — single line    */
+  --leading-caption-multi: 20px;                    /* Caption 1 — 2+ lines (notes, help, tooltips) */
+  --text-micro: 11px;    --leading-micro: 12px;     /* Caption 2 — single line    */
+  /* tracking: tightened by default; zero on Apple (the system font tracks itself, see bottom) */
+  --tracking-display: -.02em; --tracking-title-1: -.02em; --tracking-title-2: -.02em; --tracking-title-3: -.015em; --tracking-headline: -.01em;
+
+  /* motion */
+  --dur-press: 100ms; --dur-micro: 160ms; --dur-exit: 200ms; --dur-state: 250ms;
+  --dur-enter: 450ms; --dur-sheet: 500ms; --dur-morph: 1400ms; --dur-morph-scroll: 1000ms;
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --ease-in: cubic-bezier(.4, 0, 1, 1);
+  --ease-in-out: cubic-bezier(.45, 0, .25, 1);
+  --ease-pop: cubic-bezier(.3, 1.45, .5, 1);
+  --blur-swap: 10px;
+
+  /* =========================== 2 · SYS (light) =========================== */
+  --fg-primary: var(--ref-neutral-900);     /* 16.86:1 on canvas */
+  --fg-strong: var(--ref-neutral-700);      /*  9.79:1 */
+  --fg-secondary: var(--ref-neutral-500);   /*  4.95:1  meta, values, times */
+  --fg-tertiary: var(--ref-neutral-400);    /*  3.07:1  placeholder, text ≥18px only */
+  --border-control: var(--fg-tertiary);     /*  ≥3:1 on surface — text-input boundary (WCAG 1.4.11) */
+  --fg-disabled: var(--ref-neutral-300);
+  --fg-on-accent: var(--ref-neutral-0);     /* on ink and on material */
+  --fg-on-glass: #4a4a51;                   /*  ≥5.6:1 worst case — secondary text and icons on the reading-canvas composer glass */
+  --bg-canvas: var(--ref-neutral-25);
+  --bg-surface: var(--ref-neutral-0);
+  --bg-reading: var(--bg-surface);         /* reading canvas: chat threads, reports, long text (§7) */
+  --bg-fill: rgba(17, 17, 20, .07);        /* ink 7% — reads on canvas and surface alike (≈ #eeeeef on white) */
+  --bg-fill-hover: rgba(17, 17, 20, .1);
+  --bg-scrim: rgba(17, 17, 20, .12);
+  --bg-scrim-media: rgba(17, 17, 20, .45);  /* over photos and covers: a white icon on it is ≥ 3:1 even on a white picture (3.04:1) */
+  --border-hairline: rgba(17, 17, 20, .1);
+  --border-strong: var(--ref-neutral-400);
+  --action-primary-bg: var(--ref-neutral-900);
+  --action-primary-bg-hover: var(--ref-neutral-850);
+  --action-primary-fg: var(--ref-neutral-0);
+  --action-secondary-bg: var(--bg-fill);
+  --action-secondary-bg-hover: var(--bg-fill-hover);
+  --action-destructive-fg: var(--ref-red-600);
+  --action-destructive-bg-hover: var(--ref-red-50);
+  --status-positive: var(--ref-green-700);
+  --status-caution: var(--ref-orange-700);
+  --fg-on-caution: var(--ref-neutral-0);    /* text on a caution fill (count badges): 5.71:1 */
+  --status-critical: var(--ref-red-600);
+  --status-info: var(--ref-blue-700);
+  --status-info-bg: var(--ref-blue-50);
+  --status-critical-bg: var(--ref-red-50);
+  --focus-ring: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--fg-primary);
+  --state-disabled-opacity: .4;
+  --backdrop-blur: blur(12px);
+  /* glass — functional layer only (app bar, its buttons, sheets). Never content. */
+  --glass-bg: color-mix(in srgb, var(--bg-surface) 62%, transparent);
+  --glass-bar-bg: color-mix(in srgb, var(--bg-canvas) 90%, transparent);   /* bars carry controls over moving content: content must not stay legible behind them */
+  --glass-bar-blur: blur(40px) saturate(180%);
+  --glass-blur: blur(28px) saturate(180%);
+  --glass-edge: inset 0 0 0 .5px rgba(255, 255, 255, .8), inset 0 1px 1px rgba(255, 255, 255, .6);
+  --material-glow: .35;                     /* active-orb glow alpha */
+
+  /* spacing by nesting relationship (tight → loose) */
+  --gap-inline: var(--space-4);     /* L1  icon ↔ label, key ↔ value, line ↔ line of one item */
+  --gap-related: var(--space-8);    /* L2  items of one group, title ↔ meta                    */
+  --gap-group: var(--space-12);     /* L3  parts of a row/card: lead ↔ body ↔ trail            */
+  --inset: var(--space-16);         /* L3' container padding, equal on 4 sides                  */
+  --inset-sm: var(--space-12);      /* L3' small containers: width < 200 or height < 64         */
+  --gap-block: var(--space-24);     /* L4  blocks: header ↔ stage ↔ card ↔ list                */
+  --gap-section: var(--space-32);   /* L5  sections                                             */
+  --gutter: var(--space-20);        /* screen edge                                              */
+  --hit: 44px;                      /* minimum touch target; pitch of tappables ≥ 44            */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+
+  /* radius by role (concentric: inner = outer − inset) */
+  --radius-chip: var(--radius-8);
+  --button-radius-sm: var(--radius-full);   /* ≥1024: rounded rect (see @media below) */
+  --radius-control: var(--radius-12);   /* inputs */
+  --radius-tile: var(--radius-16);      /* note cards, alerts */
+  --radius-card: var(--radius-24);      /* cards */
+  --radius-container: var(--radius-28); /* space cards, sheets away from the display corner */
+  --radius-screen: 0px;                 /* display corner radius; set by the shell (frame: 52) */
+
+  --shadow-0: none;
+  --shadow-hairline: inset 0 0 0 .5px rgba(17, 17, 20, .1);
+  --shadow-1: 0 0 1px rgba(17, 17, 20, .28), 0 1px 2px rgba(17, 17, 20, .04);
+  --shadow-2: 0 1px 3px rgba(20, 20, 40, .04), 0 10px 30px rgba(20, 20, 40, .06);
+  --shadow-3: 0 24px 60px rgba(20, 20, 40, .18);
+  --glow-size: 0 0 18px 3px;
+
+  /* =========================== 3 · COMP =========================== */
+  --button-h-sm: 32px; --button-h-md: 36px; --button-h-lg: 44px;
+  --button-px-sm: var(--space-12); --button-px-md: var(--space-16); --button-px-lg: var(--space-20);
+  /* End icon: inset (h − icon) / 2 on its end = top = bottom, so it sits at the centre of the round end.
+     Sizes are picked so that inset is on the 4 grid: sm 8 · md 8 · lg 12 · chip 8. */
+  --button-icon-sm: 16px; --button-icon-md: 20px; --button-icon-lg: 20px;
+  --icon-button-size: 36px;
+  --chip-h: 28px; --chip-px: var(--space-12); --chip-icon: 12px;
+  --tab-h: 32px; --tab-px: var(--space-12);
+  --input-h: 44px; --input-px: var(--space-12);
+  --checkbox-size: 24px;
+  --row-h: 48px;
+  --card-pad: var(--inset);
+  --sheet-pad: var(--inset);
+  --sheet-inset: var(--space-8);                                                     /* gap to the screen edges */
+  --sheet-pad-bottom: max(var(--space-28), var(--safe-bottom));                       /* content clears the home indicator */
+  --appbar-h: 44px;
+  --tooltip-pad: var(--space-8);
+  --alert-pad: var(--inset-sm);
+  --orb-sm: 28px;          /* swatch */
+  --orb-md: 36px;          /* switcher in the top bar */
+  --orb-lg: 60px;          /* play / add button */
+  --orb-plate: 30px;       /* dark plate under a glyph on an orb button */
+  --space-card-w: 196px;   /* actual width: floor(min(196, ½ screen) ÷ 4) × 4 */
+  --space-card-h: 252px;
+  /* scrollbar — unused since §17 #37 (no scrollbars anywhere); kept so older imports still resolve */
+  --scrollbar-size: 8px;                                                          /* pill thickness */
+  --scrollbar-inset: 4px;                                                         /* gap to the container edge */
+  --scrollbar-hit: 16px;                                                          /* grab zone */
+  --scrollbar-thumb: color-mix(in srgb, var(--fg-primary) 32%, transparent);
+  --scrollbar-thumb-hover: color-mix(in srgb, var(--fg-primary) 50%, transparent);
+  --keyline-1: var(--gutter);                                                  /* K1 = 20  section text, titles */
+  --keyline-2: calc(var(--gutter) + var(--checkbox-size) + var(--gap-group));   /* K2 = 56  row text            */
+  --keyline-3: calc(var(--gutter) + var(--inset) + var(--orb-lg) + var(--gap-group)); /* K3 = 108 next-card text */
+}
+
+/* ---------- dark (follows the system; no in-app switch) ---------- */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --fg-primary: var(--ref-night-900);     /* 17.49:1 on canvas */
+    --fg-strong: var(--ref-night-700);
+    --fg-secondary: var(--ref-night-500);   /*  8.08:1 */
+    --fg-tertiary: var(--ref-night-400);    /*  4.72:1 */
+    --fg-on-glass: #c2c2ca;
+    --fg-disabled: #4c4c52;
+    --bg-canvas: var(--ref-night-0);
+    --bg-surface: var(--ref-night-50);
+    --bg-reading: var(--ref-night-50);
+    --bg-fill: rgba(255, 255, 255, .06);
+    --bg-fill-hover: rgba(255, 255, 255, .1);
+    --bg-scrim: rgba(0, 0, 0, .4);
+    --bg-scrim-media: rgba(0, 0, 0, .55);
+    --border-hairline: rgba(255, 255, 255, .09);
+    --border-strong: #6e6e76;
+    --action-primary-bg: var(--ref-night-900);
+    --action-primary-bg-hover: #ffffff;
+    --action-primary-fg: var(--ref-neutral-900);
+    --action-destructive-fg: var(--ref-red-300);
+    --action-destructive-bg-hover: var(--ref-red-950);
+    --status-positive: var(--ref-green-300);
+    --status-caution: var(--ref-orange-300);
+    --fg-on-caution: var(--ref-neutral-900); /* white on orange-300 is 2.09:1 */
+    --status-critical: var(--ref-red-300);
+    --status-info: var(--ref-blue-300);
+    --status-info-bg: var(--ref-blue-950);
+    --status-critical-bg: var(--ref-red-950);
+    --glass-edge: inset 0 0 0 .5px rgba(255, 255, 255, .14), inset 0 1px 1px rgba(255, 255, 255, .08);
+    --material-glow: .5;
+    --shadow-hairline: inset 0 0 0 .5px rgba(255, 255, 255, .1);
+    --shadow-1: 0 0 0 .5px rgba(255, 255, 255, .12);
+    --shadow-2: 0 0 0 .5px rgba(255, 255, 255, .07), 0 10px 30px rgba(0, 0, 0, .35);
+    --shadow-3: 0 0 0 .5px rgba(255, 255, 255, .1), 0 24px 60px rgba(0, 0, 0, .6);
+    --glow-size: 0 0 22px 4px;
+  }
+}
+/* explicit theme for previews and docs (the product itself follows the system) */
+/* Forced preview themes also switch native UI (scrollbars, form controls). */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+:root[data-theme="dark"] {
+  --fg-primary: var(--ref-night-900); --fg-strong: var(--ref-night-700); --fg-secondary: var(--ref-night-500); --fg-tertiary: var(--ref-night-400); --fg-disabled: #4c4c52; --fg-on-glass: #c2c2ca;
+  --bg-canvas: var(--ref-night-0); --bg-surface: var(--ref-night-50); --bg-reading: var(--ref-night-50); --bg-fill: rgba(255, 255, 255, .06); --bg-fill-hover: rgba(255, 255, 255, .1); --bg-scrim: rgba(0, 0, 0, .4); --bg-scrim-media: rgba(0, 0, 0, .55);
+  --border-hairline: rgba(255, 255, 255, .09); --border-strong: #6e6e76;
+  --action-primary-bg: var(--ref-night-900); --action-primary-bg-hover: #ffffff; --action-primary-fg: var(--ref-neutral-900);
+  --action-destructive-fg: var(--ref-red-300); --action-destructive-bg-hover: var(--ref-red-950);
+  --status-positive: var(--ref-green-300); --status-caution: var(--ref-orange-300); --fg-on-caution: var(--ref-neutral-900); --status-critical: var(--ref-red-300); --status-info: var(--ref-blue-300);
+  --status-info-bg: var(--ref-blue-950); --status-critical-bg: var(--ref-red-950);
+  --glass-edge: inset 0 0 0 .5px rgba(255, 255, 255, .14), inset 0 1px 1px rgba(255, 255, 255, .08); --material-glow: .5;
+  --shadow-hairline: inset 0 0 0 .5px rgba(255, 255, 255, .1); --shadow-1: 0 0 0 .5px rgba(255, 255, 255, .12);
+  --shadow-2: 0 0 0 .5px rgba(255, 255, 255, .07), 0 10px 30px rgba(0, 0, 0, .35); --shadow-3: 0 0 0 .5px rgba(255, 255, 255, .1), 0 24px 60px rgba(0, 0, 0, .6);
+  --glow-size: 0 0 22px 4px;
+}
+
+@supports (width: round(up, 1px, 4px)) {
+  :root { --sheet-pad-bottom: max(var(--space-28), round(up, var(--safe-bottom), 4px)); }
+}
+/* continuous corners where drawn natively — static containers only */
+@supports (corner-shape: superellipse(1.5)) {
+  :root { --corner: superellipse(1.5); --radius-k: 1.2; }
+}
+/* Apple system font tracks itself per size → no extra tracking on WebKit/Apple */
+@supports (font: -apple-system-body) {
+  :root { --tracking-display: 0; --tracking-title-1: 0; --tracking-title-2: 0; --tracking-title-3: 0; --tracking-headline: 0; }
+}
+
+/* increased contrast (light and dark) */
+@media (prefers-contrast: more) {
+  :root {
+    --fg-strong: #2a2a30; --fg-secondary: #4a4a51; --fg-tertiary: #66666d; --fg-disabled: #8e8e95;
+    --border-hairline: #c4c4cc; --bg-fill: #e4e4ea; --bg-scrim-media: rgba(17, 17, 20, .6);
+    --shadow-1: 0 0 0 1px rgba(17, 17, 20, .38);
+    --shadow-2: 0 0 0 1px rgba(17, 17, 20, .24), 0 10px 30px rgba(20, 20, 40, .06);
+    --focus-ring: 0 0 0 2px var(--bg-surface), 0 0 0 5px var(--fg-primary);
+    --glass-bg: color-mix(in srgb, var(--bg-surface) 88%, transparent);
+    --glass-bar-bg: color-mix(in srgb, var(--bg-canvas) 96%, transparent);
+  }
+}
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --fg-secondary: #c2c2ca; --fg-tertiary: #9a9aa2; --border-hairline: #4a4a52; --bg-fill: #34343a; --shadow-1: 0 0 0 1px rgba(255, 255, 255, .3); --shadow-2: 0 0 0 1px rgba(255, 255, 255, .22); }
+}
+/* Reduce Transparency → solid glass, no backdrop blur */
+@media (prefers-reduced-transparency: reduce) {
+  :root { --bg-scrim: rgba(17, 17, 20, .5); --backdrop-blur: none; --glass-blur: none; --glass-bar-blur: none; --glass-bg: var(--bg-surface); --glass-bar-bg: var(--bg-canvas); }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-enter: 1ms; --dur-exit: 1ms; --dur-sheet: 1ms; --dur-state: 1ms; --dur-morph: 1ms; --dur-morph-scroll: 1ms; --blur-swap: 0px; }
+}
+
+/* Wide screens: dense small controls become rounded rects (Apple desktop convention); primary stays a capsule. */
+@media (min-width: 1024px) { :root { --button-radius-sm: var(--radius-chip); } }

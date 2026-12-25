@@ -5,7 +5,7 @@ import { z } from 'zod'
 
 import { EmployeeInputSchema, EmployeeLogKindSchema, EmployeePatchSchema } from '@matemind/protocol/schemas'
 
-import { EmployeeError, type EmployeeService } from '../../sync/employeeService'
+import { EmployeeError, EmployeeFrozenError, type EmployeeService } from '../../sync/employeeService'
 import type { SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
 import { requireSyncEngine } from './guards'
@@ -27,13 +27,19 @@ const cloneSchema = z.object({
     title: z.string().trim().min(1).max(80).optional(),
     key: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/, 'Use letters, digits, _ or -').optional(),
     model: z.string().trim().min(1).max(200).optional(),
-    thinkEffort: z.enum(['low', 'medium', 'high', 'max', 'xhigh']).optional(),
+    thinkEffort: z.enum(['low', 'medium', 'high', 'max', 'xhigh', 'ultra', 'persistent']).optional(),
     serviceTier: z.enum(['fast', 'flex']).optional(),
     yolo: z.boolean().optional(),
-    claudeAccountId: z.string().trim().min(1).max(200).optional()
+    claudeAccountId: z.string().trim().min(1).max(200).optional(),
+    /** The machine the clone runs on, by id or by name; without it, the employee's machine. */
+    machine: z.string().trim().min(1).max(200).optional(),
+    /** The clone's working folder on that machine; without it, the employee's folder, or the home folder of another machine. */
+    directory: z.string().trim().min(1).max(1000).optional()
 })
 
 const sessionCloneSchema = cloneSchema.extend({ sessionId: z.string().min(1) })
+
+const endCloneSchema = z.object({ sessionId: z.string().min(1), clone: z.string().trim().min(1).max(200) })
 
 const sendSchema = z.object({
     sessionId: z.string().min(1),
@@ -62,7 +68,14 @@ async function run(c: Context<WebAppEnv>, work: () => unknown | Promise<unknown>
     try {
         return c.json(await work() as object)
     } catch (error) {
-        if (error instanceof EmployeeError) return c.json({ error: error.message }, error.status as 400)
+        if (error instanceof EmployeeFrozenError) {
+            // Same shape as v2 (lines routes): a paused instance, not a failed start.
+            return c.json({ ok: false, code: 'paused', message: error.message, error: error.message, next: 'The instance is frozen for the trial; the employee is not woken until you release it.' }, 409)
+        }
+        if (error instanceof EmployeeError) {
+            // A refusal carries its code and the next step, so the tool shows both to the agent.
+            return c.json(error.refusal ? { error: error.message, ...error.refusal } : { error: error.message }, error.status as 400)
+        }
         throw error
     }
 }
@@ -86,6 +99,39 @@ export function createEmployeeRoutes(getSyncEngine: () => SyncEngine | null): Ho
         return c.json({ employees: ctx.employees.list(c.get('namespace')) })
     })
 
+    app.patch('/employee-items/:id', async (c) => {
+        const ctx = withEmployees(c)
+        if (ctx instanceof Response) return ctx
+        const parsed = z.object({ title: z.string().trim().min(1).max(60).optional(), status: z.enum(['open', 'done']).optional() })
+            .safeParse(await c.req.json().catch(() => null))
+        if (!parsed.success) return c.json({ error: firstIssue(parsed.error) }, 400)
+        return run(c, () => { ctx.employees.updateThing(c.get('namespace'), c.req.param('id'), parsed.data); return { ok: true } })
+    })
+
+    app.post('/employee-items/:id/merge', async (c) => {
+        const ctx = withEmployees(c)
+        if (ctx instanceof Response) return ctx
+        const parsed = z.object({ into: z.string().min(1).max(40) }).safeParse(await c.req.json().catch(() => null))
+        if (!parsed.success) return c.json({ error: firstIssue(parsed.error) }, 400)
+        return run(c, () => { ctx.employees.mergeThing(c.get('namespace'), c.req.param('id'), parsed.data.into); return { ok: true } })
+    })
+
+    /** The user's order of the staff list, top to bottom; an empty list forgets it. Before /employees/:id. */
+    app.post('/employees/order', async (c) => {
+        const ctx = withEmployees(c)
+        if (ctx instanceof Response) return ctx
+        const parsed = z.object({ ids: z.array(z.string().min(1).max(64)).max(500) }).safeParse(await c.req.json().catch(() => null))
+        if (!parsed.success) return c.json({ error: firstIssue(parsed.error) }, 400)
+        return run(c, () => ({ employees: ctx.employees.reorder(c.get('namespace'), parsed.data.ids) }))
+    })
+
+    /** The workbench overview: one row per employee with log, inbox, issue and memory counts. Before /employees/:id. */
+    app.get('/employees/overview', (c) => {
+        const ctx = withEmployees(c)
+        if (ctx instanceof Response) return ctx
+        return c.json(ctx.employees.overview(c.get('namespace')))
+    })
+
     app.post('/employees', async (c) => {
         const ctx = withEmployees(c)
         if (ctx instanceof Response) return ctx
@@ -94,7 +140,7 @@ export function createEmployeeRoutes(getSyncEngine: () => SyncEngine | null): Ho
         return run(c, async () => ({ employee: await ctx.employees.create(c.get('namespace'), parsed.data) }))
     })
 
-    /** The employee a session acts as, plus its state package; the employee_whoami tool. */
+    /** The employee a session acts as, plus its state package; the employee part of the whoami tool. */
     app.get('/employees/whoami', (c) => {
         const ctx = withEmployees(c)
         if (ctx instanceof Response) return ctx
@@ -109,21 +155,7 @@ export function createEmployeeRoutes(getSyncEngine: () => SyncEngine | null): Ho
         })
     })
 
-    /** The employee_spawn tool: the main session sends a clone off on one job. */
-    app.post('/employees/clones', async (c) => {
-        const ctx = withEmployees(c)
-        if (ctx instanceof Response) return ctx
-        const parsed = sessionCloneSchema.safeParse(await c.req.json().catch(() => null))
-        if (!parsed.success) return c.json({ error: firstIssue(parsed.error) }, 400)
-        const namespace = c.get('namespace')
-        const { sessionId, ...input } = parsed.data
-        return run(c, async () => {
-            const employee = ctx.employees.employeeForSession(namespace, sessionId)
-            return await ctx.employees.spawnClone(namespace, employee.id, { ...input, spawnedBy: sessionId })
-        })
-    })
-
-    /** The employee_sessions tool: every session of the caller's employee, with role, job and result. */
+    /** Kept for the web and old clients (the protocol find tool replaced employee_sessions): every session of the caller's employee, with role, job and result. */
     app.get('/employees/sessions', (c) => {
         const ctx = withEmployees(c)
         if (ctx instanceof Response) return ctx
@@ -136,16 +168,6 @@ export function createEmployeeRoutes(getSyncEngine: () => SyncEngine | null): Ho
         })
     })
 
-    /** The employee_send tool: one session of an employee messages another through the work group. */
-    app.post('/employees/send', async (c) => {
-        const ctx = withEmployees(c)
-        if (ctx instanceof Response) return ctx
-        const parsed = sendSchema.safeParse(await c.req.json().catch(() => null))
-        if (!parsed.success) return c.json({ error: firstIssue(parsed.error) }, 400)
-        const { sessionId, to, text } = parsed.data
-        return run(c, async () => await ctx.employees.send(c.get('namespace'), sessionId, to, text))
-    })
-
     /** The CLI reports a compaction in an employee session: count it and save the summary into the run log. */
     app.post('/employees/compaction', async (c) => {
         const ctx = withEmployees(c)
@@ -156,7 +178,7 @@ export function createEmployeeRoutes(getSyncEngine: () => SyncEngine | null): Ho
         return run(c, async () => await ctx.employees.noteCompaction(c.get('namespace'), sessionId, { phase, trigger, summary }))
     })
 
-    /** One run-log line from an employee session; the employee_log tool. */
+    /** One run-log line from an employee session; the log tool. */
     app.post('/employees/log', async (c) => {
         const ctx = withEmployees(c)
         if (ctx instanceof Response) return ctx
@@ -182,17 +204,20 @@ export function createEmployeeRoutes(getSyncEngine: () => SyncEngine | null): Ho
         if (ctx instanceof Response) return ctx
         const parsed = EmployeePatchSchema.safeParse(await c.req.json().catch(() => null))
         if (!parsed.success) return c.json({ error: firstIssue(parsed.error) }, 400)
-        return run(c, () => ({ employee: ctx.employees.update(c.get('namespace'), c.req.param('id'), parsed.data) }))
-    })
-
-    app.delete('/employees/:id', (c) => {
-        const ctx = withEmployees(c)
-        if (ctx instanceof Response) return ctx
         return run(c, () => {
-            ctx.employees.delete(c.get('namespace'), c.req.param('id'))
-            return { ok: true }
+            const scope = c.get('namespace')
+            const id = c.req.param('id')
+            const expected = c.req.header('if-match')
+            // Compare and update synchronously in the Hub, after parsing the request.
+            if (expected !== undefined && expected !== '"' + ctx.employees.get(scope, id).updatedAt + '"') {
+                throw new EmployeeError('The record changed. Read it again.', 412)
+            }
+            return { employee: ctx.employees.update(scope, id, parsed.data) }
         })
     })
+
+    // Deleting the row alone would leave the main line, the items and the schedules of v2 without an owner.
+    app.delete('/employees/:id', (c) => c.json({ error: `Use POST /api/v2/employees/${c.req.param('id')}/remove. It also settles the open work.` }, 409))
 
     app.post('/employees/:id/wake', async (c) => {
         const ctx = withEmployees(c)
@@ -203,15 +228,6 @@ export function createEmployeeRoutes(getSyncEngine: () => SyncEngine | null): Ho
             source: parsed.data.source ?? 'api',
             text: parsed.data.text
         }))
-    })
-
-    /** The user sends a clone off on one job from the web. */
-    app.post('/employees/:id/clones', async (c) => {
-        const ctx = withEmployees(c)
-        if (ctx instanceof Response) return ctx
-        const parsed = cloneSchema.safeParse(await c.req.json().catch(() => null))
-        if (!parsed.success) return c.json({ error: firstIssue(parsed.error) }, 400)
-        return run(c, async () => await ctx.employees.spawnClone(c.get('namespace'), c.req.param('id'), { ...parsed.data, spawnedBy: null }))
     })
 
     /** The sessions tab: main session, clones, task sessions and scheduled runs; plus the work group, if any. */

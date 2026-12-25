@@ -123,16 +123,22 @@ export class ManagedClaudeRemote {
                             const initial = seed; seed = null;
                             return initial;
                         }
-                        const target = this.handoff.automaticTarget();
-                        if (target && lastMode && !busy()) {
+                        // Try each candidate once: one that is logged out too fails its identity check and is skipped.
+                        for (let target = this.handoff.automaticTarget(); target && lastMode && !busy(); target = this.handoff.automaticTarget()) {
                             try { await prepare(target.id); return null; }
-                            catch (error) { report(error instanceof Error ? error.message : '账号预检失败'); }
+                            catch (error) {
+                                report(`${target.email} 接管失败：${error instanceof Error ? error.message : '账号预检失败'}`);
+                                this.handoff.markExhausted(target.id);
+                            }
                         }
-                        if (this.handoff.waitingForQuota && !quotaNoticeSent) {
+                        if (this.handoff.blocked && !quotaNoticeSent) {
                             quotaNoticeSent = true;
                             publish('blocked');
-                            const why = this.handoff.automatic ? '同组没有可接管的账号（都已超限或本进程已用过）' : '自动切换已关闭';
-                            report(`额度已拒绝；${why}。可用 /account use <账号标识> 手动切换，不会无限轮换或开启付费兜底。`);
+                            const what = this.handoff.loginExpired
+                                ? `账号 ${this.handoff.current.email} 的登录已失效（要本人重新登录）`
+                                : '额度已拒绝';
+                            const why = this.handoff.automatic ? '同组没有可接管的账号（都已超限、未登录或本进程已用过）' : '自动切换已关闭';
+                            report(`${what}；${why}。可用 /account use <账号标识> 手动切换，不会无限轮换或开启付费兜底。`);
                         }
                         while (!opts.signal?.aborted && !signal?.aborted) {
                             const next = await opts.nextMessage(signal);
@@ -144,7 +150,7 @@ export class ManagedClaudeRemote {
                                     report(this.handoff.config.profiles.map(p => `${p.id}: ${p.email}${p.id === this.handoff.current.id ? '（当前）' : ''}`).join('\n'));
                                 } else if (parts.length === 3 && parts[1] === 'auto' && ['on', 'off'].includes(parts[2])) {
                                     this.handoff.automatic = parts[2] === 'on';
-                                    publish(this.handoff.waitingForQuota ? 'blocked' : 'verified');
+                                    publish(this.handoff.blocked ? 'blocked' : 'verified');
                                     report(`自动切换已${this.handoff.automatic ? '开启（后续明确限额事件触发）' : '关闭'}`);
                                 } else if (parts.length === 3 && parts[1] === 'use') {
                                     try { await prepare(parts[2]); return null; }

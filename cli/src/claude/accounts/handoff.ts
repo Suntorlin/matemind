@@ -1,4 +1,4 @@
-import { claudeQuotaRefusal } from '@matemind/protocol';
+import { claudeAuthFailure, claudeQuotaRefusal } from '@matemind/protocol';
 import type { SDKMessage } from '../sdk';
 import type { AccountProfile, AccountsConfig } from './profiles';
 
@@ -14,6 +14,8 @@ export class AccountHandoff {
     private exhausted = new Set<string>();
     private visited = new Set<string>();
     private quotaRejected = false;
+    /** The current account's login is gone ("Failed to authenticate …"): every turn on it fails until a switch. */
+    private loginFailed = false;
     private switching = false;
 
     constructor(readonly config: AccountsConfig) {
@@ -32,6 +34,10 @@ export class AccountHandoff {
             this.quotaRejected = true;
             this.exhausted.add(this.current.id);
         }
+        if (event.type === 'assistant' && claudeAuthFailure(event.message)) {
+            this.loginFailed = true;
+            this.exhausted.add(this.current.id);
+        }
     }
 
     /** The usage API (not a live rate_limit_event) says this account is over a blocking window. */
@@ -45,11 +51,16 @@ export class AccountHandoff {
     }
 
     automaticTarget(): AccountProfile | undefined {
-        if (!this.automatic || !this.quotaRejected) return undefined;
+        if (!this.automatic || !this.blocked) return undefined;
         return this.candidate();
     }
 
     get waitingForQuota(): boolean { return this.quotaRejected; }
+
+    get loginExpired(): boolean { return this.loginFailed; }
+
+    /** The current account refuses every turn: over its quota, or logged out. */
+    get blocked(): boolean { return this.quotaRejected || this.loginFailed; }
 
     async prepare(id: string, isBusy: () => boolean, verify: (profile: AccountProfile) => Promise<void>): Promise<AccountProfile> {
         if (this.switching) throw new Error('账号切换已经在进行中');
@@ -72,5 +83,6 @@ export class AccountHandoff {
         this.current = profile;
         this.visited.add(profile.id);
         this.quotaRejected = false;
+        this.loginFailed = false;
     }
 }

@@ -3,7 +3,7 @@
  * nightly tidy, morning report, generated MEMORY.md.
  */
 import { join } from 'node:path'
-import { BACKGROUND_MARK, type EmbeddingPort, type JudgePort, type MemoryEntry, type MemoryStatus, type OutboxPayload, type StoredEvent } from '@matemind/protocol/v2'
+import { BACKGROUND_MARK, type CoordinateSet, type EmbeddingPort, type JudgePort, type MemoryEntry, type MemoryStatus, type OutboxPayload, type StoredEvent } from '@matemind/protocol/v2'
 
 import type { V2Kernel, V2Module, V2Wiring } from '../kernel/ports'
 import { resolveJevApiKey } from './adapters/jev'
@@ -14,7 +14,7 @@ import { ChatExtractor } from './extractor'
 import { JevJudge, OpenRouterEmbedder, SpendLedger, JUDGE } from './judge'
 import { runNightly } from './nightly'
 import { SentenceSplitter } from './ports'
-import { listLayers } from './registry'
+import { listLayers, normalizeCoordinates } from './registry'
 import { writeEmployeeMemory } from './render'
 import { readRulesFile, type RulesFile } from './rules'
 import { publicEntry } from './search'
@@ -238,10 +238,23 @@ function installTools(service: MemoryService, kernel: V2Kernel, wiring: V2Wiring
     wiring.mcp.handle('memory_write', async (caller, input) => {
         const line = caller.kind === 'line' ? lineContext(kernel.db, kernel.namespace, caller.lineId) : null
         const key = caller.kind === 'line' ? `line:${caller.lineId}` : caller.kind
-        const result = await memoryWriteTool(service, { key, line }, input)
+        const result = await memoryWriteTool(service, { key, line, fence: writeFence(kernel, caller, line, input.scope) }, input)
+        if ('ok' in result) return result
         if (result.id) kernel.events.append({ type: 'memory_written', lineId: (line?.id ?? null) as never, data: { memoryId: result.id, action: result.action }, actor: key })
         return result
     })
+}
+
+/**
+ * The fence of an agent's write. A line: its own coordinates (shared root, its employee, its domain); a line the hub does
+ * not know: only the shared root. A session without a line comes through the first-version address, which names the
+ * scope itself from the session's own employee (routes/memories.ts agentMemory): that scope is the fence. The user and
+ * the hub's own components are not fenced.
+ */
+function writeFence(kernel: V2Kernel, caller: Parameters<Parameters<V2Wiring['mcp']['handle']>[1]>[0], line: ReturnType<typeof lineContext>, scope: string | undefined): CoordinateSet | null {
+    if (caller.kind === 'line') return line?.coordinates ?? withRoot({}, kernel.db, kernel.namespace)
+    if (caller.kind === 'system' && caller.component.startsWith('session:')) return withRoot(scope ? normalizeCoordinates(parseScope(scope), listLayers(kernel.db)) : {}, kernel.db, kernel.namespace)
+    return null
 }
 
 /**

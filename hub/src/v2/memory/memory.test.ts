@@ -334,14 +334,14 @@ describe('tools and module', () => {
         const { service } = makeService()
         const caller = { key: 'line:L1', line: lineOf('L1', Matemind) }
         const written = await memoryWriteTool(service, caller, { text: '构建前带上 web/.env.local。', origin: 'agent', source: [], request_id: 'r1' })
-        expect(written.action).toBe('candidate')
+        expect(written).toMatchObject({ action: 'candidate' })
         expect(await memoryWriteTool(service, caller, { text: '构建前带上 web/.env.local。', origin: 'agent', source: [], request_id: 'r1' })).toEqual(written)
         await memoryWriteTool(service, caller, { text: '部署后要在真实页面刷新确认。', origin: 'user_said', source: [], request_id: 'r2' })
         const found = await memorySearchTool(service, lineOf('L1', Matemind), { query: '真实页面刷新', limit: 1 })
         expect(found.hits[0]!.text).toBe('部署后要在真实页面刷新确认。')
         // An agent tool call cannot claim a user edit.
         const edit = await memoryWriteTool(service, caller, { text: '测试前先清掉构建缓存目录。', origin: 'user_edit', source: [], request_id: 'r3' })
-        expect(edit.action).toBe('candidate')
+        expect(edit).toMatchObject({ action: 'candidate' })
     })
 
     test('module: routes through the V2 router, tools through the MCP router, status pack for a line', async () => {

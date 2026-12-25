@@ -1,6 +1,6 @@
 import type { Database } from 'bun:sqlite'
 
-import { BACKGROUND_MARK, type CoordinateSet, type JudgeAnswer, type JudgePort, type MemorySearchInput, type MemoryWriteOutcome, type MemoryWriteToolInput } from '@matemind/protocol/v2'
+import { BACKGROUND_MARK, type CoordinateSet, type JudgeAnswer, type JudgePort, type MemorySearchInput, type MemoryWriteOutcome, type MemoryWriteToolInput, type Refusal } from '@matemind/protocol/v2'
 import type { z } from 'zod'
 
 import { mostSimilar } from './adapters/similarity'
@@ -55,8 +55,14 @@ export async function memorySearchTool(service: MemoryService, line: LineContext
  * (caller, request_id): the first result is stored in memory_changes and returned again.
  * An agent may pass the user's words (origin user_said) but never claims a user edit.
  */
-export async function memoryWriteTool(service: MemoryService, caller: { key: string; line: LineContext | null }, input: z.output<typeof MemoryWriteToolInput>): Promise<{ action: string; id: string | null }> {
+export async function memoryWriteTool(service: MemoryService, caller: { key: string; line: LineContext | null; fence?: CoordinateSet | null }, input: z.output<typeof MemoryWriteToolInput>): Promise<{ action: string; id: string | null } | Refusal> {
     const { db } = service.store
+    const base = caller.line?.coordinates ?? withRoot({}, db, service.store.namespace)
+    const coordinates = input.scope ? withRoot(normalizeCoordinates(parseScope(input.scope), listLayers(db)), db, service.store.namespace) : base
+    // Merges and supersedes look only at entries inside these coordinates (pipeline: listMatching), so a write kept inside
+    // the fence can never touch a colleague's own entries either.
+    const outside = outsideFence(coordinates, caller.fence ?? null)
+    if (outside) return { ok: false, code: 'forbidden', message: `不能写到 ${outside}：员工只能写共享的、自己员工的、或者自己这条线所在领域的记忆。`, next: '去掉 scope，或者只写自己能写的范围。' }
     const requestKey = `${caller.key}#${input.request_id}`
     const seen = db.query("SELECT detail FROM memory_changes WHERE namespace = ? AND action = 'request' AND actor = ? ORDER BY created_at DESC LIMIT 200")
         .all(service.store.namespace, caller.key) as Array<{ detail: string }>
@@ -64,8 +70,6 @@ export async function memoryWriteTool(service: MemoryService, caller: { key: str
         const detail = JSON.parse(row.detail) as { key: string; result: { action: string; id: string | null } }
         if (detail.key === requestKey) return detail.result
     }
-    const base = caller.line?.coordinates ?? withRoot({}, db, service.store.namespace)
-    const coordinates = input.scope ? withRoot(normalizeCoordinates(parseScope(input.scope), listLayers(db)), db, service.store.namespace) : base
     const claimed = input.origin === 'user_edit' ? 'agent' : input.origin
     const origin = caller.key !== 'user' && (claimed === 'user_said' || claimed === 'decision') && !(await userSaid(service, caller.line, input.text)) ? 'agent' : claimed
     const outcomes = await service.write({
@@ -75,6 +79,16 @@ export async function memoryWriteTool(service: MemoryService, caller: { key: str
     const result = summarize(outcomes)
     service.store.change(null, 'request', caller.key, { key: requestKey, result })
     return result
+}
+
+/**
+ * Where an agent may write: every layer it names must have the value of its own fence (its line: shared root, its own
+ * employee, the domain of its line). Null fence = the user, who may write anywhere. Returns what lies outside, or null.
+ */
+export function outsideFence(coordinates: CoordinateSet, fence: CoordinateSet | null): string | null {
+    if (!fence) return null
+    const outside = Object.entries(coordinates).filter(([layer, value]) => fence[layer] !== value)
+    return outside.length ? outside.map(([layer, value]) => `@${layer}:${value}`).join(',') : null
 }
 
 /** How far back the words of the user are looked up, and how many of them the judge reads. */

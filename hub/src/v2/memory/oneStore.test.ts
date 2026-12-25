@@ -151,3 +151,47 @@ describe('what lay in the first-version table', () => {
         expect(got()).toEqual(want)
     })
 })
+
+describe('the fence of an agent (12-25: a write could name a colleague, a search could name an employee)', () => {
+    const anna = { kind: 'line', lineId: 'ln-a', sessionId: 's-a', bindingVersion: 1 } as const
+    const write = (w: Awaited<ReturnType<typeof world>>, text: string, scope?: string, id = text) =>
+        w.app.mcp.call('memory_write', anna as never, { text, origin: 'agent', source: [], request_id: `w-${id}`, ...(scope ? { scope } : {}) }) as Promise<{ status: number; body: { action?: string; id?: string | null; code?: string } }>
+    test('memory_write: shared, its own employee and the domain of its line, never a colleague or another domain', async () => {
+        const w = await world((q) => (q.id === 'keep' ? 0.9 : 0))
+        w.db.query("UPDATE line_specs SET coordinates = '{\"domain\":\"shop\"}' WHERE line_id = 'ln-a'").run()
+        for (const scope of [undefined, '@user:default', '@employee:anna', '@domain:shop', '@employee:anna,@domain:shop']) {
+            const res = await write(w, `构建前先清缓存 ${scope ?? 'line'}`, scope)
+            expect([scope, res.status]).toEqual([scope, 200])
+        }
+        for (const scope of ['@employee:ben', '@domain:clinic', '@employee:ben,@domain:shop', '@user:other']) {
+            const before = w.db.query('SELECT count(*) AS n FROM memory_entries').get() as { n: number }
+            const res = await write(w, `部署前先问一声 ${scope}`, scope)
+            expect([scope, res.status, res.body.code]).toEqual([scope, 403, 'forbidden'])
+            expect(w.db.query('SELECT count(*) AS n FROM memory_entries').get()).toEqual(before)
+        }
+    })
+    test('a merge or a supersede never reaches a colleague\'s own entry', async () => {
+        // A judge that calls everything the same and every pair a contradiction: only what the write may see can be touched.
+        const w = await world((q) => (q.id === 'keep' || q.id.startsWith('same:') || q.id.startsWith('contra') ? 1 : 0))
+        const bens = w.add('发布前先跑完整测试', { employee: 'ben' }).id
+        const changes = () => w.db.query('SELECT count(*) AS n FROM memory_changes WHERE memory_id = ?').get(bens)
+        const before = changes()
+        const res = await write(w, '发布前先跑完整测试')
+        expect(res.status).toBe(200)
+        expect(res.body.id).not.toBe(bens)
+        const entry = w.service.get(bens)!
+        expect([entry.status, entry.text, entry.coordinates]).toEqual(['active', '发布前先跑完整测试', { user: 'default', employee: 'ben' }])
+        expect(changes()).toEqual(before)
+        expect((await write(w, '发布前先跑完整测试', '@employee:ben', 'again')).status).toBe(403)
+        expect(w.service.get(bens)!.status).toBe('active')
+    })
+    test('/memories/search: a session is its own employee, whatever employee it names', async () => {
+        const w = await world()
+        w.add('Ben 的客户账号在表格第三列', { employee: 'ben' })
+        w.add('大家都用竖版出图', {})
+        const named = ((await (await w.web.request(`/api/memories/search?q=${encodeURIComponent('客户账号 竖版')}&sessionId=s-a&employee=ben`)).json()) as { hits: { text: string }[] }).hits.map((h) => h.text)
+        expect(named).toEqual(['大家都用竖版出图'])
+        const asBen = ((await (await w.web.request(`/api/memories/search?q=${encodeURIComponent('客户账号')}&sessionId=s-ben`)).json()) as { hits: { text: string }[] }).hits.map((h) => h.text)
+        expect(asBen).toEqual(['Ben 的客户账号在表格第三列'])
+    })
+})

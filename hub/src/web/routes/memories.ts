@@ -172,14 +172,15 @@ export function createMemoriesRoutes(getSyncEngine: () => SyncEngine | null, v2?
         const { q, limit, level, status, project, tag, sessionId, employee } = parsed.data
         const namespace = c.get('namespace')
         // Employee scoping: a session sees shared plus its own employee's memories; a session of no employee sees
-        // shared only. Without a sessionId (the web page) there is no fence unless the employee filter asks for one.
+        // shared only. Its employee is the one the hub knows for that session: an `employee` the caller adds is not
+        // believed (12-25: employee=<colleague> read the colleague's own). Without a sessionId (the web page, the user)
+        // there is no fence unless the employee filter asks for one.
         let employeeId: string | null | undefined
-        if (employee) employeeId = employee === 'shared' ? null : employee
-        else if (sessionId) {
+        if (sessionId) {
             const metadata = engine.getSessionByNamespace(sessionId, namespace)?.metadata as { employeeId?: unknown } | null | undefined
             employeeId = typeof metadata?.employeeId === 'string' && metadata.employeeId ? metadata.employeeId : null
-        }
-        if (v2 && sessionId && !employee) {
+        } else if (employee) employeeId = employee === 'shared' ? null : employee
+        if (v2 && sessionId) {
             // Agents name a tag of their own; only a registered topic filters, any other word helps the search.
             const topic = !!tag && v2.kernel.db.query("SELECT 1 FROM facet_values WHERE facet_key = 'topic' AND lower(value) = ? AND status = 'active'").get(tag) !== null
             const res = await agentMemory(v2, namespace, { id: sessionId, employeeId: employeeId ?? null }, { tool: 'memory_search', input: { query: topic || !tag ? q : `${q} ${tag}`, limit: limit ?? 8, ...(topic ? { facet: `topic:${tag}` } : {}) } })

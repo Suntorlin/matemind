@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { API_V2_BASE, BACKGROUND_MARK, V2_ROUTES, type V2RouteName } from '@matemind/protocol/v2'
-import { askTitle, cleanTitle, createHubSource, domainName, goneWords, minuteOf, isMachineTitle, lineTitle, lineStatusLine, refusalWords, residentMeta, toTurns, untitledLine, unwrapEnvelope, waited, when, wholeRole } from './hub'
+import { askTitle, cleanTitle, createHubSource, domainName, goneWords, minuteOf, saidWords, isMachineTitle, lineTitle, lineStatusLine, refusalWords, residentMeta, toTurns, untitledLine, unwrapEnvelope, waited, when, wholeRole } from './hub'
 import { draftFromSentence } from './draft'
 import { goneStaff } from './gone'
 
@@ -118,6 +118,16 @@ describe('hub source', () => {
             expect(await createHubSource(link).markAsks([G.id, 'b'], { op: 'close' })).toEqual({ gone: [{ id: G.id, why: goneWords(G, '小设') }], decided: [] })
             hub(404, { ok: false, code: 'not_found', message: '报告更新过，里面没有这道题了，你的选择没记下。', gone: G })
             await expect(createHubSource(link).answerAsk(G.id, { optionId: 'a' })).rejects.toMatchObject({ code: 'not_found', message: `${goneWords(G, '小设')}，你的选择没记下` })
+        })
+        it('what became of questions on a page, and what the user said to the same one elsewhere', async () => {
+            const said = { reportId: 'R0', title: '毛绒风格', answer: '奶油米', picked: true, at }
+            hub(200, { items: [{ id: 'a', state: 'answered', answer: '甲' }, { id: G.id, state: 'gone', gone: { ...G, said } }] })
+            expect(await createHubSource(link).askStates(['a', G.id])).toEqual([{ id: 'a', state: 'answered', answer: '甲' }, { id: G.id, state: 'gone', lost: { why: goneWords(G, '小设'), said: saidWords(said) } }])
+            expect(saidWords(said)).toMatch(/^你 (12-25 )?18:57 在《毛绒风格》里选了「奶油米」$/)
+            expect(saidWords({ ...said, picked: false })).toContain('里说了「奶油米」')
+            // An older hub has no such address: the page leaves the questions as they are.
+            vi.stubGlobal('fetch', vi.fn(async () => new Response('Not found', { status: 404 })))
+            expect(await createHubSource(link).askStates(['a'])).toEqual([])
         })
         it('an older hub refuses it: still nothing to do, so no failure. A server error stays one', async () => {
             hub(404, { ok: false, code: 'not_found', message: '这个问题改过了，或者已经不在了。', next: '刷新后再看。' })

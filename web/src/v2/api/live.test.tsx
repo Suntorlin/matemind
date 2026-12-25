@@ -20,6 +20,16 @@ class FakeES {
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); FakeES.all = [] })
 
 describe('V2Live', () => {
+    it('a report that changed: its text and its questions are read again', async () => {
+        vi.useFakeTimers()
+        vi.stubGlobal('EventSource', FakeES)
+        const qc = new QueryClient(), spy = vi.spyOn(qc, 'invalidateQueries')
+        render(<QueryClientProvider client={qc}><SourceContext.Provider value={{ kind: 'hub', ready: Promise.resolve('hub') } as unknown as DataSource}><V2Live url={(p) => `http://hub${p}`} token="t" /></SourceContext.Provider></QueryClientProvider>)
+        await vi.advanceTimersByTimeAsync(0)
+        FakeES.all[0].onmessage?.({ data: JSON.stringify({ type: 'report', reportId: 'R1' }) } as MessageEvent)
+        await vi.advanceTimersByTimeAsync(300)
+        expect(spy.mock.calls.map((c) => (c[0]!.queryKey as string[])[1])).toEqual(expect.arrayContaining(['report', 'asks', 'asksOfItem']))
+    })
     it('opens a new stream after the hub answers 502 (EventSource gives up by itself)', async () => {
         vi.useFakeTimers()
         vi.stubGlobal('EventSource', FakeES)

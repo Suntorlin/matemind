@@ -108,7 +108,9 @@
 /* Drawn at 36, but the finger gets 44. */
 .m-ask__tools .m-iconbtn { position: relative; width: 36px; height: 36px; color: var(--fg-secondary); } .m-ask__tools .m-iconbtn::after { content: ""; position: absolute; inset: -4px; } .m-ask__tools svg { width: 18px; height: 18px; }
 .m-lock { display: inline-grid; place-items: center; width: 36px; height: 36px; color: var(--fg-secondary); }
-.m-ask > .m-note { margin-top: -4px; }
+.m-ask > .m-note { margin-top: -4px; } .m-ask > .m-ask__hint { color: var(--fg-primary); }
+/* A question that left its report: the way on, and the way to say it all the same. */
+.m-lost { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .m-ask > .m-link { min-height: 32px; font-size: 13px; }
 /* Options that fit share a line; a long one takes its own. */
 .m-opts { display: flex; flex-wrap: wrap; gap: 8px; }

@@ -29,6 +29,7 @@ export function createDeskModule(portsOf: DeskPortsFactory, options: DeskOptions
             const ports = portsOf(kernel)
             const asks = new Asks(kernel, ports)
             wiring.router.handle('askList', async () => ({ items: asks.list(), later: asks.later() }))
+            wiring.router.handle('askStates', async ({ query }) => ({ items: asks.states([...new Set(query.ids.split(',').filter(Boolean))].slice(0, 200)) }))
             wiring.router.handle('messageTakeBack', async ({ params, body }) => {
                 const id = params.id ?? ''
                 // An answer is taken back where it was given: only there its question opens again.

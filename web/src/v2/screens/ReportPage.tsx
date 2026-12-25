@@ -1,11 +1,13 @@
 import { inTwo } from '@/i18n/runtime'
-import { useMemo } from 'react'
+import { useMemo, useRef } from 'react'
 import { useIsHandbook, useKeepHandbook } from '@/hooks/queries/useGallery'
 import { useAsks, useAsksOfItem, useDispatch, useReopenAsk, useReply, useReport } from '../api/hooks'
 import type { Ask as AskItem, ItemAsk } from '../api/desk'
 import type { Attachment, Report } from '../api/model'
 import { Ask, Dock, Fail, IconBack, IconButton, P, Page, Slot, TextButton, Work, NoteAsk, jumpTo, parseReport, refsFor, toast, useBack, useEmployeeMap, useGo, useNoteSets, useOptionalApi, saysNo, why } from '../kit'
+import { saidWords } from '../api/hub'
 import { HeldNote } from './heldNote'
+import { LostQuestion, useLost } from './lostAsk'
 import { Advice, LockMark, answerWords, online, useAnswers } from './answering'
 import { ReportArticle, askDecision, leaveReport } from './reading'
 
@@ -13,14 +15,16 @@ import { ReportArticle, askDecision, leaveReport } from './reading'
 export function ReportPage(props: { id: string }) {
     const api = useOptionalApi()
     useKeepHandbook(api, props.id, useIsHandbook(api, props.id))
-    const q = useReport(props.id), back = useBack(P.home), go = useGo(), asks = useAsks(), answers = useAnswers()
+    const q = useReport(props.id), back = useBack(P.home), go = useGo(), asks = useAsks(), late = useRef<ReturnType<typeof useLost>['late']>(() => undefined), answers = useAnswers((...x) => late.current(...x))
     const r = q.data, all = useAsksOfItem('-', r ? [r.id] : []).data ?? [], now = (asks.data ?? []).filter((a) => a.reportId && (a.reportId === props.id || a.reportId === r?.id))
     // Also what the list of open ones does not have: questions of a report of the old system, and what was answered before.
     const more = r ? all.filter((a) => !now.some((x) => x.id === a.id)) : [], open = answers.arrange([...now, ...more.filter((a) => a.answer === null)])
     const before = more.filter((a) => a.answer !== null && !answers.settled.has(a.id)), unsaid = open.filter((a) => !answers.settled.has(a.id))
+    const lost = useLost(answers.shown().filter((a) => !answers.settled.has(a.id)), asks.data ? [...now, ...all] : undefined)
+    late.current = lost.late
     return (
         <Page nav="items" title={r?.title ?? '报告'} detail fixed>
-            <Work fold={{ key: props.id, n: unsaid.length, first: unsaid[0]?.question ?? '' }} side={r && open.length + before.length ? <Side report={r} asks={open} before={before} native={now} answers={answers} /> : undefined} dock={r ? <Say report={r} /> : undefined}>
+            <Work fold={{ key: props.id, n: unsaid.length + lost.list.length, first: unsaid[0]?.question ?? lost.list[0]?.ask.question ?? '' }} side={r && open.length + before.length + lost.list.length ? <Side report={r} lost={lost} asks={open} before={before} native={now} answers={answers} /> : undefined} dock={r ? <Say report={r} /> : undefined}>
                 <ReportArticle id={props.id} noNotes={r && nobody(r)} beside={open.map((a) => a.question)} back={<IconButton label="返回" onClick={back}><IconBack /></IconButton>}
                     on={r?.itemId ? <TextButton label="看它所属的事项" onClick={() => { leaveReport(r.id); go(P.item(r.itemId!, r.id)) }}>事项 ›</TextButton> : null} />
             </Work>
@@ -28,7 +32,7 @@ export function ReportPage(props: { id: string }) {
     )
 }
 
-function Side(props: { report: Report; asks: AskItem[]; /** Answered on another day. */ before: ItemAsk[]; /** The ones that really wait: only these are taken by 全部按推荐. */ native: AskItem[]; answers: ReturnType<typeof useAnswers> }) {
+function Side(props: { report: Report; lost: ReturnType<typeof useLost>; asks: AskItem[]; /** Answered on another day. */ before: ItemAsk[]; /** The ones that really wait: only these are taken by 全部按推荐. */ native: AskItem[]; answers: ReturnType<typeof useAnswers> }) {
     const reopen = useReopenAsk()
     const { settled, pick, say, undo, drop, advise, busy, errors } = props.answers
     const parsed = useMemo(() => (props.report.page ? null : parseReport(props.report.markdown ?? props.report.body)), [props.report])
@@ -38,10 +42,11 @@ function Side(props: { report: Report; asks: AskItem[]; /** Answered on another 
             <Advice open={waiting} onTake={() => advise(waiting)} busy={busy} />
             <HeldNote line={props.report.itemId} />
             {open.length > waiting.length ? <p className="m-note">旧系统迁来的报告，有的你可能已经定过</p> : null}
+            {props.lost.list.map((l) => <Slot key={l.ask.id} here={false} turn={0}><LostQuestion lost={l} line={props.report.itemId} on="收起" quiet onClose={() => props.lost.close(l.ask.id)} onTold={() => props.lost.close(l.ask.id)} /></Slot>)}
             {props.asks.map((a) => {
                 const said = settled.get(a.id)?.said
                 const refs = parsed && !said ? refsFor(parsed, `${a.question} ${a.why ?? ''} ${a.options.map((o) => o.label).join(' ')}`) : []
-                return <Slot key={a.id} here={false} turn={0}><Ask decision={{ ...askDecision(a), answer: said }} why={said ? undefined : a.why ?? undefined} refs={refs.map((x) => ({ label: x.label, onJump: () => jumpTo(x.id) }))} quiet={a !== open[0]} onPick={(o) => pick(a, o)} own={said ? undefined : { draft: `own:${a.id}`, onSay: (t) => say(a, t) }} busy={busy} tools={nobody(props.report) ? a.lock ? <LockMark ask={a} /> : null : <>{a.lock ? <LockMark ask={a} /> : null}<NoteAsk report={props.report.id} question={a.question} /></>} foot={said ? <TextButton onClick={() => undo(a)}>撤回</TextButton> : <TextButton disabled={busy} onClick={() => drop(a)}>不用定了</TextButton>} />{!said && errors.has(a.id) ? <Fail what="没定成" error={errors.get(a.id)!.error} onRetry={saysNo(errors.get(a.id)!.error) ? undefined : errors.get(a.id)!.again} /> : null}</Slot>
+                return <Slot key={a.id} here={false} turn={0}><Ask decision={{ ...askDecision(a), answer: said }} hint={!said && a.said ? saidWords(a.said) : undefined} why={said ? undefined : a.why ?? undefined} refs={refs.map((x) => ({ label: x.label, onJump: () => jumpTo(x.id) }))} quiet={a !== open[0]} onPick={(o) => pick(a, o)} own={said ? undefined : { draft: `own:${a.id}`, onSay: (t) => say(a, t) }} busy={busy} tools={nobody(props.report) ? a.lock ? <LockMark ask={a} /> : null : <>{a.lock ? <LockMark ask={a} /> : null}<NoteAsk report={props.report.id} question={a.question} /></>} foot={said ? <TextButton onClick={() => undo(a)}>撤回</TextButton> : <TextButton disabled={busy} onClick={() => drop(a)}>不用定了</TextButton>} />{!said && errors.has(a.id) ? <Fail what="没定成" error={errors.get(a.id)!.error} onRetry={saysNo(errors.get(a.id)!.error) ? undefined : errors.get(a.id)!.again} /> : null}</Slot>
             })}
             {props.before.map((a) => <Slot key={a.id} here={false} turn={0}><Ask decision={{ ...askDecision(a), answer: answerWords({ answer: a.answer!, options: a.options }) }} onPick={() => undefined} foot={<TextButton onClick={() => { reopen.mutateAsync([a.id]).then(() => toast('撤回了'), (e: unknown) => toast(`没撤回：${why(e)}`)) }}>撤回</TextButton>} /></Slot>)}
         </>

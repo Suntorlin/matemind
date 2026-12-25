@@ -30,7 +30,7 @@ import type {
     ScheduleWas,
     SettingsData,
 } from './model'
-import type { DeskSource } from './desk'
+import type { DeskSource, Lost } from './desk'
 
 /**
  * Everything the v2 pages read and write. Two implementations:
@@ -140,7 +140,7 @@ export interface DataSource extends DeskSource {
 }
 
 export class SourceError extends Error {
-    constructor(message: string, readonly code: string = 'unavailable') {
+    constructor(message: string, readonly code: string = 'unavailable', /** not_found of a question: what became of it. */ readonly lost?: Lost) {
         super(message)
     }
 }

@@ -397,7 +397,19 @@ describe('收件箱', () => {
         expect(status()).not.toHaveTextContent(/撤回|再试/)
         calm()
         fireEvent.click(screen.getByRole('button', { name: /用 B/ }))
-        await waitFor(() => expect(status()).toHaveTextContent(`「冬季橱窗用哪张海报？」没定成：${why}，你的选择没记下`))
+        await waitFor(() => expect(document.querySelector('.m-now')).toHaveAttribute('class', 'm-now'))
+        expect(screen.queryByText(/重试|再试/)).toBeNull()
+    })
+    it('answered on the list, and gone: the choice stays above the list, and one press tells the employee', async () => {
+        const all = await createMockSource({ latency: 0 }).asks(), box = { now: all }, reply = vi.fn(async () => {})
+        renderAt('/', { reply, asks: async () => box.now, answerAsk: async () => { box.now = all.slice(1); throw new SourceError('x', 'not_found', { why: '小设 18:57 更新了报告，里面没有这道题了' }) } })
+        const pick = await screen.findByRole('button', { name: /用 B/ })
+        calm(); fireEvent.click(pick)
+        const at = await screen.findByRole('region', { name: '冬季橱窗用哪张海报？' })
+        expect(at).toHaveTextContent('小设 18:57 更新了报告，里面没有这道题了。你刚选的「用 B」没记下')
+        fireEvent.click(within(at).getByRole('button', { name: /^告诉.+我选这个$/ }))
+        await waitFor(() => expect(reply).toHaveBeenCalledExactlyOnceWith('i-x', '《冬季橱窗的 3 张海报，推荐 B》「冬季橱窗用哪张海报？」我选「用 B」', [], expect.any(String)))
+        await waitFor(() => expect(screen.queryByRole('region', { name: '冬季橱窗用哪张海报？' })).toBeNull())
     })
 
     it('says that a newer report asks something alike, and that older ones went into it', async () => {

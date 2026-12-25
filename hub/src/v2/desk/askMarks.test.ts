@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { ApiErrorSchema, DESK_ROUTES } from '@matemind/protocol/v2'
-import { askedAgain } from './older'
+import { askedAgain, sameAsked } from './older'
 import { DECIDE, deskApp } from './testkit'
 
 const DIRECTION = ['固定规则：《纸船醒了》3 部（羊 / 鱼 / 喜鹊）', '固定人物：同一对母女的三个夏天', '固定主题：“今年去不去海边”，三家人三种结局']
@@ -125,6 +125,56 @@ describe('a question its employee took out of the report', () => {
         expect([res.status, res.body]).toEqual([404, { ok: false, code: 'not_found', message: '报告更新过，里面没有这道题了，你的选择没记下。', gone: { id: t.second, ...t.fact, updatedAt: t.clock.now() } }])
         expect(ApiErrorSchema.safeParse(res.body).success).toBe(true)
         for (const path of ['reopen', 'mute']) expect((await t.http('POST', `/asks/${encodeURIComponent(t.second)}/${path}`, { requestId: t.rid() })).body.message).toStartWith('报告更新过，里面没有这道题了，')
+    })
+})
+
+describe('the same question in two reports of one item', () => {
+    const COLOR = '麻薯用哪个颜色？'
+    async function pair() {
+        const t = await desk()
+        t.report('A', '毛绒风格', DECIDE(COLOR, '奶油米：最像麻薯', '薄荷绿', '雾蓝'), { sessionId: t.item.sessionId })
+        t.clock.advance(1000)
+        t.report('B', '重做一版', [DECIDE('这个质感可以吗？', '可以', '再改'), DECIDE(COLOR, '奶油：背景要调深', '保持灰白')].join('\n'), { sessionId: t.item.sessionId })
+        const all = (await t.list()).items, a = all.find((x) => x.reportId === 'A'), b = all.find((x) => x.reportId === 'B' && x.question === COLOR)
+        const answer = (id: string, body: object) => t.http('POST', `/asks/${encodeURIComponent(id)}/answer`, { ...body, requestId: t.rid() })
+        t.clock.advance(1000)
+        return { ...t, a, b, answer, state: async (...ids: string[]) => (await t.http('GET', `/asks/state?ids=${encodeURIComponent(ids.join())}`)).body.items }
+    }
+    test('answered in one: the other stays open and says what was picked, or said; 撤回 takes the hint away', async () => {
+        const t = await pair(), of = async () => (await t.list()).items.find((x) => x.id === t.b.id)
+        expect((await of()).said).toBeUndefined()
+        await t.answer(t.a.id, { optionId: t.a.options[0].id })
+        expect(await of()).toMatchObject({ id: t.b.id, said: { reportId: 'A', title: '毛绒风格', answer: '奶油米：最像麻薯', picked: true, at: t.clock.now() } })
+        expect(DESK_ROUTES.askList.response.safeParse(await t.list()).success).toBe(true)
+        expect((await t.answer(t.b.id, { optionId: t.b.options[1].id })).status).toBe(200) // another choice is free
+        await t.http('POST', `/asks/${encodeURIComponent(t.b.id)}/reopen`, { requestId: t.rid() })
+        await t.http('POST', `/asks/${encodeURIComponent(t.a.id)}/reopen`, { requestId: t.rid() })
+        expect((await of()).said).toBeUndefined()
+        await t.answer(t.a.id, { note: '都行' })
+        expect((await of()).said).toMatchObject({ answer: '都行', picked: false })
+    })
+    test('taken out of the report: the hub still knows what the user said to it elsewhere, and what became of every question', async () => {
+        const t = await pair(), first = (await t.list()).items.find((x) => x.reportId === 'B' && x.id !== t.b.id).id
+        await t.answer(t.a.id, { optionId: t.a.options[0].id })
+        await t.mark('later', [first], { until: t.clock.now() + 60_000 })
+        expect(await t.state(t.a.id, t.b.id, first)).toEqual([{ id: t.a.id, state: 'answered', answer: '奶油米：最像麻薯' }, { id: t.b.id, state: 'open' }, { id: first, state: 'later' }])
+        await t.mark('close', [first])
+        t.clock.advance(5000)
+        t.db.query("UPDATE reports SET markdown = ?, updated_at = ? WHERE id = 'B'").run(DECIDE('这个质感可以吗？', '可以', '再改'), t.clock.now())
+        const [gone, closed] = await t.state(t.b.id, first)
+        expect(gone).toMatchObject({ state: 'gone', gone: { reportId: 'B', employeeId: 'emp1', updatedAt: t.clock.now(), said: { title: '毛绒风格', answer: '奶油米：最像麻薯' } } })
+        expect(closed).toEqual({ id: first, state: 'closed' })
+        expect(DESK_ROUTES.askStates.response.safeParse({ items: [gone, closed] }).success).toBe(true)
+        expect((await t.answer(t.b.id, { note: '灰白' })).body.gone.said.answer).toBe('奶油米：最像麻薯')
+    })
+    test('another item, another number and a short question about something else do not count', async () => {
+        const t = await pair(), two = await t.employee('emp2')
+        t.report('C', '别人的', DECIDE(COLOR, '奶油米：最像麻薯', '雾蓝'), { sessionId: two.session.id })
+        await t.answer(t.a.id, { optionId: t.a.options[0].id })
+        expect((await t.list()).items.find((x) => x.reportId === 'C').said).toBeUndefined()
+        const same = (a: string, b: string, x = ['甲'], y = ['乙']) => sameAsked({ question: a, options: x }, { question: b, options: () => y })
+        expect([same('广告先投 100 美元吗？', '广告先投 200 美元吗？'), same('怎么定？', '怎么定？'), same('首页标题用哪句？', '首页按钮放哪里？')]).toEqual([false, false, false])
+        expect([same('怎么定？', '怎么定？', ['用第一句', '用第二句'], ['用第一句', '都不用']), same('首页标题用哪句？', '首页标题用哪句')]).toEqual([true, true])
     })
 })
 

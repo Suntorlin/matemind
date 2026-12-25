@@ -1,6 +1,6 @@
 import { fromHub, hubInEnglish, inTwo, tell } from '@/i18n/runtime'
 import type { Work } from './steps'
-import { API_V2_BASE, V2_ROUTES, cannotRun, modelName, type GoneAsk, type V2Body, type V2Response, type V2RouteName } from '@matemind/protocol/v2'
+import { API_V2_BASE, V2_ROUTES, cannotRun, modelName, type GoneAsk, type SaidBefore, type V2Body, type V2Response, type V2RouteName } from '@matemind/protocol/v2'
 import type {
     AgentState,
     Attachment,
@@ -38,7 +38,7 @@ import { goneStaff } from './gone'
 import { TEXTURES_ORDER, counted, isSystemIssue, isUnstarted, pauseLine, pauseText } from './model'
 import { SourceError, noSuch, tooLong, type DataSource } from './source'
 import { cutBackground, withGroups } from './together'
-import type { ItemGroup } from './desk'
+import type { ItemGroup, Lost } from './desk'
 import { draftFromSentence } from './draft'
 import { localZone, momentWords, nextWords, scheduleWhen, ONCE } from './scheduleTime'
 import { EVENT_LABEL, type EventNames } from './events'
@@ -86,6 +86,8 @@ export function goneWords(g: Omit<GoneAsk, 'id'>, who?: string): string {
     if (!g.updatedAt) return '报告里没有这道题'
     return who ? `${who} ${minuteOf(g.updatedAt)} 更新了报告，里面没有这道题了` : `报告 ${minuteOf(g.updatedAt)} 更新过，里面没有这道题了`
 }
+/** What the user answered to the same question in another report. */
+export const saidWords = (s: SaidBefore) => { const at = minuteOf(s.at), title = cleanTitle(s.title), said = s.answer.length > 40 ? `${s.answer.slice(0, 40)}…` : s.answer; return s.picked ? `你 ${at} 在《${title}》里选了「${said}」` : `你 ${at} 在《${title}》里说了「${said}」` }
 /** What that means for what the user just did. */
 const NOT_KEPT: Partial<Record<V2RouteName, string>> = { askAnswer: '你的选择没记下', askMute: '规矩没有立', askReopen: '什么都没有撤' }
 /** The hub answers in English that it does not have it: the thing by its name. The first that fits. */
@@ -827,16 +829,18 @@ export function createHubSource(link: HubLink): DataSource {
         if (!res.ok) {
             // 501 = the hub has the route in the contract but not built yet. Say so; never fill it with demo data.
             let message = res.status === 501 ? 'hub 还没做好这一块（501）' : res.status >= 500 ? `hub 出错了（${res.status}）` : `HTTP ${res.status}`
+            let lost: Lost | undefined
             let code = res.status === 404 ? 'not_found' : res.status === 401 ? 'forbidden' : 'unavailable'
             try {
                 const parsed = (await res.json()) as { message?: string; code?: string; next?: string; gone?: GoneAsk }
                 if (parsed.message && res.status !== 501) message = tell(refusalWords(parsed.message, parsed.next))
                 if (parsed.code) code = parsed.code
                 const thing = THINGS.find(([re]) => re.test(name))?.[1]
-                if (parsed.gone) message = tell([await becameOf(parsed.gone), NOT_KEPT[name]].filter(Boolean).join('，'))
+                if (parsed.gone) lost = await lostWords(parsed.gone)
+                if (lost) message = tell([lost.why, NOT_KEPT[name]].filter(Boolean).join('，'))
                 else if (parsed.code === 'not_found' && thing && !/[一-鿿]/.test(parsed.message ?? '')) message = tell(noSuch(thing))
             } catch { /* not json */ }
-            throw new SourceError(message, code)
+            throw new SourceError(message, code, lost)
         }
         return hubInEnglish((await res.json()) as Resp<N>)
     }
@@ -861,6 +865,8 @@ export function createHubSource(link: HubLink): DataSource {
     const names = () => (namesCache ??= Promise.all([call('employeeList'), domainLabels()]).then(([r]) => new Map([...(r.gone ?? []), ...r.items].map((e) => [e.id, e.name]))).catch(() => { namesCache = null; return new Map() }))
 
     const becameOf = async (g: Omit<GoneAsk, 'id'>) => goneWords(g, g.employeeId && g.updatedAt ? (await names()).get(g.employeeId) : undefined)
+
+    const lostWords = async (g: GoneAsk): Promise<Lost> => ({ why: await becameOf(g), ...(g.said ? { said: saidWords(g.said) } : {}) })
 
     let mainsCache: Promise<Map<string, string>> | null = null
     const overseer = () => call('employeeList').then((r) => r.items.find((e) => e.position === 'overseer')?.id).catch(() => undefined)
@@ -987,6 +993,11 @@ export function createHubSource(link: HubLink): DataSource {
         async asksOfItem(itemId, reports) { return (await call('askOfItem', { params: { lineId: itemId }, query: reports.length ? { reports: reports.join() } : {} })).items },
         async markItems(lineIds, mark) { await call('itemMark', { body: { lineIds, ...mark } }) },
         async answerAsk(id, answer, requestId = rid()) { return call('askAnswer', { params: { id }, body: { ...answer, requestId } }) },
+        async askStates(ids) {
+            try { return await Promise.all((await call('askStates', { query: { ids: ids.join() } })).items.map(async (x) => ({ id: x.id, state: x.state, answer: x.answer, ...(x.gone ? { lost: await lostWords(x.gone) } : {}) }))) }
+            // A hub from before 12-25 cannot say it. Then the page leaves them as they are.
+            catch (e) { if (e instanceof SourceError && e.code === 'not_found') return []; throw e }
+        },
         async asksLater() { return (await call('askList')).later ?? [] },
         async markAsks(ids, mark, requestId = rid()) {
             try {

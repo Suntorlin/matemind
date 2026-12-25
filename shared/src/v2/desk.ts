@@ -5,7 +5,7 @@
  */
 import { z } from 'zod'
 
-import { GoneAskSchema } from './core'
+import { GoneAskSchema, SaidBeforeSchema } from './core'
 import { RunWithSchema } from './line'
 
 /** The user's own words in answer to a decision go to the employee whole: long enough for a plan, not a pasted file. */
@@ -32,9 +32,15 @@ export const AskSchema = z.object({
     maybeOld: z.object({ reportId: z.string(), title: z.string() }).optional(),
     /** Older reports that asked the same. Their question went into this one: whatever happens to it holds for them. */
     older: z.array(z.object({ id: z.string(), reportId: z.string(), title: z.string() })).optional(),
+    /** The user answered the same question in another report of this item. Only said: this one is still open. */
+    said: SaidBeforeSchema.optional(),
     snoozedUntil: z.number().int().optional(), // only in askList.later
 })
 export type Ask = z.infer<typeof AskSchema>
+
+/** Why a question a page still shows is not in askList any more. answer: in words, with answered. gone: with gone. */
+export const AskStateSchema = z.object({ id: z.string(), state: z.enum(['open', 'answered', 'closed', 'later', 'gone']), answer: z.string().optional(), gone: GoneAskSchema.optional() })
+export type AskState = z.infer<typeof AskStateSchema>
 
 /** A question of one item or one report, open or not. Also those of reports that came from the old system, which are not in askList. */
 export const ItemAskSchema = AskSchema.extend({
@@ -165,6 +171,8 @@ export type Overview = z.infer<typeof OverviewSchema>
 
 export const DESK_ROUTES = {
     askList: { method: 'GET', path: '/asks', response: z.object({ items: z.array(AskSchema), /** 先放着: they come back into items by themselves. */ later: z.array(AskSchema).optional() }) },
+    // For a page that still shows questions which left the list: what became of each. ids, comma separated
+    askStates: { method: 'GET', path: '/asks/state', query: z.object({ ids: z.string().min(1).max(20_000) }), response: z.object({ items: z.array(AskStateSchema) }) },
     // The user takes back words no session has read yet. Refused with invalid_transition when one has
     // requestId makes a repeat return the stored result (absent: take-back:<id>)
     messageTakeBack: { method: 'POST', path: '/messages/:id/take-back', body: z.object({ requestId: z.string().min(1).max(200).optional() }).default({}), response: Ok },

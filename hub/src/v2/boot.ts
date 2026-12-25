@@ -26,6 +26,7 @@ import { AttachmentStore } from './lines/attachments'
 import { drillModule } from './drill/module'
 import { createDeskModule } from './desk/module'
 import { deskPorts } from './desk/wiring'
+import { tableExists } from './desk/util'
 
 /** Install order matters only for `provide`: providers before consumers. The drill module goes last. */
 export const V2_MODULES: readonly V2Module[] = [eventsModule, inboxModule, identityModule, memoryModule, linesModule, monitorModule, createDeskModule(deskPorts(() => memoryModule.service)), groupsModule, createPlanModule({ attachmentName: (id) => new AttachmentStore().get(id)?.name ?? null })]
@@ -87,7 +88,7 @@ export async function bootV2(opts: { db: Database; clock?: ClockPort; namespace?
     }
     // SSE (contract SSE_V2_PATH): the events context owns the stream; wired here because it is a raw route.
     router.raw('GET', SSE_V2_PATH, (req) =>
-        v2StreamResponse(kernel.events, () => (opts.db.query('SELECT COALESCE(MAX(id), 0) AS id FROM line_events').get() as { id: number }).id, { signal: req.signal }),
+        v2StreamResponse(kernel.events, () => (opts.db.query('SELECT COALESCE(MAX(id), 0) AS id FROM line_events').get() as { id: number }).id, { signal: req.signal, reports: (since) => (tableExists(kernel, 'reports') ? opts.db.query('SELECT id, updated_at AS at FROM reports WHERE namespace = ? AND updated_at > ? ORDER BY updated_at LIMIT 50').all(kernel.namespace, since) as { id: string; at: number }[] : []) }),
     )
     return {
         kernel,

@@ -79,6 +79,8 @@ export const useSettingsData = () => { const s = useSource(); return useQuery({ 
 /* ------------------------------------------------------------------ desk */
 export const useAsks = () => { const s = useSource(); return useQuery({ queryKey: ['v2', 'asks'], queryFn: () => s.asks(), ...INBOX }) }
 export const useAsksLater = () => { const s = useSource(); return useQuery({ queryKey: ['v2', 'asksLater'], queryFn: () => s.asksLater(), ...INBOX }) }
+/** Not kept: what became of a question can change, and an old answer would settle it wrongly. */
+export const useAskStates = (ids: string[]) => { const s = useSource(); return useQuery({ queryKey: ['v2', 'askStates', ids.join()], queryFn: () => s.askStates(ids), enabled: ids.length > 0, staleTime: 0, gcTime: 0 }) }
 /** Every question of one item and of these reports. No item (a report page): '-'. */
 export const useAsksOfItem = (itemId: string, reports: string[]) => { const s = useSource(); return useQuery({ queryKey: ['v2', 'asksOfItem', itemId, reports.join()], queryFn: () => s.asksOfItem(itemId, reports), placeholderData: (was) => was, ...INBOX }) }
 export const useHandover = () => { const s = useSource(); return useQuery({ queryKey: ['v2', 'handover'], queryFn: () => s.handover(), staleTime: 60_000 }) }

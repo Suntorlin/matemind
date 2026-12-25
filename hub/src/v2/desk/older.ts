@@ -24,6 +24,19 @@ export function alike(a: string, b: string): number {
 /** 先投 100 and 先投 200 read alike and are not the same thing. */
 const numbers = (text: string) => (text.normalize('NFKC').match(/\d+(?:\.\d+)?/g) ?? []).sort().join()
 
+/** Shorter ones (「怎么定？」) fit any subject: there the options must be alike too. */
+const TELLING = 6
+/**
+ * Did the user answer this very question in another report of the same item? Only said beside the question (「你 18:56 在《…》里选了…」),
+ * so the options may differ: 奶油米 there, 奶油 here. The words of the question must be nearly the same, and so must its numbers.
+ */
+export function sameAsked(a: { question: string; options: string[] }, b: { question: string; options: () => string[] }): boolean {
+    if (numbers(a.question) !== numbers(b.question) || alike(a.question, b.question) < 0.85) return false
+    if (Math.min(bare(a.question).length, bare(b.question).length) >= TELLING) return true
+    const other = b.options()
+    return a.options.length > 0 && a.options.reduce((n, x) => n + Math.max(0, ...other.map((y) => alike(x, y))), 0) / a.options.length >= 0.5
+}
+
 type Asked = { question: string; q: DecideQuestion; lineId: string | null }
 
 export function askedAgain(old: Asked, now: Asked): 'same' | 'maybe' | null {

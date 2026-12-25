@@ -663,6 +663,25 @@ describe('user message via outbox memory.ingest message:<id> (AD-21: read-only l
     })
 })
 
+describe('without a model that judges', () => {
+    test('only words that say it holds from now on become a rule; a task and a one-time choice do not', async () => {
+        const db = migratedDb(), memory = createMemoryModule({ apiKey: null }), app = await bootV2({ db, modules: [memory] }), now = Date.now()
+        db.query("INSERT INTO work_lines (id, namespace, kind, root_id, status, created_at, updated_at) VALUES ('ln5', 'default', 'main', 'ln5', 'running', ?, ?)").run(now, now)
+        db.query("INSERT INTO line_specs (line_id, namespace, employee_id, title, coordinates) VALUES ('ln5', 'default', 'matemind', '主线', '{}')").run()
+        const said = ['把这个按钮改成蓝色，然后提交。', 'Draw a winter poster for the shop window', '这个以后再说，先把首页做完。', 'The menu is always open on phones, please fix it', 'Always ask me before you spend money', '以后花钱之前都要先问我。', 'Good work. From now on, put the pictures in the text']
+        const handler = app.kernel.outboxHandlers.get('memory.ingest')
+        for (const [i, text] of said.entries()) {
+            db.query("INSERT INTO line_commands (id, namespace, actor_id, operation, request_id, payload_hash, created_at) VALUES (?, 'default', 'user', 'post', ?, 'h', ?)").run(`oc${i}`, `or${i}`, now)
+            db.query("INSERT INTO line_queue (id, namespace, command_id, work_line_id, destination_line_id, control_line_id, sender_line_id, scope, kind, text, status, created_at, updated_at) VALUES (?, 'default', ?, 'ln5', 'ln5', 'ln5', NULL, 'line', 'message', ?, 'completed', ?, ?)").run(`oq${i}`, `oc${i}`, text, now, now)
+            await handler({ sourceRef: `message:oq${i}`, lineId: 'ln5' }, { id: `oo${i}`, attempt: 1 })
+        }
+        const kept = () => new Set(memory.service!.store.listMatching({ line: null, statuses: ['active', 'candidate'] }).flatMap((e) => e.sourceRefs.filter((r) => r.startsWith('message:'))))
+        expect([...kept()].sort()).toEqual(['message:oq4', 'message:oq5', 'message:oq6'])
+        await memory.service!.recordDecision({ question: '冬季橱窗用哪张海报', options: ['用 A', '用 B'], choice: '用 B', decidedBy: 'user', coordinates: { user: 'default' } })
+        expect(memory.service!.store.listMatching({ line: null, statuses: ['active', 'candidate'] }).some((e) => e.origin === 'decision')).toBe(false)
+    })
+})
+
 describe('user message via the user_message event', () => {
     test('the event alone brings a lasting rule in', async () => {
         const db = migratedDb()

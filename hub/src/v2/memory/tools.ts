@@ -82,6 +82,12 @@ export function summarize(outcomes: MemoryWriteOutcome[]): { action: string; id:
     }
 }
 
+/**
+ * Words that say a thing holds from now on. Without a model nothing else makes a rule of what the user says or picks:
+ * a plain task (「把按钮改成蓝色」) must not become one.
+ */
+const FROM_NOW_ON = /以后(?!再说|再看|再做|再弄|有机会)|今后|从现在起|永远|每次都|一律|\bfrom now on\b|(?:^|[.!?;\n]\s*)(?:please )?(?:always|never)\b/i
+
 /** No paid API: keep what is not obviously a secret, no merges, no contradictions, scope = the line's. */
 export function offlineJudge(): JudgePort {
     return {
@@ -89,7 +95,8 @@ export function offlineJudge(): JudgePort {
             return questions.map((question) => {
                 if (question.type !== 'yes_no') return { id: question.id, probabilities: {} as Record<string, number> }
                 if (question.id === 'secret') return { id: question.id, probabilities: { yes: SECRET_PATTERN.test(question.candidate) ? 1 : 0 } }
-                if (question.id === 'keep' || question.id === 'lasting') return { id: question.id, probabilities: { yes: 0.7 } }
+                if (question.id === 'lasting') return { id: question.id, probabilities: { yes: FROM_NOW_ON.test(question.candidate) ? 0.9 : 0 } }
+                if (question.id === 'keep') return { id: question.id, probabilities: { yes: 0.7 } }
                 return { id: question.id, probabilities: { yes: 0 } }
             })
         }

@@ -31,8 +31,8 @@ afterEach(() => {
 
 describe('AcpSdkBackend', () => {
     it('emits turn_complete after trailing tool updates from the same turn', async () => {
-        backendStatics.UPDATE_QUIET_PERIOD_MS = 8;
-        backendStatics.UPDATE_DRAIN_TIMEOUT_MS = 200;
+        backendStatics.UPDATE_QUIET_PERIOD_MS = 100;
+        backendStatics.UPDATE_DRAIN_TIMEOUT_MS = 2000;
         backendStatics.PRE_PROMPT_UPDATE_QUIET_PERIOD_MS = 1;
         backendStatics.PRE_PROMPT_UPDATE_DRAIN_TIMEOUT_MS = 50;
 

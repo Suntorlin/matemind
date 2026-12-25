@@ -55,6 +55,20 @@ describe('受管理 Claude 会话中止后的恢复', () => {
         expect(restarted.nextMessage).toHaveBeenCalledOnce();
     });
 
+    it('休眠后唤醒：等第一条消息来了才接上原对话，不注入继续指令，也不提前启动', async () => {
+        process.env.MATEMIND_CLAUDE_ACCOUNT_RESUME_IDLE = 'message';
+        const managed = new ManagedClaudeRemote(config, vi.fn(async () => {}));
+        const woken = options(null);
+        woken.claudeArgs = ['--resume', '0aa14da2-6cf5-4f43-8f0c-3e5b8f6f0a11'];
+        woken.nextMessage = vi.fn(async () => ({ message: '接着做', mode: { permissionMode: 'default' as const, appendSystemPrompt: '你是测试员' } }));
+        vi.mocked(claudeRemote).mockImplementationOnce(async (opts) => {
+            expect(opts.startWithoutMessage).toBe(false);
+            expect(await opts.nextMessage()).toMatchObject({ message: '接着做', mode: { appendSystemPrompt: '你是测试员' } });
+        });
+        await managed.run(woken, () => false);
+        expect(woken.nextMessage).toHaveBeenCalledOnce();
+    });
+
     it('新建会话获得历史 ID 后，中止重启也不能注入继续指令', async () => {
         const managed = new ManagedClaudeRemote(config, vi.fn(async () => {}));
         const first = options(null);

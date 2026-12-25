@@ -248,6 +248,7 @@ async function main() {
         connectLinesToV1(v2App.kernel, {
             // Claude sessions only on the machine's account pool (never the machine's default login).
             spawnSession: (machineId, directory, agent, model, effort, account) => engine.spawnPooledSession(machineId, directory, agent, model, account ?? null, effort) as never,
+            resumeSession: (from, machineId, directory, model, effort, account) => engine.resumePooledSession(from, machineId, directory, model, effort, account ?? null),
             sendMessage: (sessionId, payload, trusted) => engine.sendMessage(sessionId, payload as never, trusted) as never,
             roundRpc: (sessionId, method, params) => engine.roundRpc(sessionId, method, params),
             archiveSession: (sessionId) => engine.archiveSession(sessionId),
@@ -266,6 +267,7 @@ async function main() {
             v2MachineAgents: () => engine.v2MachineAgents(),
             v2MachineOnline: (machineId) => engine.getOnlineMachinesByNamespace('default').some((m) => m.id === machineId),
             runnerSessions: (machineId) => engine.v2RunnerSessions(machineId),
+            sleep: engine.v2Sleep(),
             setRunnerBackSink: (sink) => engine.setRunnerBackSink(sink),
             isGroupMember: (groupId, sessionId) => engine.isGroupMember(groupId, sessionId),
             setGroupMentionRouter: (router) => engine.setGroupMentionRouter(router),

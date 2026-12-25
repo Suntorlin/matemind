@@ -2,6 +2,7 @@
  * HTTP routes owned by the lines context (V2_ROUTES): compose, items, lineUpdate, conversation,
  * schedules. The caller of these routes is the user (auth is applied by the hub mount).
  */
+import { isAsleep } from './sleep'
 import { workOf } from './steps'
 import { modelList } from './models'
 import type { Actor } from '@matemind/protocol/v2'
@@ -44,6 +45,7 @@ export function registerLineRoutes(kernel: V2Kernel, rt: LinesRuntime, schedules
             activeChildCount: kids.a ?? 0,
             lastDelivery: last ? deliveryView(last) : null,
             busy: s.store.busyUnder(l.id),
+            asleep: isAsleep(db, l.id),
             conclusion: conclusionOf(db, l.id)?.text ?? null,
             lastActivityAt: Math.max(l.updated_at, activity ?? 0, last?.created_at ?? 0),
             legacyRef: spec?.legacy_ref ?? null,

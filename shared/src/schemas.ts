@@ -119,6 +119,11 @@ export const MachineLoadSchema = z.object({
     memGb: z.number().nonnegative(),
     /** Share of memory still available, 0-100. Absent where the platform does not tell. */
     memFreePct: z.number().min(0).max(100).optional(),
+    /**
+     * The runner has a memory limit of its own (Linux cgroup). usedMb leaves out file cache that is given back on demand;
+     * limitMb is where the system starts to slow it down; stallPct = share of the last minute in which everything stood still for memory.
+     */
+    room: z.object({ usedMb: z.number().nonnegative(), limitMb: z.number().positive(), stallPct: z.number().min(0).max(100).optional() }).optional(),
     /** Average number of processes that want a core, over the last minute. */
     load1: z.number().nonnegative(),
     /** Absent on a machine without a battery. */

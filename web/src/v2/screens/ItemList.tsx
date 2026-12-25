@@ -4,7 +4,7 @@ import { useMinuteClock } from '@/hooks/useMinuteClock'
 import { useDiscardNote, useItems, useNote, useSource } from '../api/hooks'
 import type { Employee, Item } from '../api/model'
 import type { DataSource } from '../api/source'
-import { AddLine, Button, Empty, FEW, Fail, Few, IconButton, IconPlus, IconX, ListRow, Load, P, Pick, SearchBox, Shelf, TextButton, WorkList, toast, useEmployeeMap, useStaffChoices, why } from '../kit'
+import { AddLine, Button, Empty, FEW, Fail, Few, IconButton, IconPlus, IconX, ListRow, Load, P, Pick, SearchBox, Shelf, TextButton, WorkList, toast, useEmployeeMap, useStaffChoices, orAgain, why } from '../kit'
 import { backAt, flat, isBusy, isHanded, isSnoozed, useItemActions, useRowMenu } from './itemActions'
 import { Bunched, bunched, hitsOf, partOf, shelfOf, type ShelfName } from './Bunch'
 
@@ -30,7 +30,7 @@ export function NewNote(props: { onLeave: () => void }) {
     const note = useNote(), drop = useDiscardNote()
     const add = async (text: string) => {
         const it = await note.mutateAsync([text])
-        const undo = () => { drop.mutateAsync([it.id]).then(() => toast('撤回了'), (e) => toast(`没撤回：${why(e)}`, { label: '再试', run: undo })) }
+        const undo = () => { drop.mutateAsync([it.id]).then(() => toast('撤回了'), (e) => toast(`没撤回：${why(e)}`, ...orAgain(e, '再试', undo))) }
         toast('记下了，先不开工', { label: '撤回', run: undo })
     }
     return <AddLine placeholder="记一件新的，先不开工" action="记下" onAdd={add} onLeave={props.onLeave} />

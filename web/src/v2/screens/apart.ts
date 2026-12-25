@@ -1,7 +1,7 @@
 import { useRef } from 'react'
 import { useDispatch, useStopWork, useTakeBackMessage } from '../api/hooks'
 import type { Attachment } from '../api/model'
-import { P, plain, toast, useEmployeeMap, useGo, why } from '../kit'
+import { P, plain, toast, useEmployeeMap, useGo, orAgain, why } from '../kit'
 
 /** An employee has read the words already, so they cannot be taken back. */
 export const isRead = (e: unknown) => (e as { code?: string } | null)?.code === 'invalid_transition'
@@ -27,12 +27,12 @@ export function useApart() {
     const { out, told } = useDisown(), give = useDispatch(), go = useGo(), now = useEmployeeMap(), people = useRef(now)
     people.current = now // the list may arrive while this is on its way
     const run = async (m: { id: string; waiting?: boolean; text: string; files?: { name: string; url?: string }[] }, at: { lineId: string; employeeId: string }): Promise<boolean> => {
-        const who = () => people.current.get(at.employeeId)?.name ?? '他', again = { label: '再试', run: () => void run(m, at) }
+        const who = () => people.current.get(at.employeeId)?.name ?? '他', again = (e: unknown) => orAgain(e, '再试', () => void run(m, at))
         let how: 'back' | 'read' = 'read'
-        try { if (m.waiting) how = await out(m.id) } catch (e) { toast(`没另开：${why(e)}`, again); return false }
+        try { if (m.waiting) how = await out(m.id) } catch (e) { toast(`没另开：${why(e)}`, ...again(e)); return false }
         let id: string
         try { id = (await give.mutateAsync([{ text: m.text, employeeId: at.employeeId, attachments: filesOf(m.files) }])).itemId }
-        catch (e) { toast(`没另开：${why(e)}`, { label: '再试', run: () => void run({ ...m, waiting: how === 'read' ? m.waiting : false }, at) }); return false }
+        catch (e) { toast(`没另开：${why(e)}`, ...orAgain(e, '再试', () => void run({ ...m, waiting: how === 'read' ? m.waiting : false }, at))); return false }
         const see = { label: '去看', run: () => go(P.item(id)) }
         if (how === 'back') { toast(`另开了一件，还是给${who()}`, see); return true }
         try { await told(at.lineId, at.employeeId, m.text); toast(`另开了一件，还是给${who()}。也告诉他了，那句不算这件的`, see) }

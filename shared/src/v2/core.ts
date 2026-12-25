@@ -69,7 +69,20 @@ export function actorKey(actor: Actor): string {
 }
 
 /** Uniform refusal shape for API and MCP. `next` tells the caller what to do instead. */
-export type Refusal = { ok: false; code: RefusalCode; message: string; next?: string }
+export type Refusal = { ok: false; code: RefusalCode; message: string; next?: string; /** not_found of a question: what became of its report. */ gone?: GoneAsk }
+/**
+ * A question that is not there any more, and what is on record about its report. Only facts: null = not known, never a guess.
+ *   title null       the report itself is gone
+ *   updatedAt null   the report was not changed since it was written
+ */
+export const GoneAskSchema = z.object({
+    id: z.string(),
+    reportId: z.string().nullable(), // null = it was no question of a report
+    title: z.string().nullable(),
+    employeeId: z.string().nullable(),
+    updatedAt: z.number().int().nullable(),
+})
+export type GoneAsk = z.infer<typeof GoneAskSchema>
 export const REFUSAL_CODES = [
     'not_found',
     'forbidden',
@@ -90,5 +103,6 @@ export const RefusalSchema = z.object({
     code: z.enum(REFUSAL_CODES),
     message: z.string(),
     next: z.string().optional(),
+    gone: GoneAskSchema.optional(),
 })
 export type Result<T> = ({ ok: true } & T) | Refusal

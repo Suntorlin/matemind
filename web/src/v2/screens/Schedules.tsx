@@ -44,7 +44,7 @@ export function SchedulesPage(props: { open?: string }) {
                 <ScheduleBatch picked={picked} all={all} act={act} />
             </Body>
             {shown ? <ScheduleDetail key={shown.id} s={shown} act={act} onClose={() => show(null)} /> : null}
-            {gone ? <Sheet title="这个定时不在了" onClose={() => show(null)} foot={<Button kind="primary" onClick={() => show(null)}>知道了</Button>}><p>它已经删掉了，或者网址不对。以前做过的事和报告都留着。</p></Sheet> : null}
+            {gone ? <Sheet title="这个定时不在了" onClose={() => show(null)} foot={<Button kind="primary" onClick={() => show(null)}>知道了</Button>}><p>这个定时已经删掉了，或者网址不对。以前做过的事和报告都留着。</p></Sheet> : null}
             {adding ? <NewSheet held={!!q.data?.held} onMade={created} onClose={() => setAdding(false)} /> : null}
             {act.node}
         </Page>

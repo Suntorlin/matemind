@@ -69,7 +69,7 @@ export function preserveWebSessionMetadata(current: unknown, incoming: unknown):
     }
 
     const merged = { ...incoming }
-    for (const key of ['tags', 'name'] as const) {
+    for (const key of ['tags', 'name', 'claudeSessionId'] as const) {
         if (!Object.prototype.hasOwnProperty.call(incoming, key) && key in current) {
             merged[key] = current[key]
         }

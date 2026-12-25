@@ -48,7 +48,7 @@ describe('lines module', () => {
         const routes = ['compose', 'uploadAttachment', 'itemList', 'itemGet', 'lineUpdate', 'conversation', 'scheduleList', 'schedulePatch', 'scheduleRunNow']
         for (const r of routes) expect(v2.router.unhandled()).not.toContain(r)
         for (const t of ['whoami', 'line_open', 'line_update', 'line_deliver', 'send']) expect(v2.mcp.unhandled()).not.toContain(t)
-        expect([...v2.ticks.keys()]).toEqual(['lines', 'schedules'])
+        expect([...v2.ticks.keys()]).toEqual(['lines', 'sleep', 'schedules'])
     })
 
     test('MCP: line_open a clone, deliver, the parent gets it; whoami; send ask/result between employees', async () => {

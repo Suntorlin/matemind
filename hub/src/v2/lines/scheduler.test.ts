@@ -287,6 +287,40 @@ describe('spawn operations', () => {
         expect(h.runner.lastRound(main.id).items[0]!.text).toContain('could not start')
     })
 
+    // 12-25: the checks of four accounts took longer than the lease; the op and the card said only 「lease expired」.
+    test('a start that fails after its lease ran out keeps the real reason, on the op and in the fault', async () => {
+        const h = await linesHarness()
+        const main = h.runner.add()
+        await h.u.ensureEmployeeMain('E', main.id)
+        const late: ((e: Error) => void)[] = []
+        h.runner.spawn = () => new Promise((_, reject) => late.push(reject))
+        const c = await h.u.spawnClone(h.s.actorForSession(main.id)!, { requestId: 'c', task: 'job' })
+        const errors = () => h.db.query<{ status: string; error: string | null }, [string]>('SELECT status, error FROM spawn_operations WHERE line_id = ? ORDER BY attempt').all(c.lineId)
+        const settle = () => new Promise((r) => setTimeout(r, 5))
+        await settle()
+        // Minutes pass until the op is given up; its answer comes after that. The third never answers.
+        const until = async (done: () => boolean) => {
+            for (let i = 0; i < 40 && !done(); i++) {
+                h.clock.advance(30_000)
+                void h.s.tick()
+                await settle()
+            }
+            expect(done()).toBe(true)
+        }
+        for (const n of [0, 1]) {
+            await until(() => errors()[n]?.status === 'abandoned')
+            expect(errors()[n]!.error).toBe('lease expired')
+            late[n]!(new Error('a1: 账号检查没跑完：15 秒内没有结果，机器可能太忙'))
+            await settle()
+            expect(errors()[n]).toEqual({ status: 'abandoned', error: 'lease expired: Error: a1: 账号检查没跑完：15 秒内没有结果，机器可能太忙' })
+        }
+        await until(() => h.s.line(c.lineId)!.status === 'failed')
+        // The card still says why the two before it failed.
+        expect(errors()[2]).toEqual({ status: 'abandoned', error: 'lease expired' })
+        const [fault] = listItems(h.kernel, { status: 'open', limit: 10, kind: 'fault' }).items
+        expect((fault!.payload as { detail: string }).detail).toContain('机器可能太忙')
+    })
+
     test('an offline line keeps its queue; line.revive starts a new session (single flight) that takes it', async () => {
         const { h, M, clone, cs } = await withClone()
         await h.turn(cs)

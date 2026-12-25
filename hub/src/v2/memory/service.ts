@@ -34,11 +34,13 @@ export class MemoryService {
     readonly inbox: MemoryInboxPort
     readonly reports: ReportPort | null
     private judge: JudgePort
+    private readonly model: boolean
     private embedder: EmbeddingPort | null
 
     constructor(deps: MemoryServiceDeps) {
         this.store = new MemoryV2Store(deps.db, deps.namespace, deps.now)
         this.judge = deps.judge
+        this.model = deps.extractor?.model === true
         this.embedder = deps.embedder ?? null
         this.inbox = deps.inbox
         this.reports = deps.reports ?? null
@@ -47,6 +49,14 @@ export class MemoryService {
             extractor: deps.extractor ?? new SentenceSplitter(), inbox: deps.inbox
         })
     }
+
+    /** A model reads what goes in. Without one the text is only cut into sentences. */
+    get reads(): boolean {
+        return this.model
+    }
+
+    /** A question to the judge that decides nothing by itself (did the user say this?). */
+    ask: JudgePort['ask'] = (questions) => this.judge.ask(questions)
 
     // ---- write ----
 
@@ -101,7 +111,7 @@ export class MemoryService {
     // ---- read ----
 
     /** `statuses`: default active. `book: false`: the user only looks, so no recall is written. */
-    search(input: MemorySearchInput & { statuses?: MemoryStatus[]; book?: boolean }, line: { id: string | null; coordinates: CoordinateSet | null }): Promise<MemoryHit[]> {
+    search(input: MemorySearchInput & { statuses?: MemoryStatus[]; book?: boolean; anyDomain?: boolean }, line: { id: string | null; coordinates: CoordinateSet | null }): Promise<MemoryHit[]> {
         return searchMemories({ store: this.store, embedder: this.embedder }, { ...input, lineCoordinates: line.coordinates, lineId: line.id })
     }
 
@@ -399,7 +409,8 @@ export class MemoryService {
         for (const id of used) {
             const entry = this.store.get(id)
             if (!entry) continue
-            const promote = entry.status === 'candidate'
+            // Two memories that contradict each other wait for the user, also when one of them was used.
+            const promote = entry.status === 'candidate' && !this.store.edges(id).some((edge) => edge.kind === 'conflicts')
             this.store.update(id, { usedCount: entry.usedCount + 1, lastUsedAt: now, ...(promote ? { status: 'active' as const } : {}) })
             if (promote) this.store.change(id, 'promote_used', 'system:memory', { lineId, text: entry.text }, { op: 'restore', id, status: 'candidate' })
         }

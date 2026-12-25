@@ -4,6 +4,7 @@
  * employee card aggregates line, memory and issue state into one view, so it reads those
  * tables but never writes them.
  */
+import { isAsleep } from '../lines/sleep'
 import { allowedWorkdirRoots, workdirRefusal } from '../kernel/workdirs'
 import type { Database } from 'bun:sqlite'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -180,6 +181,7 @@ export class IdentityQueries {
             pinned: e.pinned === 1,
             sortOrder: e.sort_order,
             createdAt: e.created_at,
+            ...(main && isAsleep(this.db, main.id) ? { asleep: true } : {}),
             ...(isGone(e.status) ? { gone: true } : {}),
         }
     }

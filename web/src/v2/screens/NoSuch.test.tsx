@@ -10,7 +10,7 @@ vi.mock('../kit/optionalApi', () => ({ useOptionalApi: () => ({}), useWallLink: 
 
 it('an address that leads nowhere says so and gives the way to 收件箱', async () => {
     const router = renderPage(<NoSuchPage />)
-    await screen.findByText('网址可能写错了，或者它已经不在了。')
+    await screen.findByText('网址可能写错了，或者这一页已经删掉了。')
     fireEvent.click(screen.getByRole('button', { name: '去收件箱' }))
     await waitFor(() => expect(router.state.location.pathname).toBe(P.home))
 })

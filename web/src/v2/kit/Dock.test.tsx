@@ -25,6 +25,19 @@ describe('Dock: the box of a dialogue', () => {
         expect((await box()).value).toBe('')
     })
 
+    it('a picture shows itself without its file name; a document keeps its name', async () => {
+        const made = URL.createObjectURL, freed = URL.revokeObjectURL
+        URL.createObjectURL = () => 'blob:x'; URL.revokeObjectURL = () => undefined
+        try {
+            renderPage(<Dock placeholder="接着说" files onSend={() => undefined} />)
+            fireEvent.paste(await box(), { clipboardData: { files: [new File(['x'], 'image.webp', { type: 'image/webp' }), file] } })
+            expect(await screen.findByRole('img', { name: 'image.webp' })).toBeTruthy()
+            expect(screen.queryByText('image.webp')).toBeNull()
+            expect(screen.getByText('需求.txt')).toBeTruthy()
+            expect(screen.getByRole('button', { name: '去掉 image.webp' })).toBeTruthy()
+        } finally { URL.createObjectURL = made; URL.revokeObjectURL = freed }
+    })
+
     it('a failed send brings the words back and keeps the file', async () => {
         renderPage(<Dock placeholder="接着说" files onSend={async () => { throw new SourceError('x') }} />)
         fireEvent.paste(await box(), { clipboardData: { files: [file] } })

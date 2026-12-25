@@ -112,7 +112,7 @@ Say who does what and when. If a run fails, the page says why.
 #### Keep watch
 
 - **Rules that repair.** Matemind sees when work is stuck, when a session is gone, or when a schedule did not run. It tries one repair. If the problem stays, it tells you once.
-- **Activity page.** See which sessions run, on which machine, and what they wait for. Pause one, or open its terminal and files.
+- **Activity page.** See which sessions run, on which machine, and what they wait for. Pause one, or open its terminal and files. Idle sessions go to sleep and wake up with your next words.
 - **Schedules.** Write who does what and when, for example “every Monday at 9:00”. Cron also works. Each schedule has a time zone.
 - **Task overview.** Per employee: what waits for you, what runs, and what was delivered in the last 7 days.
 
@@ -122,7 +122,8 @@ Say who does what and when. If a run fails, the page says why.
 - Each memory has an address: everybody, one employee, or one topic. At the start of work, an employee gets the rules that match.
 - What an agent proposes stays a candidate until it proves useful. Candidates expire after 30 days.
 - The memory page shows what is used, what was merged at night, and lets you undo it.
-- Known limit: the `memory_search` and `memory_propose` tools of agents still use the memory store of the first version. The memory page and the rules at the start of work use the new one.
+- Agents look up the rest while they work (`memory_search`): what is shared, their own, and every topic. They do not see what belongs to a colleague.
+- An agent that says “the user said it” is checked against what you really typed.
 - An optional judge model sorts new memories (`JEV_API_KEY` or `OPENROUTER_API_KEY`). It sends the text of the memory to that provider and costs money. Without a key, only what you say with words like “always”, “never” or “from now on” becomes a rule.
 
 #### Models, accounts and machines

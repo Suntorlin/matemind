@@ -7,6 +7,7 @@ import type { LivenessPort, SessionPresence } from './ports'
 export type { LivenessPort }
 import { LineScheduler, type SchedulerOptions } from './scheduler'
 import { LineUsages } from './usages'
+import type { Sleeper } from './sleep'
 
 /**
  * Presence fed by the session layer: online/offline from the socket, busy/idle from turns.
@@ -32,6 +33,8 @@ export interface LinesRuntime {
     scheduler: LineScheduler
     usages: LineUsages
     presence: PresenceTracker
+    /** 休眠 (sleep.ts); the session layer sets it (connectV1). null = no session is put to sleep. */
+    sleeper: Sleeper | null
     /** Session layer hooks. Each returns after the scheduler settled the event. */
     sessionOnline(sessionId: string, busy?: boolean): Promise<void>
     sessionOffline(sessionId: string): void
@@ -61,6 +64,7 @@ export function createLinesRuntime(kernel: V2Kernel, options: Partial<SchedulerO
         scheduler,
         usages,
         presence,
+        sleeper: null,
         async sessionOnline(sessionId, busy = false) {
             const back = presence.presence(sessionId) === 'offline'
             presence.set(sessionId, busy ? 'busy' : 'idle')

@@ -60,9 +60,11 @@ button.m-rule:hover { background: var(--bg-fill); }
 .m-change__go { flex: 1; min-width: 0; min-height: 44px; margin-inline-start: -8px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border: 0; border-radius: var(--radius-chip); corner-shape: var(--corner); background: none; color: inherit; text-align: start; } .m-change svg { flex: none; width: 14px; height: 14px; color: var(--fg-secondary); }
 button.m-change__go { cursor: pointer; } button.m-change__go:hover { background: var(--bg-fill); }
 
+/* Between a phone and a wide window the English words need a second line; one line cut the last control off (12-25). */
+@media (min-width: 761px) and (max-width: 1100px) { .m-barhead:has(.m-stages) { flex-wrap: wrap; } .m-barhead:has(.m-stages) > .m-barhead__end { flex: 1 1 480px; } }
 @media (max-width: 760px) {
-  .m-barhead:has(.m-stages) > .m-barhead__find { flex: 1 0 100%; justify-content: flex-start; }
-  .m-barhead__end > .m-search { flex: 1; } .m-stage { padding: 0 12px; }
+  .m-barhead:has(.m-stages) > .m-barhead__find { flex: 1 0 100%; flex-wrap: wrap; justify-content: flex-start; }
+  .m-barhead__end > .m-search { flex: 1; } .m-stage { padding: 0 8px; }
   .m-rule { gap: 8px; } .m-cell { width: 44px; } .m-cell--wide { display: none; }
   .m-branch__n { width: 156px; } .m-branch__b { margin-inline-start: 0; padding-inline-start: 0; border: 0; }
 }

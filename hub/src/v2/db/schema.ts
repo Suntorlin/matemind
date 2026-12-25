@@ -766,6 +766,36 @@ const MIGRATION_19_SQL = `
 ALTER TABLE spawn_operations ADD COLUMN intent TEXT CHECK (intent IS NULL OR intent IN ('rebind'));
 `
 
+/** Migration 25 (lines): 1 = this start took the conversation of an earlier session up again. If it dies at once, the next start is an empty one. */
+const MIGRATION_25_SQL = `
+ALTER TABLE spawn_operations ADD COLUMN resumed INTEGER NOT NULL DEFAULT 0;
+`
+
+/**
+ * Migration 26 (lines/sleep.ts): each time an idle session was put to sleep. mode: on | dry (only written down) | missed
+ * (words came in the same moment: it stayed awake). services: what it had running, closed with it or left.
+ */
+const MIGRATION_26_SQL = `
+CREATE TABLE IF NOT EXISTS line_sleeps (
+    id TEXT PRIMARY KEY,
+    namespace TEXT NOT NULL,
+    line_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    machine_id TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('on','dry','missed')),
+    why TEXT NOT NULL CHECK (why IN ('idle','memory','many')),
+    idle_ms INTEGER NOT NULL,
+    freed_mb INTEGER NOT NULL,
+    services TEXT NOT NULL DEFAULT '[]',
+    slept_at INTEGER NOT NULL,
+    woke_at INTEGER,
+    wake_ms INTEGER,
+    wake_how TEXT,
+    told_round TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_line_sleeps_line ON line_sleeps(line_id, slept_at);
+`
+
 /**
  * Migration 20 (task B, report_asset_delete): the audit row of a deleted report file. Same columns as v1's table
  * (store/reports.ts), so the v1 → v2 copy and the rerun guard (migrate/steps/reports.ts) read one shape.
@@ -870,6 +900,8 @@ export const MIGRATIONS: readonly Migration[] = [
     { id: 22, name: 'item_groups', sql: MIGRATION_22_SQL },
     { id: 23, name: 'plan_carry', sql: MIGRATION_23_SQL },
     { id: 24, name: 'desk_ask_marks', sql: MIGRATION_24_SQL },
+    { id: 25, name: 'spawn_resumed', sql: MIGRATION_25_SQL },
+    { id: 26, name: 'line_sleeps', sql: MIGRATION_26_SQL },
 ]
 
 /** Tables owned by v2. Used by tests and by the migration verifier. */
@@ -887,4 +919,5 @@ export const V2_TABLES = [
     'report_ask_answers', 'held_asks', 'ask_gate_log', 'item_marks', 'ask_marks',
     'compose_plans', 'plan_parts', 'compose_runs',
     'item_groups', 'item_group_members',
+    'line_sleeps',
 ] as const

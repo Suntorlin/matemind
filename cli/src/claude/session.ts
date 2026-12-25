@@ -12,6 +12,7 @@ import { applyRateLimitEvent, type SdkRateLimitInfo } from './utils/rateLimitSna
 import type { ClaudeUsageLimit } from '@matemind/protocol/schemas';
 import { configuration } from '@/configuration';
 import { clearMachineLoginFailure, recordMachineLoginFailure, usesMachineLogin } from './accounts/machineLogin';
+import { BackgroundWatch } from './sleep';
 
 type LocalLaunchFailure = {
     message: string;
@@ -250,7 +251,11 @@ export class Session extends AgentSessionBase<EnhancedMode> {
         this.sdkMessageListener = listener;
     }
 
+    /** What this conversation has going in the background (sleep.ts). */
+    readonly background = new BackgroundWatch();
+
     notifySdkMessage = (message: unknown): void => {
+        this.background.observe(message);
         try {
             this.sdkMessageListener?.(message);
         } catch (error) {

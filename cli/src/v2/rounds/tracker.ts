@@ -75,6 +75,15 @@ export class RoundTracker {
         return matched
     }
 
+    /**
+     * The turn was broken off and its process is gone. Normally a hook of the dying Claude sent the ready already;
+     * a Claude that no longer answers sends none, and the hub would wait for this round forever.
+     * Only a round that was told to stop: the next one may have arrived in the meantime.
+     */
+    stoppedWithoutReady(): boolean {
+        return this.active?.outcome === 'aborted'
+    }
+
     /** RPC round-query. */
     query(roundId: string | undefined): RoundLedgerState {
         if (!roundId) return 'unknown'

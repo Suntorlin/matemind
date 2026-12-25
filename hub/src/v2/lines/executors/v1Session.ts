@@ -8,11 +8,13 @@
  * - inject: a user message whose text is the rendered round and whose meta carries the round.
  * - queryRound / abortRound: CLI RPCs 'round-query' / 'round-abort' (the CLI matches round + version).
  */
-import { modelForStart, ExecutorGoneError, type AliveSession, type ExecutorPort, type InjectRound, type MachineId, type RoundLedgerState, type SessionId, type SpawnRequest } from '@matemind/protocol/v2'
+import { modelForStart, ExecutorGoneError, type AliveSession, type ExecutorPort, type InjectRound, type MachineId, type RoundLedgerState, type SessionId, type SpawnRequest, type SpawnResult } from '@matemind/protocol/v2'
 
 /** The part of the v1 sync engine this adapter needs. The hub glue passes the real engine. */
 export interface V1SessionLayer {
     spawnSession(machineId: string, directory: string, agent: 'claude' | 'codex' | 'cursor' | 'gemini' | 'opencode', model?: string, effort?: ThinkEffort, account?: string): Promise<{ type: 'success'; sessionId: string } | { type: 'error'; message: string }>
+    /** Take the Claude conversation of an earlier session up again (from: newest first). Error = it cannot, and why. */
+    resumeSession?(from: string[], machineId: string, directory: string, model?: string, effort?: ThinkEffort, account?: string): Promise<{ type: 'success'; sessionId: string } | { type: 'error'; message: string }>
     /** trusted.systemPrompt: the system prompt for the CLI. The hub drops meta.appendSystemPrompt of any message; only this sets it. */
     sendMessage(sessionId: string, payload: { text: string; sentFrom?: 'webapp'; meta?: Record<string, unknown> }, trusted?: { systemPrompt?: string }): Promise<void>
     roundRpc(sessionId: string, method: 'round-query' | 'round-abort' | 'abort', params: unknown): Promise<unknown>
@@ -38,14 +40,14 @@ type Agent = (typeof AGENTS)[number]
 const START_LINE = '## 记忆（带上了 0 条）'
 
 export class V1SessionExecutor implements ExecutorPort {
-    private readonly spawned = new Map<string, Promise<{ sessionId: SessionId }>>()
+    private readonly spawned = new Map<string, Promise<SpawnResult>>()
 
     constructor(
         private readonly v1: V1SessionLayer,
         private readonly render: (round: InjectRound) => string,
     ) {}
 
-    spawn(req: SpawnRequest): Promise<{ sessionId: SessionId }> {
+    spawn(req: SpawnRequest): Promise<SpawnResult> {
         const hit = this.spawned.get(req.operationId)
         if (hit) return hit
         const p = (async () => {
@@ -56,16 +58,29 @@ export class V1SessionExecutor implements ExecutorPort {
             if (!machineId) throw new Error('no machine or directory for the new session')
             if (!directory) throw new Error(`no folder for the new session on machine ${machineId}; set the employee folder`)
             const agent: Agent = (AGENTS as readonly string[]).includes(req.placement.agent) ? (req.placement.agent as Agent) : 'claude'
+            let notResumed: string | undefined
+            if (req.resumeFrom?.length) {
+                const back = agent === 'claude' && this.v1.resumeSession
+                    ? await this.v1.resumeSession(req.resumeFrom, machineId, directory, modelForStart(req.placement.model, req.placement.effort), req.placement.effort, req.placement.account)
+                    : { type: 'error' as const, message: `${agent} 不支持接着原来的对话` }
+                if (back.type === 'success') {
+                    this.opOf.set(back.sessionId, req.operationId)
+                    return { sessionId: back.sessionId as SessionId, resumed: true }
+                }
+                // It may have started all the same: a second session next to it is worse than another try.
+                if (spawnOutcomeUnknown(back.message)) throw new Error(back.message)
+                notResumed = back.message
+            }
             const res = await this.v1.spawnSession(machineId, directory, agent, modelForStart(req.placement.model, req.placement.effort), req.placement.effort, req.placement.account)
             if (res.type !== 'success') throw new Error(res.message)
             // The start context. It is not a round: no ledger, no ready match. Claude and Codex take identity and
             // rules as their own instructions (a compaction keeps them), Gemini in front of its first words: the CLI does that.
             // The other agents have no such field, so they read them in the message.
             const system = req.systemPrompt?.trim() ?? '', own = agent === 'claude' || agent === 'codex' || agent === 'gemini'
-            const text = [own ? '' : system, req.statusPack.trim()].filter(Boolean).join('\n\n') || (system ? START_LINE : '')
+            const text = [own ? '' : system, req.statusPack.trim(), req.handoff?.trim() ?? ''].filter(Boolean).join('\n\n') || (system ? START_LINE : '')
             if (text) await this.v1.sendMessage(res.sessionId, { text, sentFrom: 'webapp', meta: { source: 'status-pack' } }, system && own ? { systemPrompt: system } : undefined)
             this.opOf.set(res.sessionId, req.operationId)
-            return { sessionId: res.sessionId as SessionId }
+            return { sessionId: res.sessionId as SessionId, ...(notResumed ? { resumed: false, notResumed } : {}) }
         })()
         this.spawned.set(req.operationId, p)
         // T4: a definite error frees the operationId; an unknown outcome (timeout, broken link) keeps it, so the

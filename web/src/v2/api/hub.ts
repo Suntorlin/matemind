@@ -1,6 +1,6 @@
 import { fromHub, hubInEnglish, inTwo, tell } from '@/i18n/runtime'
 import type { Work } from './steps'
-import { API_V2_BASE, V2_ROUTES, cannotRun, modelName, type V2Body, type V2Response, type V2RouteName } from '@matemind/protocol/v2'
+import { API_V2_BASE, V2_ROUTES, cannotRun, modelName, type GoneAsk, type V2Body, type V2Response, type V2RouteName } from '@matemind/protocol/v2'
 import type {
     AgentState,
     Attachment,
@@ -36,7 +36,7 @@ import type {
 } from './model'
 import { goneStaff } from './gone'
 import { TEXTURES_ORDER, counted, isSystemIssue, isUnstarted, pauseLine, pauseText } from './model'
-import { SourceError, tooLong, type DataSource } from './source'
+import { SourceError, noSuch, tooLong, type DataSource } from './source'
 import { cutBackground, withGroups } from './together'
 import type { ItemGroup } from './desk'
 import { draftFromSentence } from './draft'
@@ -73,6 +73,23 @@ export function refusalWords(message: string, next?: string): string {
     if (!next || (zh(message) && !zh(next))) return fromHub(message)
     return zh(next) && !zh(message) ? fromHub(next) : `${end(fromHub(message))}（${end(fromHub(next))}）`
 }
+
+/** The minute of a change, for a sentence that says who changed what: 「18:57」, on another day 「12-24 18:57」. */
+export function minuteOf(ts: number, now = Date.now()): string {
+    const d = new Date(ts), two = (n: number) => String(n).padStart(2, '0'), time = `${two(d.getHours())}:${two(d.getMinutes())}`
+    return d.toDateString() === new Date(now).toDateString() ? time : `${two(d.getMonth() + 1)}-${two(d.getDate())} ${time}`
+}
+/** What became of a question that is not there any more, from what the hub has on record. What it does not know is left out. */
+export function goneWords(g: Omit<GoneAsk, 'id'>, who?: string): string {
+    if (!g.reportId) return '服务器上没有这道题了'
+    if (g.title === null) return '这道题所在的报告已经删掉了'
+    if (!g.updatedAt) return '报告里没有这道题'
+    return who ? `${who} ${minuteOf(g.updatedAt)} 更新了报告，里面没有这道题了` : `报告 ${minuteOf(g.updatedAt)} 更新过，里面没有这道题了`
+}
+/** What that means for what the user just did. */
+const NOT_KEPT: Partial<Record<V2RouteName, string>> = { askAnswer: '你的选择没记下', askMute: '规矩没有立', askReopen: '什么都没有撤' }
+/** The hub answers in English that it does not have it: the thing by its name. The first that fits. */
+const THINGS: [RegExp, string][] = [[/^report/, '这份报告'], [/^employee/, '这位员工'], [/^memory/, '这条记忆'], [/^schedule/, '这个定时'], [/^(?:item|line)/, '这件事'], [/^conversation/, '这段对话'], [/^inbox/, '这条提醒']]
 
 /** "刚刚", "5 分钟前", "09:10", "昨天", "周一", "12-18". */
 export function when(ts: number | null | undefined, now = Date.now()): string {
@@ -216,6 +233,7 @@ function toItem(s: ItemSummaryV2, mains?: Map<string, string>): Item {
         createdAt: s.line.createdAt,
         reopens: s.line.status !== 'failed' && (s.line.kind === 'clone' || s.line.kind === 'task'),
         handedIn: s.line.status === 'closed' || (s.line.status === 'delivered' && !s.busy) || undefined,
+        ...(s.asleep ? { asleep: true } : {}),
         last: s.conclusion ?? (s.lastDelivery ? cleanTitle(firstLine(s.lastDelivery.text, 80)) : undefined),
         migrated: (s as { legacyRef?: string | null }).legacyRef ? true : undefined,
         // A parent that is not the owner's main line = handed over. The hub moves the parent with the owner now (T9), so the same
@@ -811,9 +829,12 @@ export function createHubSource(link: HubLink): DataSource {
             let message = res.status === 501 ? 'hub 还没做好这一块（501）' : res.status >= 500 ? `hub 出错了（${res.status}）` : `HTTP ${res.status}`
             let code = res.status === 404 ? 'not_found' : res.status === 401 ? 'forbidden' : 'unavailable'
             try {
-                const parsed = (await res.json()) as { message?: string; code?: string; next?: string }
+                const parsed = (await res.json()) as { message?: string; code?: string; next?: string; gone?: GoneAsk }
                 if (parsed.message && res.status !== 501) message = tell(refusalWords(parsed.message, parsed.next))
                 if (parsed.code) code = parsed.code
+                const thing = THINGS.find(([re]) => re.test(name))?.[1]
+                if (parsed.gone) message = tell([await becameOf(parsed.gone), NOT_KEPT[name]].filter(Boolean).join('，'))
+                else if (parsed.code === 'not_found' && thing && !/[一-鿿]/.test(parsed.message ?? '')) message = tell(noSuch(thing))
             } catch { /* not json */ }
             throw new SourceError(message, code)
         }
@@ -839,6 +860,8 @@ export function createHubSource(link: HubLink): DataSource {
     // A failed read is not kept: the next page asks again instead of showing no names until a reload.
     const names = () => (namesCache ??= Promise.all([call('employeeList'), domainLabels()]).then(([r]) => new Map([...(r.gone ?? []), ...r.items].map((e) => [e.id, e.name]))).catch(() => { namesCache = null; return new Map() }))
 
+    const becameOf = async (g: Omit<GoneAsk, 'id'>) => goneWords(g, g.employeeId && g.updatedAt ? (await names()).get(g.employeeId) : undefined)
+
     let mainsCache: Promise<Map<string, string>> | null = null
     const overseer = () => call('employeeList').then((r) => r.items.find((e) => e.position === 'overseer')?.id).catch(() => undefined)
     const mainLines = () => (mainsCache ??= call('employeeList').then((r) => new Map(r.items.flatMap((e) => (e.mainLineId ? [[e.id, e.mainLineId] as const] : [])))).catch(() => { mainsCache = null; return new Map() }))
@@ -851,7 +874,7 @@ export function createHubSource(link: HubLink): DataSource {
         texture: textureOf(c.id, c.avatar),
         state: CARD_STATE[c.state],
         // One set of employee states: 在做 / 空闲 / 暂停 (a trial hold too); 离线 apart.
-        now: c.state === 'waiting_user' ? '在做 · 等你回复' : c.state === 'working' ? `在做 · ${c.openItems} 件事` : c.state === 'paused' ? pauseText((c as { pauseReason?: string }).pauseReason) : c.state === 'offline' ? '离线' : '空闲',
+        now: c.state === 'waiting_user' ? '在做 · 等你回复' : c.state === 'working' ? `在做 · ${c.openItems} 件事` : c.state === 'paused' ? pauseText((c as { pauseReason?: string }).pauseReason) : c.state === 'offline' ? '离线' : c.asleep ? '休眠' : '空闲',
         // employees() fills it from the reports; latestMemory is a memory, not a delivery.
         lastDelivery: null,
         often: i < 5 && (c.position ?? 'staff') === 'staff',
@@ -965,7 +988,18 @@ export function createHubSource(link: HubLink): DataSource {
         async markItems(lineIds, mark) { await call('itemMark', { body: { lineIds, ...mark } }) },
         async answerAsk(id, answer, requestId = rid()) { return call('askAnswer', { params: { id }, body: { ...answer, requestId } }) },
         async asksLater() { return (await call('askList')).later ?? [] },
-        async markAsks(ids, mark, requestId = rid()) { await call('askMark', { body: { ids, ...mark, requestId } }) },
+        async markAsks(ids, mark, requestId = rid()) {
+            try {
+                const r = await call('askMark', { body: { ids, ...mark, requestId } })
+                return { gone: await Promise.all((r.gone ?? []).map(async (g) => ({ id: g.id, why: await becameOf(g) }))), decided: r.decided ?? [] }
+            } catch (e) {
+                // A hub from before 12-25 refuses when none of them waits any more. There is nothing left to put away, so that is no failure.
+                const code = e instanceof SourceError && !/HTTP/.test(e.message) ? e.code : ''
+                if (code === 'not_found') return { gone: ids.map((id) => ({ id, why: '' })), decided: [] }
+                if (code === 'invalid_transition' && mark.op !== 'open') return { gone: [], decided: ids }
+                throw e
+            }
+        },
         async reopenAsk(id) { await call('askReopen', { params: { id }, body: { requestId: rid() } }) },
         async muteAsk(id, requestId = rid()) { const r = await call('askMute', { params: { id }, body: { requestId } }); return { memoryId: r.memoryId, rule: r.rule } },
         async plan(text, employeeId) { return call('composePlan', { body: { text, employeeId } }) },

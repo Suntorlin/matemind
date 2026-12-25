@@ -45,6 +45,8 @@ export const ItemSummarySchema = z.object({
     lastActivityAt: z.number().int(),
     /** A round runs on it or under it, or words wait for one. The status alone does not say it: a line stays running after its answer, and delivered while it works on what the user said next. */
     busy: z.boolean().optional(),
+    /** 休眠: its idle process was ended. The next words wake it, with the same conversation. */
+    asleep: z.boolean().optional(),
     /** Where it stands, in one sentence (at most 80 characters, no links). */
     conclusion: z.string().nullable().optional(),
     legacyRef: z.string().nullable().optional(), // set when the item came from v1 (line_specs.legacy_ref)
@@ -101,6 +103,7 @@ export const EmployeeCardSchema = z.object({
     pinned: z.boolean().optional(),
     sortOrder: z.number().int().nullable().optional(),
     createdAt: z.number().int().optional(), // the order of the ones never dragged
+    asleep: z.boolean().optional(), // its main line sleeps (休眠): the next words wake it
     gone: z.boolean().optional(), // the user removed this employee; only the history is left (employeeGet)
 })
 

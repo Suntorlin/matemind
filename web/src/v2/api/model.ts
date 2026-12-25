@@ -204,6 +204,8 @@ export interface InboxEntry {
 export type ItemSide = 'you' | 'team' | 'done' | 'note'
 
 export interface Item {
+    /** Its idle process was ended to save memory; the next words wake it. */
+    asleep?: boolean
     id: string
     title: string
     /** One sentence about where it stands now. No progress numbers. */

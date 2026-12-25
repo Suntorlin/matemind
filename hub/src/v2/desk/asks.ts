@@ -3,7 +3,7 @@
  * An answer always lands first (inbox item or report_ask_answers), then goes to the line that asked.
  * A stopped line keeps the message waiting; a frozen instance gets no message until it runs again.
  */
-import { LINE_KIND_REGISTRY, type Ask, type ItemAsk, type LineKind, type OutboxPayload, type Refusal } from '@matemind/protocol/v2'
+import { LINE_KIND_REGISTRY, type Ask, type GoneAsk, type ItemAsk, type LineKind, type OutboxPayload, type Refusal } from '@matemind/protocol/v2'
 import type { V2Kernel } from '../kernel/ports'
 import { newId } from '../kernel/ids'
 import { decisionPayload } from '../inbox/store'
@@ -21,6 +21,7 @@ type Mark = { ask_id: string; question: string; title: string; line_id: string |
 /** How a closed question reads where answers stand. */
 export const CLOSED = '不用定了'
 export const MERGED = '新报告里又问了，在那边定'
+export type Marked = { ok: true; changed: string[]; gone?: GoneAsk[]; decided?: string[] }
 type Ref = { from: 'inbox'; id: string } | { from: 'report'; reportId: string; key: string }
 
 const OK = { ok: true as const }
@@ -151,17 +152,21 @@ export class Asks {
         return made
     }
 
-    mark(body: { ids: string[]; requestId: string } & ({ op: 'close' } | { op: 'later'; until: number } | { op: 'open' })): Promise<{ ok: true; changed: string[] } | Refusal> {
+    mark(body: { ids: string[]; requestId: string } & ({ op: 'close' } | { op: 'later'; until: number } | { op: 'open' })): Promise<Marked | Refusal> {
         const { requestId, ...what } = body
-        return command<{ ok: true; changed: string[] }>(this.kernel, requestId, { ...what, op: `mark:${what.op}` }, () => {
-            const now = this.kernel.clock.now(), changed: string[] = []
+        return command<Marked>(this.kernel, requestId, { ...what, op: `mark:${what.op}` }, () => {
+            const now = this.kernel.clock.now(), changed: string[] = [], gone: GoneAsk[] = [], decided: string[] = []
             if (what.op === 'later' && what.until <= now) return refusal('invalid_input', '这个时间已经过了。', '换一个晚一点的时间。')
             let why: Refusal | null = null
             for (const asked of new Set(what.ids)) {
                 const res = what.op === 'close' ? this.close(asked, now) : what.op === 'later' ? this.putOff(asked, what.until) : this.bringBack(asked, now)
-                if (isRefusal(res)) why ??= res; else changed.push(asked)
+                if (!isRefusal(res)) changed.push(asked)
+                // Not there, or answered: there is nothing left to put away, and that is what the user wanted.
+                else if (res.code === 'not_found') gone.push(this.goneOf(asked))
+                else if (res.code === 'invalid_transition' && what.op !== 'open') decided.push(asked)
+                else why ??= res
             }
-            return changed.length ? { ok: true as const, changed } : why!
+            return changed.length + gone.length + decided.length ? { ok: true as const, changed, ...(gone.length ? { gone } : {}), ...(decided.length ? { decided } : {}) } : why!
         })
     }
 
@@ -172,14 +177,29 @@ export class Asks {
             .run(namespace, ask.id, ask.question.slice(0, 500), ask.title.slice(0, 200), ask.lineId, m.closed_at, m.snoozed_until, m.apart_at)
     }
 
+    /** What became of a question that is not there: only what is on record. */
+    goneOf(askId: string): GoneAsk {
+        const ref = parseAskId(askId), reportId = ref?.from === 'report' ? ref.reportId : null, about = reportId ? this.reports.about(reportId) : null
+        return { id: askId, reportId, title: about?.title ?? null, employeeId: about?.employeeId ?? null, updatedAt: about?.updatedAt ?? null }
+    }
+
+    /** not_found with what happened, so that no page has to say 「它不在了」. rest: what that means for what the user just did. */
+    missing(askId: string, rest = ''): Refusal {
+        const gone = this.goneOf(askId)
+        const what = !gone.reportId ? '服务器上没有这道题了' : gone.title === null ? '这道题所在的报告已经删掉了' : gone.updatedAt ? '报告更新过，里面没有这道题了' : '报告里没有这道题'
+        return { ...refusal('not_found', `${what}${rest}。`), gone }
+    }
+
     /** An ask that still waits, or why nothing can be done with it. */
     private waiting(askId: string): Ask | Refusal {
         const { id } = this.canonical(askId), found = this.find(id)
-        if (!found) return refusal('not_found', '这个问题改过了，或者已经不在了。', '刷新后再看。')
+        if (!found) return this.missing(askId)
         return found.answered ? refusal('invalid_transition', '这件你已经定过了。', '想改就先撤回。') : found.ask
     }
 
     private close(askId: string, now: number): { ok: true } | Refusal {
+        // Closed already, in another tab: it is as the user wants it, and 撤回 still opens it.
+        if (this.markOf(this.canonical(askId).id)?.closed_at) return OK
         const ask = this.waiting(askId)
         if (isRefusal(ask)) return ask
         const ref = parseAskId(ask.id)!
@@ -481,7 +501,7 @@ const answered = row.status === 'done' || row.status === 'dismissed'
         const { optionId: chosen, words: other } = picked ? translate(picked) as { optionId?: string; words?: string } : {}
         const rawNote = [other, words].filter(Boolean).join('。')
         const found = this.find(id)
-        if (!found) return refusal('not_found', '这个问题改过了，或者已经不在了，这次没有记下。', '刷新后重新选。')
+        if (!found) return this.missing(askId, '，你的选择没记下')
         if (found.answered) return refusal('invalid_transition', '这件你已经定过了。', '想改就先撤回，再重新选。')
         if (found.unreadable) return refusal('conflict', '这条内容存坏了，答不了，这次没有记下。', '点「不用定了」收起来。')
         const note = rawNote.trim() || undefined
@@ -575,7 +595,7 @@ const answered = row.status === 'done' || row.status === 'dismissed'
         const found = this.find(id)
         // A kept answer is found by its own key, also when the report no longer asks this.
         const row = ref?.from === 'report' ? this.openAnswer(ref.reportId, ref.key) : null
-        if (!ref || (!found && !row)) return refusal('not_found', '没有找到这个回答，什么都没有撤。', '刷新后再看。')
+        if (!ref || (!found && !row)) return this.missing(askId, '，什么都没有撤')
         if (!row && !found!.answered) {
             // It went into the question of a newer report: from now on it stands by itself.
             const at = ref.from === 'report' ? this.reportQuestion(ref) : null

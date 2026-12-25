@@ -23,6 +23,7 @@ import type { SSEManager } from '../sse/sseManager'
 import { EventPublisher, type SyncEventListener } from './eventPublisher'
 import { GroupService, type GroupMentionRoute, type GroupWithDetails } from './groupService'
 import { MachineCache, type Machine, type MachineSettingsPatch, type RegisterRunnerResult } from './machineCache'
+import type { SleepPort as V2SleepLayer } from '../v2/lines/sleep'
 import { MachineOfflineMonitor } from './machineOfflineMonitor'
 import { MessageService } from './messageService'
 import {
@@ -149,11 +150,9 @@ const HELD_GROUP_TASK_GRACE_MS = 3 * 60 * 1000
  * empty, the messages it held before it went offline were lost with its process, and go in again.
  */
 const RECONNECT_QUEUE_CHECK_MS = 15_000
-const MEMORY_HARVEST_INTERVAL_MS = 15 * 60 * 1000
 /** How often the task observer looks at running tasks. */
 /** A task file's first message shows an inline preview for images up to this size; larger ones show as a file. */
 const PREVIEW_MAX_BYTES = 1024 * 1024
-const MEMORY_HARVEST_FIRST_DELAY_MS = 60 * 1000
 const CODEX_TOOL_PROCESS_EVENT_TYPES = new Set([
     'tool-call',
     'tool-call-result',
@@ -575,8 +574,6 @@ export class SyncEngine {
     private readonly localQueueTextBySessionPreview: Map<string, Map<string, string>> = new Map()
     private inactivityTimer: NodeJS.Timeout | null = null
     private groupNoteFileSyncTimer: NodeJS.Timeout | null = null
-    private memoryHarvestTimer: NodeJS.Timeout | null = null
-    private memoryHarvestKickoff: NodeJS.Timeout | null = null
     private readonly memoryService: MemoryService
     private readonly handoffService: HandoffService
     private memoryNotifier: ((namespace: string, notice: MemoryNotice) => Promise<void>) | null = null
@@ -826,8 +823,6 @@ export class SyncEngine {
             this.employeeSweepTimer = setInterval(() => {
                 void this.employeeService.sweep().catch((error: unknown) => console.warn('[Employees] sweep failed', error))
             }, EMPLOYEE_SWEEP_INTERVAL_MS)
-            this.memoryHarvestKickoff = setTimeout(() => this.harvestMemories(), MEMORY_HARVEST_FIRST_DELAY_MS)
-            this.memoryHarvestTimer = setInterval(() => this.harvestMemories(), MEMORY_HARVEST_INTERVAL_MS)
             this.accountRescueTimer = setInterval(() => {
                 void this.rescueDeadAccounts().catch((error: unknown) => console.warn('[Accounts] sweep failed', error))
             }, ACCOUNT_SWEEP_INTERVAL_MS)
@@ -898,16 +893,6 @@ export class SyncEngine {
         this.reportShareBase = base.replace(/\/$/, '')
     }
 
-    private harvestMemories(): void {
-        void this.memoryService.harvestClaude()
-            .then(() => this.memoryService.readUserMessages())
-            .then(() => this.memoryService.maintain())
-            .catch((error: unknown) => {
-                const message = error instanceof Error ? error.message : String(error)
-                console.warn(`[SyncEngine] Memory harvest failed: ${message}`)
-            })
-    }
-
     stop(): void {
         for (const timer of this.heldTaskTimers.values()) clearTimeout(timer)
         this.heldTaskTimers.clear()
@@ -920,14 +905,6 @@ export class SyncEngine {
         if (this.groupNoteFileSyncTimer) {
             clearInterval(this.groupNoteFileSyncTimer)
             this.groupNoteFileSyncTimer = null
-        }
-        if (this.memoryHarvestKickoff) {
-            clearTimeout(this.memoryHarvestKickoff)
-            this.memoryHarvestKickoff = null
-        }
-        if (this.memoryHarvestTimer) {
-            clearInterval(this.memoryHarvestTimer)
-            this.memoryHarvestTimer = null
         }
         if (this.accountRescueTimer) {
             clearInterval(this.accountRescueTimer)
@@ -1305,6 +1282,11 @@ export class SyncEngine {
      * (x-matemind-line, x-matemind-binding-version) with every v2 MCP call. null clears it.
      */
     async setLineIdentity(sessionId: string, identity: { lineId: string; bindingVersion: number } | null): Promise<void> {
+        await this.writeSessionMetadata(sessionId, { v2Line: identity ?? undefined })
+    }
+
+    /** Fields the hub knows better than the CLI of the session. The CLI gets them too, or its next write would drop them. */
+    private async writeSessionMetadata(sessionId: string, fields: Record<string, unknown>): Promise<void> {
         if (!this.getSession(sessionId) && !this.sessionCache.refreshSession(sessionId)) return
         // The CLI writes its metadata at the same time (session start): on a version mismatch, read again and retry.
         let lastError: unknown = null
@@ -1313,7 +1295,7 @@ export class SyncEngine {
             try {
                 await this.sessionCache.updateSessionMetadata(sessionId, (metadata) => ({
                     ...(metadata ?? { path: '', host: '' }),
-                    v2Line: identity ?? undefined
+                    ...fields
                 }) as typeof metadata)
                 // The CLI learns its identity from update-session: a write by the hub reaches it only if pushed here
                 // (the socket handler forwards only what another socket wrote).
@@ -2074,7 +2056,8 @@ ${note.content}
         previewUrl?: string | null,
         claudeAccount?: ClaudeAccountSelection,
         sourceClaudeAccountId?: string,
-        employee?: EmployeeSpawnRef
+        employee?: EmployeeSpawnRef,
+        resumeWhen?: 'message'
     ): Promise<{ type: 'success'; sessionId: string } | { type: 'error'; message: string }> {
         const resolvedAgent = agent ?? this.inferSpawnFlavor(machineId, directory)
         // The system switch overrides each caller: the task lead, a resume, the new-session form.
@@ -2092,7 +2075,8 @@ ${note.content}
             resumeSessionId,
             claudeAccount,
             sourceClaudeAccountId,
-            employee
+            employee,
+            resumeWhen
         )
 
         // The agent reports its permission mode only once it is running; remember the requested one now so a
@@ -2882,6 +2866,98 @@ ${note.content}
     }
 
     /**
+     * v2: a line that was let go takes its own conversation up again: the same Claude session id, on the machine and in
+     * the folder it ran in, on its own account first (another one of the pool gets a copy of the transcript).
+     * `from` is newest first; the first one that has a conversation counts (a session that died at its start has none).
+     * An error says why it cannot; the caller then starts an empty session with the handoff.
+     */
+    async resumePooledSession(
+        from: string[],
+        machineId: string,
+        directory: string,
+        model?: string,
+        thinkEffort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max',
+        /** The account picked for this work goes first, else the one it ran on. */
+        preferred: string | null = null
+    ): Promise<{ type: 'success'; sessionId: string } | { type: 'error'; message: string }> {
+        const no = (message: string) => ({ type: 'error' as const, message })
+        // One that ended before Claude started has the id from the hub, but no account yet: the transcript is still where the
+        // session before it left it.
+        const known = from.flatMap((id) => { const session = this.getSession(id); return session?.metadata?.claudeSessionId ? [session] : [] })
+        const prev = known.find((session) => session.metadata?.claudeAccount) ?? known[0]
+        const meta = prev?.metadata
+        if (!prev || !meta?.claudeSessionId) return no('原会话没有可以接上的对话')
+        const why = this.cannotResume(prev.id, machineId, directory)
+        if (why) return no(why)
+        // Two processes on one transcript would mix two conversations: the old one has to be gone first.
+        if (!await this.sessionIsGone(prev.id, machineId)) return no('原会话的进程还没退出')
+        const own = meta.claudeAccount!.id
+        const pool = await this.accountPoolOrder(machineId, preferred ?? own)
+        if (!pool || pool.ids.length === 0) return no('原账号不在账号池里')
+        const notes: string[] = []
+        for (const id of pool.ids) {
+            const check = await this.claudeAccounts(machineId, 'check', { id }).catch((error: unknown) => ({ error: String(error) }))
+            const checkError = (check as { error?: unknown } | null)?.error
+            if (typeof checkError === 'string') {
+                notes.push(`${id}: ${checkError}`)
+                continue
+            }
+            const result = await this.spawnSessionInner(machineId, directory, 'claude', model, thinkEffort, undefined, undefined, undefined, undefined, meta.claudeSessionId, undefined, { accountId: id, automatic: pool.autoSwitch }, own, undefined, 'message')
+            if (result.type === 'success') {
+                // Claude names its conversation with its first message. A session that ends before that would have none, and
+                // nobody could take it up again (old version, 12-25, ac847d9e). So it stands there from the start.
+                await this.writeSessionMetadata(result.sessionId, { claudeSessionId: meta.claudeSessionId }).catch((error) => console.warn(`[SyncEngine] session ${result.sessionId} took up a conversation, but its id was not written`, error))
+                return result
+            }
+            if (result.message.includes('原对话的记录不在')) return no('原对话的记录不在这台机器上')
+            notes.push(`${id}: ${result.message}`)
+            if (!isAccountStartFailure(result.message)) break
+        }
+        return no(notes.join('; ') || 'no usable account')
+    }
+
+    /** v2 休眠 (v2/lines/sleep.ts). An older CLI knows no 'sleep-check': the call fails, and its session stays awake. */
+    v2Sleep(): V2SleepLayer {
+        const meta = (id: string) => this.getSession(id)?.metadata
+        return {
+            cannotResume: (id, machineId, directory) => this.cannotResume(id, machineId, directory),
+            machineOf: (id) => meta(id)?.machineId ?? null,
+            lastWordsAt: (id) => this.store.messages.getMessages(id, 1).at(-1)?.createdAt ?? null,
+            check: async (id) => await this.rpcGateway.sleepRpc(id, 'sleep-check') as never,
+            settle: async (id) => await this.rpcGateway.sleepRpc(id, 'sleep-now') as never,
+            machines: () => this.machineCache.getMachinesByNamespace('default').filter((m) => m.active).map((m) => m.id),
+            memory: (id) => {
+                const machine = this.machineCache.getMachine(id), load = machine?.active ? machine.load : null
+                if (!machine || !load) return null
+                const whole = load.memFreePct === undefined ? null : 100 - load.memFreePct
+                // The room of the runner fills up long before the machine does (12-25: 7.5 of 8 GB, with 27 GB free outside).
+                if (load.room) return { usedPct: Math.max((load.room.usedMb / load.room.limitMb) * 100, whole ?? 0), limitMb: load.room.limitMb, stallPct: load.room.stallPct ?? null, name: machineTitle(machine) }
+                return whole === null ? null : { usedPct: whole, limitMb: load.memGb * 1024, stallPct: null, name: machineTitle(machine) }
+            }
+        }
+    }
+
+    /** Why this conversation cannot be taken up again there; null = it can. */
+    private cannotResume(sessionId: string, machineId: string | null, directory: string | null): string | null {
+        const meta = this.getSession(sessionId)?.metadata
+        if (!meta?.claudeSessionId) return '原会话没有可以接上的对话'
+        if ((meta.flavor ?? 'claude') !== 'claude') return '原会话不是 Claude'
+        if (!meta.claudeAccount) return '原账号不在账号池里'
+        if (machineId !== null && meta.machineId !== machineId) return '换了机器'
+        if (directory !== null && meta.path !== directory) return '换了目录'
+        return null
+    }
+
+    /** True once the runner no longer lists the session. A runner that cannot say counts as "still there". */
+    private async sessionIsGone(sessionId: string, machineId: string, waitMs = 10_000): Promise<boolean> {
+        for (const until = Date.now() + waitMs; ; await new Promise((resolve) => setTimeout(resolve, 500))) {
+            const listed = this.getSession(sessionId)?.active ? null : await this.v2RunnerSessions(machineId)
+            if (listed && !listed.includes(sessionId)) return true
+            if (Date.now() >= until) return false
+        }
+    }
+
+    /**
      * The account pool's start order: the task's own account (or the pool's default), then the other enabled accounts
      * of its trust group. Null without a pool.
      */
@@ -3282,5 +3358,5 @@ function machineTitle(machine: Machine): string {
 
 /** A start failure that another account may not have: a logged-out account, or a session that never came up. */
 function isAccountStartFailure(message: string): boolean {
-    return /尚未在隔离目录登录|claude auth login|账号身份检查失败|会话没能在 15 秒内启动|所选账号不存在或已停用|session_stale_relogin|invalid_grant|OAuth/i.test(message)
+    return /尚未在隔离目录登录|claude auth login|账号身份检查失败|账号检查没跑完|会话没能在 15 秒内启动|所选账号不存在或已停用|session_stale_relogin|invalid_grant|OAuth/i.test(message)
 }

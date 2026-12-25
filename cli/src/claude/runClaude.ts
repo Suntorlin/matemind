@@ -11,9 +11,11 @@ import { getEnvironmentInfo } from '@/ui/doctor';
 import { startHappyServer } from '@/claude/utils/startHappyServer';
 import { startHookServer } from '@/claude/utils/startHookServer';
 import { hubHasNoPublicShares, shareLinkReminder } from '@/claude/utils/shareLinkReminder';
+import { icloudCdGuard } from '@/claude/utils/icloudCdGuard';
 import { readSettings } from '@/persistence';
 import type { HookResponse } from '@/claude/hooks';
 import { generateHookSettingsFile, cleanupHookSettingsFile } from '@/modules/common/hooks/generateHookSettings';
+import { goToSleep, sleepReport, type SleepAnswer } from './sleep';
 import { registerKillSessionHandler } from './registerKillSessionHandler';
 import type { Session } from './session';
 import { bootstrapSession } from '@/agent/sessionFactory';
@@ -200,6 +202,10 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
                 const held = shareLinkReminder(data, wanted && !(await hubHasNoPublicShares(sessionInfo.id, requestHubJson)));
                 if (held) return held;
             }
+
+            // Before the session sees it: a blocked tool gets no PostToolUse and would read as running.
+            const blocked = icloudCdGuard(data);
+            if (blocked) return blocked;
 
             return currentSessionRef.current?.applyClaudeHookEvent(data);
         }
@@ -686,6 +692,21 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
                 thinkEffort: currentThinkEffort
             }
         };
+    });
+
+    // v2 lines: may this idle session be ended until somebody speaks to it again? 'sleep-check' only looks; 'sleep-now'
+    // looks once more and closes the servers it leaves behind. The hub ends the process itself.
+    const atWork = (): string[] => {
+        const now = getClaudeQueueSnapshot();
+        return [...(now.taskRunning ? ['正在干活'] : []), ...(now.inQueue ? ['有消息在排队'] : [])];
+    };
+    session.rpcHandlerManager.registerHandler('sleep-check', async () => {
+        const watch = currentSessionRef.current?.background;
+        return watch ? await sleepReport(watch, atWork()) : { busy: ['会话还没准备好'], leftovers: [], rssMb: 0 };
+    });
+    session.rpcHandlerManager.registerHandler('sleep-now', async (): Promise<SleepAnswer> => {
+        const watch = currentSessionRef.current?.background;
+        return watch ? await goToSleep(watch, atWork) : { ok: false, busy: ['会话还没准备好'] };
     });
 
     session.rpcHandlerManager.registerHandler('get-claude-queue', async () => {

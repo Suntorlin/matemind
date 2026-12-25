@@ -5,7 +5,7 @@ import { useArchiveMemory, useCloseItem, useCreateGroup, useDiscardNote, useDisp
 import type { ItemGroup, Plan, PlanGroup, PlanPart, PlanRun, StartedPart } from '../api/desk'
 import { nameFor } from '../api/together'
 import type { Attachment } from '../api/model'
-import { Avatar, Body, Button, Carries, Empty, Fail, FullScreen, HeardRow, IconClip, JoinLine, ListRow, InlineEdit, P, Pick, Row, Rows, Said, SearchBox, Sheet, Stat, TextButton, Whole, Xiaoha, clearToast, plain, putBack, toast, useEmployeeMap, useGo, useStaffChoices, why, type ComposerInput } from '../kit'
+import { Avatar, Body, Button, Carries, Empty, Fail, FullScreen, HeardRow, IconClip, JoinLine, ListRow, InlineEdit, P, Pick, Row, Rows, Said, SearchBox, Sheet, Stat, TextButton, Whole, Xiaoha, clearToast, plain, putBack, toast, useEmployeeMap, useGo, useStaffChoices, orAgain, why, type ComposerInput } from '../kit'
 import { isRead, useDisown } from './apart'
 import { RunPick, runWords } from './RunPick'
 
@@ -43,7 +43,7 @@ function useUndo() {
                 if (read) return toast(read === all ? '没撤回：他已经看到了' : `撤回了，有 ${read} 件他已经看到，撤不回`)
                 if (from) putBack(from)
                 toast(from ? '撤回了，字放回框里了' : '撤回了')
-            } catch (e) { toast(`没撤回：${why(e)}`, { label: '再试', run: () => void run() }) }
+            } catch (e) { toast(`没撤回：${why(e)}`, ...orAgain(e, '再试', () => void run())) }
         }
         return steps.length ? run : null
     }
@@ -128,7 +128,7 @@ export function useCompose() {
     /** 另开一件: out of the older work first, so nobody does it twice. */
     const apart = async (b: Begun, from: Sent) => {
         let how: 'back' | 'read'
-        try { how = await takeBack.out(b.done.messageId!) } catch (e) { return toast(`没另开：${why(e)}`, { label: '再试', run: () => void apart(b, from) }) }
+        try { how = await takeBack.out(b.done.messageId!) } catch (e) { return toast(`没另开：${why(e)}`, ...orAgain(e, '再试', () => void apart(b, from))) }
         const { lineTitle: _, ...part } = b.part
         let now: Begun
         try { now = await startOne({ ...part, lineId: null, reason: '另开了一件' }, from) }
@@ -221,12 +221,12 @@ function SwapSheet(props: { swap: Swap; onClose: () => void }) {
     const back = async () => {
         if (!had) return
         try { await give(had, `还是你来做：${s.title}`); toast(`还给${people.get(had)?.name ?? '原来那位'}了`) }
-        catch (e) { toast(`没撤回：${why(e)}`, { label: '再试', run: () => void back() }) }
+        catch (e) { toast(`没撤回：${why(e)}`, ...orAgain(e, '再试', () => void back())) }
     }
     const pick = async (id: string, name: string) => {
         props.onClose()
         try { await give(id, `这件事换你来做：${s.title}`); toast(`换成${name}了`, ...(had ? [{ label: '撤回', run: () => void back() }] : [])) }
-        catch (e) { toast(`没换成：${why(e)}`, { label: '再试', run: () => void pick(id, name) }) }
+        catch (e) { toast(`没换成：${why(e)}`, ...orAgain(e, '再试', () => void pick(id, name))) }
     }
     return (
         <Sheet title="换成谁" onClose={props.onClose}>

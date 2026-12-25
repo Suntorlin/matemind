@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Outlet, RouterProvider, createMemoryHistory, createRootRoute, createRouter } from '@tanstack/react-router'
 import { SourceContext } from '../api/hooks'
+import type { Marked } from '../api/desk'
 import { createMockSource } from '../api/mock'
 import { SourceError, type DataSource } from '../api/source'
 import { Ask, Contents, Markdown, ReportBody, ReportView, clearToast } from '../kit'
@@ -25,6 +26,9 @@ const click = (el: HTMLElement) => { calm(); fireEvent.click(el) }
 const press = (init: { key: string }) => { calm(); fireEvent.keyDown(document.body, init) }
 /** The heading is there, and so are the keys: React adds the listeners a moment after the text. */
 const head = async (name: string) => { const h = await screen.findByRole('heading', { name }); await act(async () => {}); return h }
+
+/** The hub did it for every question. */
+const ALL: Marked = { gone: [], decided: [] }
 
 beforeEach(() => {
     Element.prototype.scrollIntoView = vi.fn()
@@ -192,7 +196,7 @@ describe('过一遍', () => {
     })
 
     it('不用定了: no answer goes out, it moves on, and 撤回 brings the question back', async () => {
-        const answerAsk = vi.fn(async () => {}), markAsks = vi.fn(async () => {})
+        const answerAsk = vi.fn(async () => {}), markAsks = vi.fn(async () => ALL)
         open('/review', { answerAsk, markAsks })
         await head('冬季橱窗用哪张海报？')
         click(screen.getByRole('button', { name: '不用定了' }))
@@ -204,7 +208,7 @@ describe('过一遍', () => {
         expect(answerAsk).not.toHaveBeenCalled()
     })
     it('a whole report goes in one tap, what is decided already stays decided; a failure closes nothing', async () => {
-        const markAsks = vi.fn(async (): Promise<void> => {}).mockRejectedValueOnce(new SourceError('服务器没响应'))
+        const markAsks = vi.fn(async (): Promise<Marked> => ALL).mockRejectedValueOnce(new SourceError('服务器没响应'))
         open('/review?a=report%3Ahome%3A0', { markAsks })
         await head('云朵首页换成新版吗？')
         press({ key: '1' })
@@ -216,7 +220,7 @@ describe('过一遍', () => {
         expect(markAsks).toHaveBeenLastCalledWith(['report:home:1', 'report:home:2'], { op: 'close' })
     })
     it('先放着 is kept on the hub until tomorrow morning', async () => {
-        const markAsks = vi.fn(async (_: string[], _m: unknown) => {})
+        const markAsks = vi.fn(async (_: string[], _m: unknown) => ALL)
         open('/review?a=report%3Ahome%3A0', { markAsks })
         await head('云朵首页换成新版吗？')
         press({ key: 's' })
@@ -226,6 +230,81 @@ describe('过一遍', () => {
         expect(ids).toEqual(['report:home:0', 'report:home:1', 'report:home:2'])
         expect(mark.op).toBe('later'); expect(mark.until).toBeGreaterThan(Date.now()); expect(new Date(mark.until).getHours()).toBe(8)
         expect(await screen.findByText(/^先放着，明天 08:00 回来/)).toBeInTheDocument()
+    })
+
+    describe('its employee took the question out of the report meanwhile', () => {
+        const WHY = '小设 18:57 更新了报告，里面没有这道题了'
+        const without = (...ids: string[]) => vi.fn(async (l: string[], _m: unknown): Promise<Marked> => ({ gone: l.filter((x) => ids.includes(x)).map((id) => ({ id, why: WHY })), decided: [] }))
+        const status = () => screen.getByRole('status', { name: '' })
+        it('不用定了 puts it away and goes on: no failure, no 再试, and no 撤回 of what is not there', async () => {
+            open('/review', { markAsks: without('report:cover:0') })
+            await head('冬季橱窗用哪张海报？')
+            click(screen.getByRole('button', { name: '不用定了' }))
+            await screen.findByText('第 2 件，共 5 件')
+            expect(status()).toHaveTextContent(`「冬季橱窗用哪张海报？」收起了：${WHY}`)
+            expect(within(status()).queryByRole('button', { name: /撤回|再试|重试/ })).toBeNull()
+            expect(screen.queryByText(/没关掉/)).toBeNull()
+        })
+        it('several at once: the one that is gone stops nothing, and 撤回 is for the others only', async () => {
+            const markAsks = without('report:home:1')
+            open('/review?a=report%3Ahome%3A0', { markAsks })
+            await head('云朵首页换成新版吗？')
+            click(screen.getByRole('button', { name: '3 题都不用定了' }))
+            await screen.findByText('第 3 件，共 5 件')
+            expect(status()).toHaveTextContent(`2 题不用定了。另外 1 题收起了：${WHY}`)
+            click(within(status()).getByRole('button', { name: '撤回' }))
+            await screen.findByText('第 2 件，共 5 件')
+            expect(markAsks).toHaveBeenLastCalledWith(['report:home:0', 'report:home:2'], { op: 'open' })
+            // What is gone stays put away: one line that says why, with nothing to press.
+            const line = screen.getByRole('group', { name: `老用户也一起换吗？你定了：${WHY}` })
+            expect(within(line).queryByRole('button')).toBeNull()
+        })
+        it('先放着 goes on as well, says what happened, and the end does not list it as put off', async () => {
+            open('/review?a=report%3Acover%3A0', { markAsks: without('report:cover:0'), asks: async () => (await createMockSource({ latency: 0 }).asks()).slice(0, 1) })
+            await head('冬季橱窗用哪张海报？')
+            press({ key: 's' })
+            await head('过完了')
+            await waitFor(() => expect(status()).toHaveTextContent(`收起了：${WHY}`))
+            expect(within(status()).queryByRole('button', { name: /撤回|再试/ })).toBeNull()
+            expect(screen.queryByRole('list', { name: '先放着的' })).toBeNull()
+            expect(screen.queryByRole('button', { name: /撤回/ })).toBeNull()
+        })
+        it('an answer to it says who changed what, offers no 重试, and one tap puts it away', async () => {
+            open('/review', { markAsks: without('report:cover:0'), answerAsk: async () => { throw new SourceError(`${WHY}，你的选择没记下`, 'not_found') } })
+            click(await screen.findByRole('button', { name: /用 B/ }))
+            expect(await screen.findByRole('alert')).toHaveTextContent(`没定成：${WHY}，你的选择没记下。`)
+            expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+            click(screen.getByRole('button', { name: '收起这题' }))
+            await screen.findByText('第 2 件，共 5 件')
+        })
+        it('answered in another tab: 不用定了 goes on too, and the way back to that answer stays', async () => {
+            open('/review', { markAsks: async (l) => ({ gone: [], decided: l }) })
+            await head('冬季橱窗用哪张海报？')
+            click(screen.getByRole('button', { name: '不用定了' }))
+            await screen.findByText('第 2 件，共 5 件')
+            expect(status()).toHaveTextContent('「冬季橱窗用哪张海报？」你已经定过了')
+        })
+        it('a real failure is still said, for 先放着 too, and can be tried again', async () => {
+            const markAsks = vi.fn(async (): Promise<Marked> => ALL).mockRejectedValueOnce(new SourceError('服务器没响应'))
+            open('/review', { markAsks })
+            await head('冬季橱窗用哪张海报？')
+            press({ key: 's' })
+            await waitFor(() => expect(status()).toHaveTextContent('没存住：连不上服务器。「冬季橱窗用哪张海报？」还在「要你定的」里'))
+            click(within(status()).getByRole('button', { name: '再试' }))
+            await waitFor(() => expect(status()).toHaveTextContent('先放着，明天 08:00 回来'))
+            expect(markAsks).toHaveBeenCalledTimes(2)
+        })
+        it('on the page of a report: 不用定了 does not fail, and an answer says why in the toast', async () => {
+            const base = await createMockSource({ latency: 0 }).asks(), two = base.filter((a) => a.reportId === 'r-home').slice(0, 2)
+            open('/r/r-home', { asks: async () => two, asksOfItem: async () => [], markAsks: without(two[0]!.id), answerAsk: async () => { throw new SourceError(`${WHY}，你的选择没记下`, 'not_found') } })
+            const region = await screen.findByRole('region', { name: two[0]!.question })
+            click(within(region).getByRole('button', { name: '不用定了' }))
+            await waitFor(() => expect(status()).toHaveTextContent(`收起了：${WHY}`))
+            expect(within(status()).queryByRole('button', { name: /撤回|再试/ })).toBeNull()
+            click(within(screen.getByRole('region', { name: two[1]!.question })).getAllByRole('button').find((b) => b.className.includes('m-opt'))!)
+            await waitFor(() => expect(status()).toHaveTextContent(`没定成：${WHY}，你的选择没记下`))
+            expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
+        })
     })
 
     describe('one report, several questions', () => {
@@ -641,7 +720,7 @@ describe('finding the way', () => {
     })
     it('a report that is gone offers no retry', async () => {
         open('/r/nope')
-        expect(await screen.findByRole('alert')).toHaveTextContent('报告没取到：它已经不在了')
+        expect(await screen.findByRole('alert')).toHaveTextContent('报告没取到：服务器上没有这份报告，可能已经删掉了')
         expect(screen.queryByRole('button', { name: '重试' })).toBeNull()
     })
     it('a paused item says when the words will be read', async () => {

@@ -1,10 +1,10 @@
 import { fromHub } from '@/i18n/runtime'
 import { useRef, useState } from 'react'
 import { useAnswerAsk, useMarkAsks, useReopenAsk } from '../api/hooks'
-import type { Ask as AskItem } from '../api/desk'
+import type { Ask as AskItem, Marked } from '../api/desk'
 import { byAdvice } from '../api/matters'
 import { keep as keepOut, online, takeOut, useFlush, useWaits, type Answer, type Say } from '../api/outbox'
-import { Button, IconAsk, IconLock, IconStar, Stats, choicesHeld, plain, returnDraft, toast, why } from '../kit'
+import { Button, IconAsk, IconLock, IconStar, Stats, choicesHeld, plain, returnDraft, saysNo, toast, orAgain, why } from '../kit'
 
 export { online }
 
@@ -15,12 +15,26 @@ export { online }
  */
 type Kept = { was?: Done; out: Answer | Say; done?: (r: { stillOpen?: boolean } | void) => boolean | void; failed?: (error: unknown) => void }
 /** One question answered in this run, with how to take it back. */
-export type Done = { ask: AskItem; said: string; optionId?: string; note?: string; memoryId?: string; /** Decided on another page or device: what was picked there is not known here. */ elsewhere?: boolean }
+export type Done = { ask: AskItem; said: string; optionId?: string; note?: string; memoryId?: string; /** Decided on another page or device: what was picked there is not known here. */ elsewhere?: boolean; /** The question is not in its report any more: put away, with nothing to take back. */ gone?: boolean }
 
 /** The hub refused because the question has an answer already. Another try cannot help; taking that answer back can. */
 export const decidedElsewhere = (e: unknown) => (e as { code?: string } | null)?.code === 'invalid_transition'
 export const doneElsewhere = (ask: AskItem): Done => ({ ask, said: '在别处定过了', elsewhere: true })
 export const ELSEWHERE = '这件在别处定过了，你刚才选的没算'
+
+/** A question by its first words, several by their number. */
+export const nameOfAsks = (l: AskItem[]) => (l.length > 1 ? `${l.length} 题` : `「${plain(l[0]!.question, 16)}」`)
+/**
+ * What to say after 不用定了 or 先放着. A question that its employee took out of the report, or that was answered meanwhile, needs
+ * nothing any more: the user wanted it away and it is away. changed: only these can be taken back.
+ */
+export function markedWords(l: AskItem[], r: Marked, done: (changed: AskItem[]) => string): { text: string; changed: AskItem[] } {
+    const over = new Set([...r.gone.map((g) => g.id), ...r.decided]), changed = l.filter((a) => !over.has(a.id)), reason = r.gone.find((g) => g.why)?.why
+    const decided = r.decided.length ? `${changed.length || r.gone.length ? `另外 ${r.decided.length} 题` : nameOfAsks(l)}你已经定过了` : ''
+    const gone = r.gone.length ? `${changed.length ? `另外 ${r.gone.length} 题` : r.decided.length ? `${r.gone.length} 题` : nameOfAsks(l)}收起了${reason ? `：${reason}` : ''}` : ''
+    return { changed, text: [changed.length ? done(changed) : '', gone, decided].filter(Boolean).join('。') }
+}
+export const goneDone = (ask: AskItem, why: string): Done => ({ ask, said: why || '收起了', gone: true })
 
 export const KEPT = '先存着，连上就发'
 
@@ -41,7 +55,7 @@ export function useSendWaiting() {
             if (o.kind === 'say') { returnDraft(o.draft, o.text); toast(`先存着的那条没发出去：${why(e)}。字放回框里了`); return }
             if (told) return
             if (o.note && o.draft) returnDraft(o.draft, o.note)
-            toast(`先存着的一个决定没定成：${why(e)}。它还在「要你定的」里`)
+            toast(`先存着的一个决定没定成：${why(e)}${(e as { code?: string } | null)?.code === 'not_found' ? '' : '。这题还在「要你定的」里'}`)
         },
     })
 }
@@ -98,7 +112,7 @@ export function useAnswers() {
     /** Answered on another page before this one: it stands as decided, and another try cannot help. Anything else is said under the question. */
     const fell = (d: Done, error: unknown) => {
         if (decidedElsewhere(error)) { const was = doneElsewhere(d.ask); keep(d.ask.id, was); toast(ELSEWHERE, { label: '撤回那次', run: () => void undo([was]) }); return 'elsewhere' }
-        keep(d.ask.id, null); fault([d.ask.id], { error, again: () => void take([d]) }); return 'failed'
+        keep(d.ask.id, null); fault([d.ask.id], { error, again: () => void take([d]) }); return { error }
     }
     const post = async (d: Done) => {
         setFlying((n) => n + 1)
@@ -113,7 +127,7 @@ export function useAnswers() {
         for (const d of ds) {
             if (takeKept(d.ask.id)) { keep(d.ask.id, null); continue }
             if (!online()) { left++; continue }
-            try { await reopen.mutateAsync([d.ask.id]); keep(d.ask.id, null) } catch (e) { toast(`没撤回：${why(e)}`, { label: '重试', run: () => void undo([d]) }); return }
+            try { await reopen.mutateAsync([d.ask.id]); keep(d.ask.id, null) } catch (e) { toast(`没撤回：${why(e)}`, ...orAgain(e, '重试', () => void undo([d]))); return }
         }
         toast(left ? '没有网络，连上再撤回' : '撤回了')
     }
@@ -122,11 +136,13 @@ export function useAnswers() {
         fault(ds.map((d) => d.ask.id))
         const back = { label: '撤回', run: () => void undo(ds) }
         if (!online()) { ds.forEach((d) => { keep(d.ask.id, d); keepForLater(d.ask.id, { out: answerOut(d), failed: (e) => void fell(d, e) }) }); toast(KEPT, back); return true }
-        const ok: Done[] = [], left: Done[] = []
-        for (const d of ds) { const r = await post(d); if (r === 'done') ok.push(d); else if (r === 'failed') left.push(d) }
-        if (left.length) toast(left.length > 1 ? `${left.length} 个没定成，原因写在题下面` : `「${plain(left[0]!.ask.question, 16)}」没定成`, { label: '重试', run: () => void take(left, done) })
+        const ok: Done[] = [], left: Done[] = [], no: { d: Done; error: unknown }[] = []
+        for (const d of ds) { const r = await post(d); if (r === 'done') ok.push(d); else if (typeof r === 'object') { if (saysNo(r.error)) no.push({ d, error: r.error }); else left.push(d) } }
+        // What the server will not take: the question may leave the page with it, so the reason stands here.
+        if (no.length) toast(`${nameOfAsks(no.map((x) => x.d.ask))}没定成：${why(no[0]!.error)}`, ...(left.length ? [{ label: '重试', run: () => void take(left, done) }] : []))
+        else if (left.length) toast(left.length > 1 ? `${left.length} 个没定成，原因写在题下面` : `「${plain(left[0]!.ask.question, 16)}」没定成`, { label: '重试', run: () => void take(left, done) })
         else if (ok.length) toast(done ?? (ok.length > 1 ? `${ok.length} 个都按推荐定了` : plain(ok[0]!.said, 24)), { label: '撤回', run: () => void undo(ok) })
-        return !left.length
+        return !left.length && !no.length
     }
     return {
         settled, errors, busy: flying > 0, arrange,
@@ -141,7 +157,10 @@ export function useAnswers() {
         drop: (a: AskItem, twins: AskItem[] = []) => {
             const ds = [a, ...twins].map((x): Done => ({ ask: x, said: '不用定了' })), again = () => {
                 if (!online()) return toast('没有网络，连上再点')
-                mark.mutateAsync([ds.map((d) => d.ask.id), { op: 'close' }]).then(() => { ds.forEach((d) => keep(d.ask.id, d)); toast(`「${plain(a.question, 16)}」不用定了`, { label: '撤回', run: () => void undo(ds) }) }, (e: unknown) => toast(`没关掉：${why(e)}`, { label: '再试', run: again }))
+                mark.mutateAsync([ds.map((d) => d.ask.id), { op: 'close' }]).then((r) => {
+                    const { text, changed } = markedWords(ds.map((d) => d.ask), r, () => `「${plain(a.question, 16)}」不用定了`), kept = ds.filter((d) => changed.includes(d.ask))
+                    fault(ds.map((d) => d.ask.id)); kept.forEach((d) => keep(d.ask.id, d)); toast(text, ...(kept.length ? [{ label: '撤回', run: () => void undo(kept) }] : []))
+                }, (e: unknown) => toast(`没关掉：${why(e)}`, ...orAgain(e, '再试', again)))
             }
             again()
         },

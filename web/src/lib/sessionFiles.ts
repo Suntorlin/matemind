@@ -39,7 +39,7 @@ export function plainReason(message: string): { off: true } | { off?: false; tex
     const says = (text: string) => ({ text })
     if (/RPC (handler|socket)|CLI (is not connected|disconnected)|inactive|session path not available/i.test(message)) return { off: true }
     if (/not a git repository/i.test(message)) return says('这个文件夹没有用 Git，没有改动可看')
-    if (/ENOENT|no such file|failed to access/i.test(message)) return says('它已经不在了')
+    if (/ENOENT|no such file|failed to access/i.test(message)) return says('这个文件已经删掉或者改名了')
     if (/EACCES|EPERM|access denied/i.test(message)) return says('这台机器不让读它')
     if (/YOLO/i.test(message)) return says('它在员工的工作文件夹外面，不能看')
     if (/larger than|too large/i.test(message)) return says('文件太大，这里打不开，可以下载')

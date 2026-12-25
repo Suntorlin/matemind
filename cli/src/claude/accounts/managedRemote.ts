@@ -93,6 +93,8 @@ export class ManagedClaudeRemote {
             // would create an unsolicited duplicate turn after an otherwise idle
             // account switch.
             const resumeWithoutMessage = resumeRequested && process.env.MATEMIND_CLAUDE_ACCOUNT_RESUME_IDLE === '1';
+            // A line that was asleep: Claude takes up the conversation when the first message comes, with its system prompt.
+            const resumeOnMessage = process.env.MATEMIND_CLAUDE_ACCOUNT_RESUME_IDLE === 'message';
             let resumeSeedConsumed = false;
             let prepared: AccountProfile | null = null;
             const prepare = async (id: string) => {
@@ -114,7 +116,7 @@ export class ManagedClaudeRemote {
                     onSessionFound: id => { sessionId = id; opts.onSessionFound(id); },
                     onMessage: message => { this.handoff.observe(message); if (message.type === 'assistant') publish('active'); opts.onMessage(message); },
                     nextMessage: async signal => {
-                        if (resumeRequested && !resumeWithoutMessage && !resumeSeedConsumed) {
+                        if (resumeRequested && !resumeWithoutMessage && !resumeOnMessage && !resumeSeedConsumed) {
                             resumeSeedConsumed = true;
                             lastMode = lastMode ?? { permissionMode: 'default' };
                             return { message: '继续当前会话。不要重复已经完成的工作。', mode: lastMode };

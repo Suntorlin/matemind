@@ -145,5 +145,8 @@ export class SourceError extends Error {
     }
 }
 
+/** Something the server does not have: always with its name. Who removed it, and when, is said only where that is on record. */
+export const noSuch = (what: string) => `服务器上没有${what}，可能已经删掉了`
+
 /** now: how long the text is, when the page counted it. */
 export const tooLong = (max: number, now?: number) => `太长了，最多 ${max.toLocaleString('en')} 个字${now ? `，现在 ${now.toLocaleString('en')} 个` : ''}`

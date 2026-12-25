@@ -39,9 +39,12 @@ describe('drill mode: no paid calls', () => {
         db.query("INSERT INTO work_lines (id, namespace, kind, root_id, status, created_at, updated_at) VALUES ('ld', 'default', 'clone', 'ld', 'running', ?, ?)").run(now, now)
         db.query("INSERT INTO line_specs (line_id, namespace, employee_id, title, brief, coordinates) VALUES ('ld', 'default', 'matemind', '演练', '部署后验证', '{}')").run()
         db.query("INSERT INTO deliveries (id, namespace, line_id, kind, text, created_at) VALUES ('dd1', 'default', 'ld', 'result', '做完了。经验：部署后要在真实页面刷新确认，不能只看健康检查。', ?)").run(now)
+        // The user really said it: an agent's word alone is not enough (oneStore.test.ts).
+        db.query("INSERT INTO line_commands (id, namespace, actor_id, operation, request_id, payload_hash, created_at) VALUES ('c-said', 'default', 'user', 'post', 'c-said', 'h', ?)").run(now)
+        db.query("INSERT INTO line_queue (id, namespace, command_id, work_line_id, destination_line_id, control_line_id, sender_line_id, scope, kind, text, status, created_at, updated_at) VALUES ('q-said', 'default', 'c-said', 'ld', 'ld', 'ld', NULL, 'line', 'message', '以后部署完都要在真实页面刷新确认。', 'completed', ?, ?)").run(now, now)
         const caller = { kind: 'line' as const, lineId: 'ld' as never, sessionId: 's' as never, bindingVersion: 1 }
 
-        expect((await app.mcp.call('memory_write', caller, { text: '部署后要在真实页面刷新确认。', origin: 'user_said', request_id: 'd1' })).status).toBe(200)
+        expect((await app.mcp.call('memory_write', caller, { text: '以后部署完都要在真实页面刷新确认。', origin: 'user_said', request_id: 'd1' })).status).toBe(200)
         expect((await app.mcp.call('memory_search', caller, { query: '真实页面' })).status).toBe(200)
         expect(await app.kernel.statusPack.render('ld')).toContain('还有 1 条可查')
         await app.kernel.outboxHandlers.get('memory.ingest')({ sourceRef: 'delivery:dd1', lineId: 'ld' }, { id: 'obd', attempt: 1 })

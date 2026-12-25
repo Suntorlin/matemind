@@ -29,6 +29,7 @@ import { resolveEmployeeDir } from '@/modules/employees/employeeIdentityCopy';
 import { buildMachineMetadata } from '@/agent/sessionFactory';
 import { configuration } from '@/configuration';
 import { getProjectPath } from '@/claude/utils/path';
+import { claudeCheckSession } from '@/claude/utils/claudeCheckSession';
 import { claudeEffortArgs } from '@/claude/modelMode';
 
 export async function startRunner(): Promise<void> {
@@ -359,6 +360,9 @@ export async function startRunner(): Promise<void> {
             const targetDir = getProjectPath(directory, target.configDir);
             const targetFile = join(targetDir, `${options.resumeSessionId}.jsonl`);
             await fs.mkdir(targetDir, { recursive: true, mode: 0o700 });
+            // A resume without its transcript starts a Claude that exits on its first message. Say so now: the caller
+            // can start a new conversation instead.
+            if (!claudeCheckSession(options.resumeSessionId, directory, source)) throw new Error('原对话的记录不在这台机器上');
             if (sourceFile !== targetFile) await fs.copyFile(sourceFile, targetFile);
           }
           extraEnv.MATEMIND_CLAUDE_ACCOUNT_HANDOFF = '1';
@@ -367,7 +371,7 @@ export async function startRunner(): Promise<void> {
           // The transcript is copied into the target account directory above;
           // an explicit account switch must wait for the next real user message
           // instead of manufacturing a new turn on startup.
-          if (options.resumeSessionId) extraEnv.MATEMIND_CLAUDE_ACCOUNT_RESUME_IDLE = '1';
+          if (options.resumeSessionId) extraEnv.MATEMIND_CLAUDE_ACCOUNT_RESUME_IDLE = options.resumeWhen === 'message' ? 'message' : '1';
         }
         if (options.token) {
           if (options.agent === 'codex') {

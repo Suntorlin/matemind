@@ -34,7 +34,7 @@ export function HandoverPage() {
     return (
         <Page nav="home" title="交班" detail fixed>
             <Work dock={h ? <Dock placeholder="说一段总评，小哈分给对应的人" busy={busy} files onSend={(text, attachments) => send({ text, employeeId: null, attachments })} /> : undefined}>
-                <BarHead back={{ to: P.home, label: '收件箱' }} title={h ? handoverName(h.at) : h === null ? '还没有交班' : '交班'} stats={h ? nightStats(h) : undefined} />
+                <BarHead back={{ label: '收件箱' }} title={h ? handoverName(h.at) : h === null ? '还没有交班' : '交班'} stats={h ? nightStats(h) : undefined} />
                 <Load q={{ ...q, error: listError(q.error) }} what="交班">{(d) => (d ? <Letter h={d} /> : <p className="m-soft">小哈每天早上写一份：做完了什么，哪些没来问你，哪些退回重做。写好了会出现在收件箱。</p>)}</Load>
             </Work>
             {layer}

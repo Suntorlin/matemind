@@ -33,7 +33,7 @@ describe('设置', () => {
         cleanup()
         open('about')
         await screen.findByRole('heading', { level: 1, name: '关于' })
-        expect(screen.getByRole('button', { name: '回到设置' })).toBeTruthy()
+        expect(screen.getByRole('button', { name: '回到收件箱' })).toBeTruthy() // opened by its link: no page before it
         expect(screen.queryByRole('navigation', { name: '设置分组' })).toBeNull()
     })
     it('the look changes at once, also with the arrow keys', async () => {

@@ -43,11 +43,15 @@ describe('返回', () => {
         await press('回到我'); await at(router, '/me')
     })
 
-    it('a work opened by its link: 返回 is 展厅, 返回 again is 我, and the work does not come back', async () => {
+    it('a work opened by its link: 返回 is 收件箱 and is called so, and the work does not come back', async () => {
         const { router } = renderAt('/me/gallery?r=w2')
-        await press('展厅'); await at(router, '/me/gallery')
-        await press('回到我'); await at(router, '/me')
+        await press('收件箱'); await at(router, '/')
         expect(router.history.length).toBe(1)
+    })
+
+    it('a work opened by its link and taken down: 展厅, where the others are', async () => {
+        const { router } = renderAt('/me/gallery?r=w2')
+        await press('移出展厅'); await press('移出'); await at(router, '/me/gallery')
     })
 
     it('a work taken down leaves one 展厅 behind it, not two', async () => {
@@ -65,18 +69,36 @@ describe('返回', () => {
         await press('返回'); await at(router, '/')
     })
 
+    it('the browser brought the tab back without the pages before it: 返回 is 收件箱, and not nothing', async () => {
+        const { router } = renderAt('/items/i-x')
+        await screen.findByLabelText('接着说')
+        // The page still has its number, and going back does nothing.
+        Object.assign(router.history.location.state, { __TSR_index: 4 })
+        vi.spyOn(router.history, 'back').mockImplementation(() => {})
+        await press('返回'); await at(router, '/')
+    })
+
     it('from 任务总览 into an employee: 返回 is 任务总览', async () => {
         const { router } = renderAt('/me/overview')
         const row = await waitFor(() => { const a = document.querySelector<HTMLAnchorElement>('.m-main a[href^="/staff/"]'); expect(a).toBeTruthy(); return a! })
         fireEvent.click(row); await at(router, row.getAttribute('href')!)
         await press('回到员工'); await at(router, '/me/overview')
-        await press('回到我'); await at(router, '/me')
+        await press('回到收件箱'); await at(router, '/')
     })
 
-    for (const [path, name, parent] of [['/staff/ds', '回到员工', '/staff'], ['/me/memory', '回到我', '/me'], ['/me/schedules', '回到我', '/me'], ['/me/runtime', '回到我', '/me'], ['/me/settings', '回到我', '/me'], ['/me/overview', '回到我', '/me'], ['/handover', '回到收件箱', '/'], ['/items/i-x', '返回', '/items'], ['/r/r-brief', '返回', '/']] as const) {
-        it(`${path} opened by its link: 返回 puts ${parent} in its place`, async () => {
+    it('a group of 设置 opened from its list on a phone: 返回 is the list', async () => {
+        vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('760px'), addEventListener() {}, removeEventListener() {} }))
+        try {
+            const { router } = renderAt('/me/settings')
+            await openLink('/me/settings?g=about'); await at(router, '/me/settings?g=about')
+            await press('回到设置'); await at(router, '/me/settings')
+        } finally { vi.unstubAllGlobals() }
+    })
+
+    for (const [path, name] of [['/staff/ds', '回到收件箱'], ['/me/memory', '回到收件箱'], ['/me/schedules', '回到收件箱'], ['/me/runtime', '回到收件箱'], ['/me/settings', '回到收件箱'], ['/me/overview', '回到收件箱'], ['/me/gallery', '回到收件箱'], ['/handover', '回到收件箱'], ['/items/i-x', '返回'], ['/r/r-brief', '返回']] as const) {
+        it(`${path} opened by its link: 返回 puts 收件箱 in its place, and says so`, async () => {
             const { router } = renderAt(path)
-            await press(name); await at(router, parent)
+            await press(name); await at(router, '/')
             expect(router.history.length).toBe(1)
         })
     }

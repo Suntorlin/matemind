@@ -18,7 +18,7 @@ import { RemoveStaff } from './RemoveStaff'
 const TABS = [{ value: 'work', label: '事情' }, { value: 'rules', label: '规矩' }, { value: 'set', label: '设置' }] as const
 type Tab = (typeof TABS)[number]['value']
 const tabOf = (view: string | undefined, gone?: boolean): Tab => TABS.find((t) => t.value === view && !(gone && t.value === 'set'))?.value ?? 'work'
-const BACK = { to: P.staff, label: '员工' }
+const BACK = { label: '员工' }
 
 /** One employee on one line, then one of three views: its work, its rules, its settings. */
 export function PersonPage(props: { id: string; view?: string }) {

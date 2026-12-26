@@ -25,7 +25,7 @@ export function follow(queue: Matter[], live: AskItem[]): Matter[] {
 
 /** 过一遍: one report at a time, whole on the left, all its questions on the right. The order is fixed on entry. */
 export function ReviewPage(props: { ask?: string }) {
-    const asks = useMatters(), exit = useBack(P.home)
+    const asks = useMatters(), exit = useBack()
     const [queue, setQueue] = useState<Matter[] | null>(null)
     useEffect(() => { if (asks.data && !queue) setQueue(asks.data) }, [asks.data, queue])
     return (

@@ -10,7 +10,7 @@ import { MemoryOutbox } from './memoryDraft'
 import { MemoryPage, branches, cellsFor, matches, missing } from './Memory'
 
 const go = vi.fn()
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => go, useRouter: () => ({ history: { back: vi.fn() } }) }))
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => go, useRouter: () => ({ history: { back: vi.fn(), location: { state: {} } } }) }))
 
 function open(patch: Partial<DataSource> = {}, entry?: string) {
     const source = Object.assign(createMockSource({ latency: 0 }), patch) as DataSource

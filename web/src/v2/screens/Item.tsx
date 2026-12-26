@@ -33,7 +33,7 @@ type Thinking = Extract<Turn, { role: 'agent' }>
  * Pages turn sideways: a swipe on the trackpad or the phone, ← →, or the two arrows.
  */
 export function ItemPage(props: { id: string; report?: string }) {
-    const talk = useConversation(props.id), back = useBack(P.items), wide = useWide()
+    const talk = useConversation(props.id), back = useBack(), wide = useWide()
     const list = wide ? <ItemList current={talk.data?.itemId ?? props.id} /> : undefined
     return (
         <Page nav="items" title={talk.data ? nameOf(talk.data) : '事项'} detail fixed>

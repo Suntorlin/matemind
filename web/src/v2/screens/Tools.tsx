@@ -18,7 +18,7 @@ import { AddressBar, BarHead, Blank, Button, CodeText, DiffText, Empty, Fail, Fi
 
 const TABS = [{ value: 'terminal', label: '终端' }, { value: 'files', label: '文件' }, { value: 'changes', label: '改动' }, { value: 'preview', label: '预览' }] as const
 type Tab = (typeof TABS)[number]['value']
-const BACK = { to: P.runtime, label: '上一页' }
+const BACK = { label: '上一页' }
 
 /** 终端和文件: where one employee works. The terminal, the files, what changed, and a page he made. ?f= is one file. */
 export function ToolsPage(props: { id: string; tab?: string; file?: string; staged?: boolean }) {
@@ -54,8 +54,8 @@ function Tools(props: { api: ApiClient; id: string; tab: Tab; file?: string; sta
                     </>
                 )}
             </ToolFrame>
-            {file === undefined ? null : session ? <OneFile key={`${file}:${props.staged}`} api={api} session={session} path={file} staged={tab === 'changes' ? props.staged : undefined} back={P.tools(id, tab)} />
-                : <ToolFrame head={<BarHead back={{ to: P.tools(id, tab), label: '文件列表' }} title={fileNameOf(file)} />}>{missing}</ToolFrame>}
+            {file === undefined ? null : session ? <OneFile key={`${file}:${props.staged}`} api={api} session={session} path={file} staged={tab === 'changes' ? props.staged : undefined} />
+                : <ToolFrame head={<BarHead back={{ label: '文件列表' }} title={fileNameOf(file)} />}>{missing}</ToolFrame>}
         </>
     )
 }
@@ -196,7 +196,7 @@ function Changes(props: { api: ApiClient; session: Session }) {
 const textOf = (content: string | undefined) => { const d = content ? decodeBase64(content) : { text: '', ok: true }; return d.ok ? d.text : '' }
 
 /** One file. staged: from 改动, and which changes; undefined: from 文件, so the text comes first. */
-function OneFile(props: { api: ApiClient; session: Session; path: string; staged?: boolean; back: string }) {
+function OneFile(props: { api: ApiClient; session: Session; path: string; staged?: boolean }) {
     const { api, session, path, staged } = props, id = session.id, git = !isOutsideFolder(path), [mode, setMode] = useState<'diff' | 'text' | null>(null)
     const diff = useQuery({ queryKey: queryKeys.gitFileDiff(id, path, staged), queryFn: () => api.getGitDiffFile(id, path, staged), enabled: git && staged !== undefined })
     const file = useQuery({ queryKey: queryKeys.sessionFile(id, path), queryFn: () => api.readSessionFile(id, path) })
@@ -221,7 +221,7 @@ function OneFile(props: { api: ApiClient; session: Session; path: string; staged
     }
     return (
         <ToolFrame head={
-            <BarHead back={{ to: props.back, label: '文件列表' }} title={fileNameOf(path)} note={folderOf(path)} end={<>
+            <BarHead back={{ label: '文件列表' }} title={fileNameOf(path)} note={folderOf(path)} end={<>
                 {canCopy && !showDiff ? <IconButton label="复制全文" onClick={() => copy(read.text, '复制了全文')}><IconCopy /></IconButton> : null}
                 <IconButton label="下载" disabled={isDownloading(path)} onClick={() => void download(path)}><IconDownload /></IconButton>
             </>}>{patch ? <Segments label="怎么看" value={showDiff ? 'diff' : 'text'} options={[{ value: 'diff', label: '改动' }, { value: 'text', label: '全文' }]} onPick={setMode} /> : null}</BarHead>

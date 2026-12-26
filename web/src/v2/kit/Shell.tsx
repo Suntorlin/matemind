@@ -59,17 +59,32 @@ export function useOnline(): boolean {
 }
 
 /**
- * Back: the page before this one. A page opened from outside has none, so the parent page takes its place. It never adds
- * a page to the history: then two pages would send the user to and fro. Every 返回 uses this, not a link to the parent.
+ * Back: the page before this one. A page opened from outside has none, so 收件箱, the home page, takes its place. It never adds
+ * a page to the history: then two pages would send the user to and fro. Every 返回 uses this. to: for a page that is gone now, where its things are.
+ *
+ * The number of the page is kept with the page, also when the browser brings a tab back without the pages before it. Going back
+ * then does nothing at all, however often it is pressed (seen on a phone). Still here after a moment: the home page.
  */
-export function useBack(parent: string) {
+const STILL_HERE_MS = 350
+export function useBack(to: string = P.home) {
     const router = useRouter(), go = useGo()
-    return () => (((router.history.location.state as { __TSR_index?: number }).__TSR_index ?? 0) > 0 ? router.history.back() : go(parent, true))
+    return () => {
+        const { history } = router, state = () => history.location.state as { __TSR_index?: number; __TSR_key?: string }, was = state()
+        if (!((was.__TSR_index ?? 0) > 0)) return go(to, true)
+        history.back()
+        setTimeout(() => { if (state().__TSR_key === was.__TSR_key) go(to, true) }, STILL_HERE_MS)
+    }
 }
 
-export function Back(props: { to: string; label: string }) {
-    const back = useBack(props.to)
-    return <button type="button" className="m-back" onClick={back}><IconBack />{props.label}</button>
+/** The name of the place 返回 leads to: the home page when there is none before this one. */
+export function useBackName(label: string): string {
+    const router = useRouter()
+    return ((router.history.location.state as { __TSR_index?: number }).__TSR_index ?? 0) > 0 ? label : '收件箱'
+}
+
+export function Back(props: { label: string }) {
+    const back = useBack(), name = useBackName(props.label)
+    return <button type="button" className="m-back" onClick={back}><IconBack />{name}</button>
 }
 
 /**

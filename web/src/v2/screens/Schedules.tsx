@@ -37,7 +37,7 @@ export function SchedulesPage(props: { open?: string }) {
             <Body>
                 {all.length ? <div {...menu}><Lists all={all} fresh={fresh} act={act} picked={picked} onOpen={show} onNew={() => setAdding(true)} /></div> : (
                     <>
-                        <BarHead back={{ to: P.me, label: '我' }} title="定时" end={<Button onClick={() => setAdding(true)}>新建</Button>} />
+                        <BarHead back={{ label: '我' }} title="定时" end={<Button onClick={() => setAdding(true)}>新建</Button>} />
                         <Load q={q} what="定时">{() => <Empty title="还没有定时">点新建，用一句话说清谁在什么时候做什么。</Empty>}</Load>
                     </>
                 )}
@@ -73,7 +73,7 @@ function Lists(props: { all: Schedule[]; fresh?: Schedule; act: ScheduleActions;
     const tick = (rows: Schedule[]) => (picked.on ? <TextButton onClick={() => picked.all(rows)}>{rows.every((s) => picked.ids.has(s.id)) ? '都不选' : '全选'}</TextButton> : undefined)
     return (
         <>
-            <BarHead back={{ to: P.me, label: '我' }} title="定时" stats={scheduleStats(all)} note={still ? <span className="m-still">{still}</span> : undefined} end={<Button onClick={props.onNew}>新建</Button>}>
+            <BarHead back={{ label: '我' }} title="定时" stats={scheduleStats(all)} note={still ? <span className="m-still">{still}</span> : undefined} end={<Button onClick={props.onNew}>新建</Button>}>
                 {all.length > SEARCH_FROM ? <SearchBox value={text} onChange={setText} placeholder="找一个定时" /> : null}
                 {people.length > 1 ? <Pick look="pill" label="员工" value={who} onPick={setWho} options={[{ value: '', label: '所有员工' }, ...people.map((id) => ({ value: id, label: names.get(id)!.name, sub: `${all.filter((s) => s.employeeId === id).length} 个`, lead: <Avatar id={id} state="done" size={28} /> })), ...(orphans ? [{ value: NOBODY, label: '没指定员工', sub: `${orphans} 个` }] : [])]} /> : null}
             </BarHead>

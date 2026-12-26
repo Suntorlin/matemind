@@ -4,7 +4,7 @@ import { Avatar } from './Avatar'
 import { IconButton } from './Controls'
 import { IconBack } from './Icons'
 import { A } from './links'
-import { useBack } from './Shell'
+import { useBack, useBackName } from './Shell'
 import { why } from './words'
 
 /** The padded body of a scrolling page. One width, so the left edge does not move from page to page. */
@@ -25,13 +25,13 @@ export function Head(props: { title: ReactNode; note?: ReactNode; stats?: StatOf
 
 /**
  * The whole top of a list page in one line (UI.md §6.5): back, title, counts, then search and filters, then one control.
- * Phone: two lines, the second one holds the search and the filters. `back` goes to the page above.
+ * Phone: two lines, the second one holds the search and the filters. `back` names the page above; it goes to the page before this one, or home.
  *
- *   <BarHead back={{ to: P.me, label: '我' }} title="定时" stats={[{ icon: IconRepeat, n: 47, label: '暂停' }]} end={<Button onClick={add}>新建</Button>}>
+ *   <BarHead back={{ label: '我' }} title="定时" stats={[{ icon: IconRepeat, n: 47, label: '暂停' }]} end={<Button onClick={add}>新建</Button>}>
  *       <SearchBox … /><Pick look="pill" … />
  *   </BarHead>
  */
-export function BarHead(props: { title: ReactNode; back?: { to: string; label: string }; lead?: ReactNode; stats?: StatOf[]; /** Counts that are controls (CountLinks), in the place of stats. */ counts?: ReactNode; note?: ReactNode; end?: ReactNode; children?: ReactNode }) {
+export function BarHead(props: { title: ReactNode; back?: { label: string }; lead?: ReactNode; stats?: StatOf[]; /** Counts that are controls (CountLinks), in the place of stats. */ counts?: ReactNode; note?: ReactNode; end?: ReactNode; children?: ReactNode }) {
     return (
         <header className="m-barhead">
             {props.back ? <BackIcon {...props.back} /> : null}
@@ -45,9 +45,9 @@ export function BarHead(props: { title: ReactNode; back?: { to: string; label: s
     )
 }
 
-function BackIcon(props: { to: string; label: string }) {
-    const back = useBack(props.to)
-    return <IconButton label={`回到${props.label}`} onClick={back}><IconBack /></IconButton>
+function BackIcon(props: { label: string }) {
+    const back = useBack(), name = useBackName(props.label)
+    return <IconButton label={`回到${name}`} onClick={back}><IconBack /></IconButton>
 }
 
 /** A titled group. An empty group is left out by the page, not shown with 0. */

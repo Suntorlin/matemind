@@ -114,7 +114,7 @@ export function MemoryPage(props: { entry?: string }) {
     return (
         <Page nav="me" title="记忆" detail>
             <Body>
-                <BarHead back={{ to: P.me, label: '我' }} title="记忆" end={<><SearchBox value={q} onChange={setQ} placeholder="搜规矩和事实" /><Pick label="怎么看" value={view} options={[{ value: 'employee', label: '按员工看' }, { value: 'domain', label: '按领域看' }]} onPick={(v) => setView(v as View)} /></>}>
+                <BarHead back={{ label: '我' }} title="记忆" end={<><SearchBox value={q} onChange={setQ} placeholder="搜规矩和事实" /><Pick label="怎么看" value={view} options={[{ value: 'employee', label: '按员工看' }, { value: 'domain', label: '按领域看' }]} onPick={(v) => setView(v as View)} /></>}>
                     <Stages stages={numbered} now={stage} onPick={(k) => { setStage(k as StageKey); setSpot(null) }} />
                     <Waiting />
                 </BarHead>

@@ -36,7 +36,7 @@ export function OverviewPage() {
     return (
         <Page nav="me" title="任务总览" detail>
             <Body>
-                <BarHead back={{ to: P.me, label: '我' }} title="任务总览" counts={t ? <CountLinks label="现在" items={[
+                <BarHead back={{ label: '我' }} title="任务总览" counts={t ? <CountLinks label="现在" items={[
                         { icon: IconAsk, n: t.asks, label: '要你定', tone: 'wait', onClick: () => go(P.review()) },
                         { icon: IconRun, n: t.running, label: '在做', onClick: () => go(P.items) },
                         { icon: IconPause, n: t.held, label: inTwo('暂停', 'Paused'), onClick: () => go(P.items) },

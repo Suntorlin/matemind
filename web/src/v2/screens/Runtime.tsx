@@ -14,7 +14,7 @@ export function RuntimePage() {
     return (
         <Page nav="me" title="运行情况" detail>
             <Body>
-                <BarHead back={{ to: P.me, label: '我' }} title="运行情况" stats={ready ? [
+                <BarHead back={{ label: '我' }} title="运行情况" stats={ready ? [
                     { icon: IconStuck, n: ready.stuck.length + ready.other.length + ready.bad.length, label: '要你管', tone: 'wait' }, { icon: IconLeft, n: ready.own.length, label: '遗留问题' },
                     ...(t ? [{ icon: IconRun, n: t.running, label: '在做' }, { icon: IconPause, n: t.held, label: inTwo('暂停', 'Paused') }, { icon: IconNote, n: t.noted, label: '先记下' }] : []),
                 ] : undefined}

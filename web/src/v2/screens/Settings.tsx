@@ -32,7 +32,7 @@ export function SettingsPage(props: { group?: string }) {
     return (
         <Page nav="me" title={open ? `设置，${open.label}` : '设置'} detail>
             <Body>
-                <BarHead back={phone && open ? { to: P.settings, label: '设置' } : { to: P.me, label: '我' }} title={phone && open ? open.label : '设置'} />
+                <BarHead back={phone && open ? { label: '设置' } : { label: '我' }} title={phone && open ? open.label : '设置'} />
                 {open ? <SetFrame groups={phone ? undefined : GROUPS.map((g) => ({ to: P.settingsOf(g.key), label: g.label, current: g === open }))}><div key={open.key}>{open.show()}</div></SetFrame>
                     : <Rows label="设置分组">{GROUPS.map((g) => <Row key={g.key} title={g.label} to={P.settingsOf(g.key)} end="›" />)}</Rows>}
             </Body>

@@ -15,7 +15,7 @@ import { ReportArticle, askDecision, leaveReport } from './reading'
 export function ReportPage(props: { id: string }) {
     const api = useOptionalApi()
     useKeepHandbook(api, props.id, useIsHandbook(api, props.id))
-    const q = useReport(props.id), back = useBack(P.home), go = useGo(), asks = useAsks(), late = useRef<ReturnType<typeof useLost>['late']>(() => undefined), answers = useAnswers((...x) => late.current(...x))
+    const q = useReport(props.id), back = useBack(), go = useGo(), asks = useAsks(), late = useRef<ReturnType<typeof useLost>['late']>(() => undefined), answers = useAnswers((...x) => late.current(...x))
     const r = q.data, all = useAsksOfItem('-', r ? [r.id] : []).data ?? [], now = (asks.data ?? []).filter((a) => a.reportId && (a.reportId === props.id || a.reportId === r?.id))
     // Also what the list of open ones does not have: questions of a report of the old system, and what was answered before.
     const more = r ? all.filter((a) => !now.some((x) => x.id === a.id)) : [], open = answers.arrange([...now, ...more.filter((a) => a.answer === null)])

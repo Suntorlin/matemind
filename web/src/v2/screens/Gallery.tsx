@@ -54,7 +54,7 @@ export function GalleryPage() {
 
     if (r && !open && api && !isLoading && !error) return (
         <Page nav="me" title="展厅" detail>
-            <Body><BarHead back={{ to: P.me, label: '我' }} title="展厅" /><Blank title="这件不在展厅里" text="它可能被移出去了。报告还在的话，能直接看。"><Button kind="primary" onClick={() => go(P.gallery, true)}>去展厅</Button><Button onClick={() => go(P.report(r), true)}>看报告</Button></Blank></Body>
+            <Body><BarHead back={{ label: '我' }} title="展厅" /><Blank title="这件不在展厅里" text="它可能被移出去了。报告还在的话，能直接看。"><Button kind="primary" onClick={() => go(P.gallery, true)}>去展厅</Button><Button onClick={() => go(P.report(r), true)}>看报告</Button></Blank></Body>
         </Page>
     )
     if (open) return <Work item={open} order={shown.some((x) => x.reportId === r) ? shown : sortForWall(items)} number={numbers.get(open.reportId) ?? 0} now={now} />
@@ -62,7 +62,7 @@ export function GalleryPage() {
         <Page nav="me" title="展厅" detail>
             <Body>
                 <GalleryInkDefs />
-                <BarHead back={{ to: P.me, label: '我' }} title="展厅" stats={[{ icon: IconGallery, n: books ? items.length : counts.onShow, label: books ? '员工手册' : '在展' }]}>
+                <BarHead back={{ label: '我' }} title="展厅" stats={[{ icon: IconGallery, n: books ? items.length : counts.onShow, label: books ? '员工手册' : '在展' }]}>
                     {api && !isLoading && !error ? <><SearchBox value={text} onChange={setText} placeholder="找报告，或贴报告链接" />{views.length > 1 ? <Pick look="pill" label="看哪些" value={at} onPick={(v) => setView(v as View)} options={views.map(([value, label]) => ({ value, label, sub: value === 'recent' ? '还没挂上墙的报告' : `${counts[value]} 份` }))} /> : null}</> : null}
                 </BarHead>
                 {api && !isLoading && !error ? <div className="m-tabline"><Segments label="哪一类" value={kind} options={KINDS} onPick={(k) => { setKind(k); setView(null) }} /></div> : null}
@@ -109,20 +109,20 @@ function Works(props: { list: GalleryItem[]; numbers: Map<string, number>; now: 
 
 /** One work: its print, facts and the whole report. ← → walk the wall in its order, in the place of this one: 返回 leaves the works at once. */
 function Work(props: { item: GalleryItem; order: GalleryItem[]; number: number; now: number }) {
-    const { item, order, now } = props, { t } = useTranslation(), go = useGo(), back = useBack(P.gallery), link = useWallLink(), api = useOptionalApi()
+    const { item, order, now } = props, { t } = useTranslation(), go = useGo(), back = useBack(), gone = useBack(P.gallery), link = useWallLink(), api = useOptionalApi()
     const ready = useKeepHandbook(api, item.reportId, !!item.handbook)
     const { star, keep, remove } = useActions(), { sessions } = useSessions(api)
     const [asking, setAsking] = useState(false)
     const at = order.findIndex((x) => x.reportId === item.reportId), from = sessions.find((s) => s.id === item.sessionId)
     const step = order.length > 1 ? (by: -1 | 1) => go(galleryWorkPath(order[(at + by + order.length) % order.length].reportId), true) : null
-    const takeDown = async () => { try { await remove.mutateAsync(item.reportId); setAsking(false); toast('移出展厅了，报告还在'); back() } catch { /* the sheet shows it */ } }
-    if (!ready) return <Page nav="me" title={item.title} detail><Body><BarHead back={{ to: P.gallery, label: '展厅' }} title="员工手册" /><Loading label="正在打开手册" /></Body></Page>
+    const takeDown = async () => { try { await remove.mutateAsync(item.reportId); setAsking(false); toast('移出展厅了，报告还在'); gone() } catch { /* the sheet shows it */ } }
+    if (!ready) return <Page nav="me" title={item.title} detail><Body><BarHead back={{ label: '展厅' }} title="员工手册" /><Loading label="正在打开手册" /></Body></Page>
     return (
         <Page nav="me" title={item.title} detail fixed>
             <GalleryInkDefs />
             <GalleryWork item={item} number={props.number} total={order.length} now={now} {...link} sessionTitle={from ? getSessionTitle(from) : null}
                 onBack={back} onStep={asking ? null : step} onToggleStar={() => star(item)} onSetPeriod={(p) => keep(item, p)} onRemove={takeDown} removing={remove.isPending}
-                bar={<WorkBar back={<Back to={P.gallery} label="展厅" />}>{step ? <><IconButton label="上一件" onClick={() => step(-1)}><IconBack /></IconButton><span className="m-note m-num">第 {at + 1} 件，共 {order.length} 件</span><IconButton label="下一件" onClick={() => step(1)}><IconNext /></IconButton></> : null}</WorkBar>}
+                bar={<WorkBar back={<Back label="展厅" />}>{step ? <><IconButton label="上一件" onClick={() => step(-1)}><IconBack /></IconButton><span className="m-note m-num">第 {at + 1} 件，共 {order.length} 件</span><IconButton label="下一件" onClick={() => step(1)}><IconNext /></IconButton></> : null}</WorkBar>}
                 periodControl={item.handbook ? <p className="m-note">分享链接{phaseText(item, phaseOf(item, now), now, t)}，你每次点开会重新算 3 天</p> : <Pick label="有效期" value="" show={`有效期：${phaseText(item, phaseOf(item, now), now, t)}`} onPick={(p) => keep(item, p as GalleryPeriod)} options={GALLERY_PERIODS.map((p) => ({ value: p, label: t(`gallery.period.${p}`), sub: periodDays(p) === null ? '直到移出展厅' : '从今天算起' }))} />}
                 removeControl={<TextButton onClick={() => setAsking(true)}>移出展厅</TextButton>}
             />

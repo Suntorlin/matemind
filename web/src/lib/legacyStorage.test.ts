@@ -23,6 +23,13 @@ describe('migrateLegacyStorage', () => {
         expect(storage.getItem('matemindother')).toBeNull()
     })
 
+    it('keeps the login and the address of the hub', () => {
+        const storage = memoryStorage({ 'hapi_access_token::https://hub.example.com': 't', hapi_hub_url: 'https://hub.example.com' })
+        migrateLegacyStorage(storage)
+        expect(storage.getItem('matemind_access_token::https://hub.example.com')).toBe('t')
+        expect(storage.getItem('matemind_hub_url')).toBe('https://hub.example.com')
+    })
+
     it('runs once, so a removed value does not come back', () => {
         const storage = memoryStorage({ 'hapi-theme': 'dark' })
         migrateLegacyStorage(storage)

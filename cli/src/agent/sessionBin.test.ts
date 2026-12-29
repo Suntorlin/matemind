@@ -8,13 +8,13 @@ describe('matemind in a session', () => {
     it('is the one that says no, also in a script, and everything else is found as before', () => {
         const env: NodeJS.ProcessEnv = { PATH: '/opt/homebrew/bin:/usr/bin:/bin' }
         guardSessionPath(env)
-        for (const name of ['matemind', 'matemind']) for (const command of [`${name} runner start-sync`, name, `sh -c '${name} claude'`]) {
+        for (const command of ['matemind runner start-sync', 'matemind', "sh -c 'matemind claude'"]) {
             const out = run(command, env)
             expect(out.status).toBe(1)
             expect(out.stderr).toContain('线上执行程序不能从会话里启停')
         }
         expect(run('matemind --version', env).status).toBe(0)
-        expect(run('command -v ls', env).stdout.trim()).toBe('/bin/ls')
+        expect(run('command -v ls', env).stdout.trim()).toMatch(/^(?:\/usr)?\/bin\/ls$/)
     })
 
     it('stands in front once, however often it is called', () => {

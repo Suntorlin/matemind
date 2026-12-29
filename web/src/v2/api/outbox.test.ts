@@ -34,6 +34,13 @@ describe('what waits on this device', () => {
         expect(reply.mock.calls.map((c) => c[3])).toEqual([o.id, o.id])
         expect(disk()[0]!.sentAt).toBeTruthy()
     })
+    it('words that opened a new item do not wait for the old dialogue to show them, and the page is told where they are', async () => {
+        const done = vi.fn()
+        keep('a', say('一'), { done })
+        await flush(hub({ reply: async () => 'l2' }))
+        expect(done).toHaveBeenCalledExactlyOnceWith({ went: 'l2' })
+        expect(disk()).toEqual([])
+    })
     it('refused words are told back, never dropped in silence; a question decided elsewhere needs no word', async () => {
         const onLost = vi.fn()
         keep('a', say('一')); keep('q', { kind: 'answer', ask: 'q', optionId: 'o' })

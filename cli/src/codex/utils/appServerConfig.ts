@@ -1,3 +1,4 @@
+import { codexShellConfig } from '@/agent/sessionBin';
 import type { EnhancedMode } from '../loop';
 import type { CodexCliOverrides } from './codexCliOverrides';
 import type { McpServersConfig } from './buildMatemindMcpBridge';
@@ -110,6 +111,7 @@ ${args.developerInstructions}`
     const employee = employeeFromEnv();
     const configWithInstructions = {
         ...config,
+        ...codexShellConfig(),
         ...(resolvedDeveloperInstructions.trim() ? { developer_instructions: resolvedDeveloperInstructions } : {}),
         ...(employee ? { compact_prompt: `压缩后的摘要必须完整保留：${readCompactKeep(employee.dir)}` } : {})
     };

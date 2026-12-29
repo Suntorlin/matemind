@@ -1,4 +1,4 @@
-import type { ReactNode, SVGProps } from 'react'
+import { useRef, useState, type ReactNode, type SVGProps } from 'react'
 import type { AgentState, LinkTarget } from '../api/model'
 import { Avatar } from './Avatar'
 import { IconButton } from './Controls'
@@ -86,7 +86,7 @@ export function Stats(props: { list: StatOf[]; big?: boolean }) {
  * or a control to `end`. The whole row is one target (to or onClick); a row with its own control in `end` has none.
  * tall: on a phone the title may take a second line and the note goes (only for what the user must read to decide).
  */
-export function Row(props: { title: ReactNode; note?: ReactNode; who?: string | null; state?: AgentState; lead?: ReactNode; stats?: StatOf[]; end?: ReactNode; to?: string | LinkTarget; onClick?: () => void; tall?: boolean; small?: boolean; label?: string; /** A control beside the line, not part of it. */ more?: ReactNode; /** The note matters: a phone shows it too, under the title. */ noted?: boolean }) {
+export function Row(props: { title: ReactNode; note?: ReactNode; who?: string | null; state?: AgentState; lead?: ReactNode; stats?: StatOf[]; end?: ReactNode; to?: string | LinkTarget; onClick?: () => void; tall?: boolean; small?: boolean; label?: string; /** A control beside the line, not part of it. */ more?: ReactNode; /** The note matters: a phone and the side column show it under the title. */ noted?: boolean }) {
     const lead = props.lead ?? (props.who !== undefined ? <Avatar id={props.who} state={props.state} size={24} /> : null)
     const cls = `m-row${lead ? '' : ' m-row--plain'}${props.tall ? ' m-row--tall' : ''}${props.noted ? ' m-row--noted' : ''}`
     const body = <>{lead}<span className="m-row__b"><span className={`m-row__t${props.small ? ' m-small' : ' m-rowtitle'}`}>{props.title}</span>{props.note ? <span className="m-row__n m-note">{props.note}</span> : null}</span><span className="m-row__end m-note">{props.stats ? <Stats list={props.stats} /> : null}{props.end}</span></>
@@ -128,10 +128,17 @@ export function Fail(props: { what: string; error: unknown; onRetry?: () => void
     )
 }
 
-/** Loading, failed and ready of one query, the same on every page. Stale data stays on screen while it refreshes. */
-export function Load<T>(props: { q: { data: T | undefined; isPending: boolean; isError: boolean; error: unknown; refetch: () => unknown }; what: string; rows?: number; children: (data: T) => ReactNode }) {
-    const { q } = props
+/**
+ * Loading, failed and ready of one query, the same on every page. Stale data stays on screen while it refreshes, and so does
+ * a failure: the page asks again by itself, and with grey lines at each of these the user would never see that it failed.
+ * Only 重试 brings the grey lines back.
+ */
+export function Load<T>(props: { q: { data: T | undefined; isPending: boolean; isError: boolean; error: unknown; errorUpdateCount?: number; refetch: () => unknown }; what: string; rows?: number; children: (data: T) => ReactNode }) {
+    const { q } = props, last = useRef<unknown>(null), [left, leave] = useState<unknown>(null)
+    if (q.isError) last.current = q.error
     if (q.data !== undefined) return <>{props.children(q.data)}</>
-    if (q.isError) return <Fail what={`${props.what}没取到`} error={q.error} onRetry={() => void q.refetch()} />
+    // The count is of this query: the same place may show another one by now.
+    const failed = q.isError ? q.error : q.errorUpdateCount && last.current !== left ? last.current : null
+    if (q.isError || failed) return <Fail what={`${props.what}没取到`} error={failed} onRetry={() => { leave(last.current); void q.refetch() }} />
     return <Loading label={`正在取${props.what}`} rows={props.rows} />
 }

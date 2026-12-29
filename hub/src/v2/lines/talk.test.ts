@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { TALK_PER_HOUR, TALK_PER_HOUR_XIAOHA, TALK_ROUNDS } from './talk'
+import { TALK_NOTES, TALK_PER_HOUR, TALK_PER_HOUR_XIAOHA, TALK_ROUNDS } from './talk'
 import { linesHarness } from './testkit'
 
 async function two() {
@@ -13,24 +13,26 @@ async function two() {
     h.clock.advance(1000)
     const as = (id: string) => h.s.actorForSession(h.s.line(main(id))!.current_session_id!)!
     const ask = (from: string, to: string, requestId = `m${n++}`) => h.u.ask(as(from), { requestId, to: `employee/${to}`, text: '按钮留一个还是两个？' })
+    const tell = (from: string, to: string, requestId = `m${n++}`) => h.u.tell(as(from), { requestId, to: `employee/${to}`, text: '4 处已改完' })
     const questions = () => h.db.query(`SELECT line_id, employee_id, title, payload FROM inbox_items WHERE kind = 'decision'`).all() as { line_id: string; employee_id: string; title: string; payload: string }[]
-    return { h, main, say, ask, as, questions }
+    return { h, main, say, ask, tell, as, questions }
 }
 
 describe('how much employees talk among themselves', () => {
-    test('back and forth 6 times, then the user is asked, once; what the user says starts it again', async () => {
+    test('back and forth 6 times, then the one who asks decides it; the user gets no card; what the user says starts it again', async () => {
         const t = await two()
         for (let i = 0; i < TALK_ROUNDS; i++) await t.ask(i % 2 ? 'B' : 'A', i % 2 ? 'A' : 'B', `r${i}`)
-        await expect(t.ask('A', 'B')).rejects.toMatchObject({ code: 'rate_limited', next: expect.stringContaining('Do not ask again') })
+        await expect(t.ask('A', 'B')).rejects.toMatchObject({ code: 'rate_limited', next: expect.stringContaining('Decide it yourself') })
         await expect(t.ask('B', 'A')).rejects.toMatchObject({ code: 'rate_limited' })
-        expect(t.questions()).toHaveLength(1)
-        expect(t.questions()[0]).toMatchObject({ line_id: t.main('A'), employee_id: 'A' })
-        expect(JSON.parse(t.questions()[0]!.payload).question).toContain('最后一句是：按钮留一个还是两个？')
+        expect(t.questions()).toEqual([])
+        // What they tell each other still arrives.
+        await t.tell('A', 'B'); await t.tell('B', 'A')
+        expect(t.questions()).toEqual([])
         // A retry of one that went through is no new message; somebody else can still be asked.
         expect(await t.ask('A', 'B', 'r0')).toMatchObject({ replayed: true })
         await t.ask('A', 'C')
         t.h.clock.advance(1000)
-        await t.h.s.userAnswered(t.main('A'), '[decision] 让他们接着商量', 'k')
+        await t.say('A')
         await t.ask('A', 'B')
     })
     test('20 in an hour to all the others together', async () => {
@@ -41,17 +43,42 @@ describe('how much employees talk among themselves', () => {
         t.h.clock.advance(3_600_000)
         await t.ask('A', 'D')
     })
-    test('@ in a group counts the same, also mixed with asks', async () => {
+    test('what they tell each other is no question: the 7th arrives and nobody is asked', async () => {
+        const t = await two()
+        for (let i = 0; i <= TALK_ROUNDS; i++) await t.tell(i % 2 ? 'B' : 'A', i % 2 ? 'A' : 'B')
+        for (let i = 0; i < TALK_ROUNDS; i++) await t.ask('A', 'B')
+        expect(t.questions()).toEqual([])
+        await expect(t.ask('B', 'A')).rejects.toMatchObject({ code: 'rate_limited' })
+        expect(t.questions()).toEqual([])
+    })
+    test('tells and @ in a group together: refused at the limit without a card; asks go on; the user starts it again; a retry counts once', async () => {
         const t = await two(), chat = await t.h.u.ensureChat('g')
         for (const id of ['A', 'B', 'C']) t.h.u.joinChat(chat, t.main(id))
         const at = (from: string, to: string, requestId: string) => t.h.u.chatSay(t.as(from), { requestId, groupId: 'g', text: `@employee/${to} 你看呢` })
+        for (let i = 0; i < TALK_NOTES; i++) {
+            const [from, to] = i % 2 ? ['B', 'A'] : ['A', 'B']
+            await (i % 3 ? t.tell(from!, to!, `n${i}`) : at(from!, to!, `n${i}`))
+            if (i === 1) await t.tell(from!, to!, `n${i}`)
+        }
+        await expect(t.tell('A', 'B')).rejects.toMatchObject({ code: 'rate_limited', next: expect.stringContaining('Go on with your own work') })
+        await expect(at('B', 'A', 'more')).rejects.toMatchObject({ code: 'rate_limited' })
+        expect(t.questions()).toEqual([])
+        // One that went through gets its first answer again; asks, and somebody else, still work.
+        expect(await t.tell('B', 'A', 'n1')).toMatchObject({ replayed: true })
         await t.ask('A', 'B')
-        for (let i = 1; i < TALK_ROUNDS; i++) await at(i % 2 ? 'B' : 'A', i % 2 ? 'A' : 'B', `g${i}`)
-        await expect(at('A', 'B', 'more')).rejects.toMatchObject({ code: 'rate_limited' })
-        await expect(t.ask('B', 'A')).rejects.toMatchObject({ code: 'rate_limited' })
-        expect(t.questions()).toHaveLength(1)
-        await t.h.u.chatSay(t.as('A'), { requestId: 'plain', groupId: 'g', text: '这句没有叫谁' })
         await at('A', 'C', 'c')
+        await t.h.u.chatSay(t.as('A'), { requestId: 'plain', groupId: 'g', text: '这句没有叫谁' })
+        t.h.clock.advance(1000)
+        await t.say('B')
+        await t.tell('A', 'B')
+        expect(t.questions()).toEqual([])
+    })
+    test('@ in a group is no question: many of them, and the user is not asked', async () => {
+        const t = await two(), chat = await t.h.u.ensureChat('g')
+        for (const id of ['A', 'B']) t.h.u.joinChat(chat, t.main(id))
+        for (let i = 0; i <= TALK_ROUNDS; i++) await t.h.u.chatSay(t.as(i % 2 ? 'B' : 'A'), { requestId: `g${i}`, groupId: 'g', text: `@employee/${i % 2 ? 'A' : 'B'} 你看呢` })
+        await t.ask('A', 'B')
+        expect(t.questions()).toEqual([])
     })
     test('小哈 asks more than the others, also one of them again and again, but not without end', async () => {
         const t = await two()

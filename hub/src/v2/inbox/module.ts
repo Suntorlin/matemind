@@ -11,7 +11,7 @@ import { writeLog } from './log'
 export const inboxModule: V2Module = {
     name: 'inbox',
     install(kernel, wiring) {
-        wiring.router.handle('inboxList', async ({ query }) => listItems(kernel, query))
+        wiring.router.read('inboxList', ({ query }) => listItems(kernel, query))
         wiring.router.handle('inboxAct', async ({ params, body }) => {
             const id = params.id ?? ''
             // 撤回 of a decision undoes what the answer did, not only the item (desk context).
@@ -43,7 +43,8 @@ export const inboxModule: V2Module = {
                     payload: { question: input.question, options: input.options, source: actorKey(caller) },
                 }),
             )()
-            return { inbox_item_id: id }
+            // The card stands either way. A refusal is the one answer of which the CLI passes the words on to the employee.
+            return kernel.askGate?.asked(caller, id) ?? { inbox_item_id: id }
         })
     },
 }

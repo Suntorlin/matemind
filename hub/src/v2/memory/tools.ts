@@ -1,11 +1,15 @@
 import type { Database } from 'bun:sqlite'
 
+import { quotedNote, reachOf } from './quoted'
 import { BACKGROUND_MARK, type CoordinateSet, type JudgeAnswer, type JudgePort, type MemorySearchInput, type MemoryWriteOutcome, type MemoryWriteToolInput, type Refusal } from '@matemind/protocol/v2'
 import type { z } from 'zod'
 
+import { CHANGED, LEAD, pastLine, searchDecided } from '../lines/decided'
 import { mostSimilar } from './adapters/similarity'
+import { holdsFromNowOn, onlyAsks, readAnswer, withoutCard } from './answer'
 import { SECRET_PATTERN } from './pipeline'
 import { listLayers, normalizeCoordinates } from './registry'
+import { resolveScope } from './search'
 import { parseScope, type MemoryService } from './service'
 
 /** What the memory module knows about a line: its coordinates and what it is about. */
@@ -31,7 +35,11 @@ export function withRoot(coords: CoordinateSet, db: Database, namespace: string)
     return { [root.key]: namespace, ...coords }
 }
 
-/** memory_search: results plus how many more matched than were returned. */
+/**
+ * memory_search: results plus how many more matched than were returned. Under them stands what the user decided or said before about
+ * the same words (lines/decided.ts), as entries of their own kind, so the CLI of today shows them. They are no memories: not booked,
+ * not counted in `more`, and none with a topic, which only memories have.
+ */
 export async function memorySearchTool(service: MemoryService, line: LineContext | null, input: MemorySearchInput) {
     // A line always searches as its own employee: of a scope it names, only the domain counts.
     const domain = line && input.scope ? parseScope(input.scope).domain : undefined
@@ -39,13 +47,25 @@ export async function memorySearchTool(service: MemoryService, line: LineContext
     // Candidates too: one that is found and used becomes active (markUsed). Before 12-25 nothing ever showed them to an agent.
     // More than asked are looked up to say how many there are; only those shown are booked, or one nobody saw could count as used.
     const hits = await service.search({ ...input, ...(line ? { scope: 'line' } : {}), limit: Math.min(50, input.limit + 20), statuses: ['active', 'candidate'], anyDomain: true, book: false }, { id: line?.id ?? null, coordinates: at })
-    const shown = hits.slice(0, input.limit)
+    // 「Acme 规矩」 asks for all the user said about a project (start.ts lookUpProjects): the rules themselves seldom name it.
+    const ruled = line && !input.facet && /规矩|规则|\brules?\b/i.test(input.query) ? service.rulesNamed(line.coordinates, input.query) : []
+    const shown = hits.filter((hit) => !ruled.some((entry) => entry.id === hit.entry.id)).slice(0, input.limit)
     shown.forEach((hit, index) => service.store.recall(hit.entry.id, line?.id ?? null, 'search', input.query, index + 1))
+    const { db, namespace } = service.store, who: CoordinateSet | null = at ?? resolveScope(service.store, input.scope, null)
+    // What became a memory already stands above, in the same words.
+    const known = new Set(shown.flatMap((hit) => [...hit.entry.sourceRefs, bare(hit.entry.text)]))
+    const past = who && Object.keys(who).length && !input.facet ? searchDecided(db, namespace, { coordinates: who, employeeId: who.employee ?? null, lineId: line?.id ?? null }, input.query).filter((p) => !known.has(p.ref) && !(p.question === null && known.has(bare(p.choice)))) : []
+    const address = (coordinates: CoordinateSet) => Object.entries(coordinates).map(([layer, value]) => `@${layer}:${value}`).join(',')
+    const settings = service.settings()
     return {
-        hits: shown.map((hit) => ({
-            id: hit.entry.id, text: hit.entry.text, maturity: hit.entry.maturity, status: hit.entry.status, score: Number(hit.score.toFixed(5)),
-            coordinates: Object.entries(hit.entry.coordinates).map(([layer, value]) => `@${layer}:${value}`).join(',')
-        })),
+        hits: [
+            ...ruled.map((entry) => ({ id: entry.id as string, text: entry.text, maturity: entry.maturity as string, status: entry.status as string, score: 1, coordinates: address(entry.coordinates) })),
+            ...shown.map((hit) => ({
+                id: hit.entry.id as string, text: service.readable(hit.entry, settings), maturity: hit.entry.maturity as string, status: hit.entry.status as string, score: Number(hit.score.toFixed(5)),
+                coordinates: address(hit.entry.coordinates)
+            })),
+            ...past.map((p) => ({ id: p.ref, text: pastLine(p), maturity: p.question === null ? '用户说过' : '用户定过', status: p.changed ? CHANGED : LEAD, score: 0, coordinates: address({ user: namespace, ...(p.employeeId ? { employee: p.employeeId } : {}) }) }))
+        ],
         more: hits.length - shown.length
     }
 }
@@ -55,10 +75,11 @@ export async function memorySearchTool(service: MemoryService, line: LineContext
  * (caller, request_id): the first result is stored in memory_changes and returned again.
  * An agent may pass the user's words (origin user_said) but never claims a user edit.
  */
-export async function memoryWriteTool(service: MemoryService, caller: { key: string; line: LineContext | null; fence?: CoordinateSet | null }, input: z.output<typeof MemoryWriteToolInput>): Promise<{ action: string; id: string | null } | Refusal> {
+export async function memoryWriteTool(service: MemoryService, caller: { key: string; line: LineContext | null; fence?: CoordinateSet | null; /** What its thing is about, for the project. */ about?: string }, input: z.output<typeof MemoryWriteToolInput>): Promise<{ action: string; id: string | null } | Refusal> {
     const { db } = service.store
     const base = caller.line?.coordinates ?? withRoot({}, db, service.store.namespace)
-    const coordinates = input.scope ? withRoot(normalizeCoordinates(parseScope(input.scope), listLayers(db)), db, service.store.namespace) : base
+    const own = !!caller.line?.employeeId && service.settings().ownNotes.has(caller.line.employeeId), reach = own ? reachOf(input.scope) : null
+    const coordinates = input.scope && !reach ? withRoot(normalizeCoordinates(parseScope(input.scope), listLayers(db)), db, service.store.namespace) : base
     // Merges and supersedes look only at entries inside these coordinates (pipeline: listMatching), so a write kept inside
     // the fence can never touch a colleague's own entries either.
     const outside = outsideFence(coordinates, caller.fence ?? null)
@@ -70,12 +91,20 @@ export async function memoryWriteTool(service: MemoryService, caller: { key: str
         const detail = JSON.parse(row.detail) as { key: string; result: { action: string; id: string | null } }
         if (detail.key === requestKey) return detail.result
     }
-    const claimed = input.origin === 'user_edit' ? 'agent' : input.origin
+    const quoted = own ? quotedNote(db, service.store.namespace, { employeeId: caller.line!.employeeId!, now: service.store.now() }, input.text) : null
+    const claimed = input.origin === 'user_edit' || (own && !quoted) ? 'agent' : input.origin
     const origin = caller.key !== 'user' && (claimed === 'user_said' || claimed === 'decision') && !(await userSaid(service, caller.line, input.text)) ? 'agent' : claimed
-    const outcomes = await service.write({
-        text: input.text, origin, coordinates, actor: caller.key,
-        sourceRefs: [...input.source, ...(caller.line ? [`line:${caller.line.id}`] : [])]
-    })
+    // A note for the project stands under the project, not under the employee: whoever works on it has it.
+    let at = base
+    if (quoted && reach?.reach === 'project') {
+        const project = service.projectOf(base, `${caller.about ?? ''}\n${quoted.text}`, reach.name)
+        if (!project && !reach.name) return { ok: false, code: 'invalid_input', message: '没认出是哪个项目，还没有记下。', next: `scope 写成「项目：名字」再记一次。名字从这些里选：${service.projectList().map(({ label }) => label).join('、')}。都不是就填「员工」。` }
+        if (project) at = withRoot({ domain: project }, db, service.store.namespace)
+    }
+    const sourceRefs = [...input.source, ...(caller.line ? [`line:${caller.line.id}`] : [])]
+    const outcomes = quoted
+        ? [await service.writeQuoted({ text: quoted.text, coordinates: at, actor: caller.key, sourceRefs: [...quoted.refs, ...sourceRefs] }, reach?.reach ?? 'employee')]
+        : await service.write({ text: input.text, origin, coordinates, actor: caller.key, sourceRefs })
     const result = summarize(outcomes)
     service.store.change(null, 'request', caller.key, { key: requestKey, result })
     return result
@@ -110,19 +139,39 @@ export async function userSaid(service: MemoryService, line: LineContext | null,
         WHERE q.namespace = ? AND c.actor_id = 'user' AND q.kind <> 'notice' AND q.created_at > ? AND (q.work_line_id = ? OR s.employee_id = ?)
         ORDER BY q.created_at DESC LIMIT ?`).all(namespace, service.store.now() - SAID.days * 24 * 3600_000, line.id, line.employeeId, SAID.messages) as { text: string }[]
     // An answer on a report repeats the question, and an agent wrote that: not the words of the user.
-    const said = rows.map((row) => row.text.split(BACKGROUND_MARK)[0]!.trim()).filter((words) => words && !NOT_ONLY_THE_USER.test(words))
+    const said = rows.map((row) => withoutCard(row.text.split(BACKGROUND_MARK)[0]!).trim()).filter((words) => words && !NOT_ONLY_THE_USER.test(words))
     // Only a message that is this one lasting sentence speaks for itself. A piece can say the opposite (「不要每次都推送」, a line of
     // 「下面这些都不要做：」), a question states nothing, and a task is no rule. All of that is for the judge.
     if (holdsFromNowOn(text) && said.some((words) => bare(words) === mine && !/[？?]$|[吗呢]$/.test(words))) return true
     const sentences = said.flatMap((words) => words.split(/(?<=[。！？!?；;\n])/u).map((part) => ({ text: part.trim(), whole: words })).filter((part) => part.text))
-    const near = mostSimilar(text, sentences, SAID.shown, 0.2)
+    // What they picked on a card is their word too. The question is an agent's, so it never speaks for itself: the judge reads both. Of an
+    // answer in their own words it reads only those (answer.ts), and nothing of one that was taken back or only asks something.
+    const picked = (db.query(`SELECT d.question, d.options, d.choice, i.status, i.payload, a.note, a.withdrawn_at AS gone, d.source_ref AS ref FROM decision_records d
+        LEFT JOIN inbox_items i ON d.source_ref = 'inbox:' || i.id LEFT JOIN report_ask_answers a ON d.source_ref = 'report_answer:' || a.id
+        WHERE d.namespace = ? AND d.decided_by = 'user' AND d.created_at > ? AND json_extract(d.coordinates, '$.employee') = ? ORDER BY d.created_at DESC LIMIT ?`)
+        .all(namespace, service.store.now() - SAID.days * 24 * 3600_000, line.employeeId, SAID.messages) as { question: string; options: string; choice: string; status: string | null; payload: string | null; note: string | null; gone: number | null; ref: string | null }[])
+        .flatMap((d) => {
+            if (d.gone !== null || (d.ref?.startsWith('inbox:') && d.status !== 'done')) return []
+            const answer = readAnswer({ question: d.question, options: safeJson(d.options) as string[], choice: d.choice, note: d.note ?? noteOnCard(d.payload) })
+            if (answer.kind === 'open' && onlyAsks(answer.said)) return []
+            const whole = answer.kind === 'picked' || answer.kind === 'agreed' ? `(asked: ${d.question.slice(0, 400)}) (${answer.kind}: ${answer.said.slice(0, 200)})` : answer.said.slice(0, 400)
+            return [{ text: whole, whole }]
+        })
+    const near = [...mostSimilar(text, sentences, SAID.shown, 0.2), ...mostSimilar(text, picked, 2, 0.12)]
     if (!near.length) return false
     try {
-        const [answer] = await service.ask([{ id: 'said', type: 'yes_no', candidate: text, instructions: `The user wrote these messages:\n${near.map((part) => `«${part.whole.slice(0, 600)}»`).join('\n')}\nDid the user say in them what \`candidate\` says, with the same meaning and not the opposite, as a wish or rule of their own? A question or something they only think about is no.` }])
+        const [answer] = await service.ask([{ id: 'said', type: 'yes_no', candidate: text, instructions: `The user wrote these messages, or picked these answers to a question of an agent:\n${near.map((part) => `«${part.whole.slice(0, 600)}»`).join('\n')}\nDid the user say or pick in them what \`candidate\` says, with the same meaning and not the opposite, as a wish or rule of their own? A question or something they only think about is no.` }])
         return (answer?.probabilities.yes ?? 0) >= SAID.sure
     } catch {
         return false // judge down or budget used up: do not give the user words they may not have said
     }
+}
+
+/** What stands beside the option in the kept answer of a card: 「<option id>：<note>」. */
+export function noteOnCard(payload: string | null): string | null {
+    const card = payload ? safeJson(payload) as { answer?: string; options?: { id: string }[] } : {}
+    const option = card.options?.find((o) => card.answer?.startsWith(`${o.id}：`))
+    return option ? card.answer!.slice(option.id.length + 1) : null
 }
 
 /** One tool answer for possibly several sentences: the first kept outcome wins. */
@@ -137,22 +186,6 @@ export function summarize(outcomes: MemoryWriteOutcome[]): { action: string; id:
         case 'dropped': return { action: `dropped:${kept.reason}`, id: null }
     }
 }
-
-/**
- * Words that say a thing holds from now on, at the start of a clause. Without a model nothing else makes a rule of what the
- * user says or picks. 「登录以后跳回首页」 and 「两周以后提醒我」 mean 「after」, 「永远在转圈」 is a defect: no rules.
- */
-const FROM_NOW_ON = /(?:^|[，,。；;！!？?：:\n]\s*)(?:请|记住|麻烦)?\s*(?:以后(?!再说|再看|再做|再弄|有机会|[端台续面缀果期])|今后|从(?:现在|今天)(?:开始|起)|永远(?:不|别|要|都)|一律|凡是)|\bfrom now on\b|(?:^|[.!?;\n]\s*)(?:please )?(?:always|never)\b(?! mind| \w*[^s\W]s\b)/i
-/** Of a decision or an answer on a report only the choice is the user's; an agent wrote the question. */
-const usersPart = (text: string): string => {
-    const picked = text.lastIndexOf('—— 选了：')
-    if (picked >= 0) return text.slice(picked + 6)
-    const answer = text.startsWith('《') && text.includes('》我定了：') ? text.lastIndexOf(' → ') : -1
-    return answer >= 0 ? text.slice(answer + 3) : text
-}
-export const holdsFromNowOn = (text: string): boolean => FROM_NOW_ON.test(usersPart(text))
-/** Without a model that reads: the sentences of the user that say so themselves, and nothing around them. */
-export const lastingSentences = (text: string): string => usersPart(text).split(/(?<=[。！？!?；;\n])/u).filter((part) => FROM_NOW_ON.test(part) && !/[？?]\s*$/.test(part)).join('').trim()
 
 /** No paid API: keep what is not obviously a secret, no merges, no contradictions, scope = the line's. */
 export function offlineJudge(): JudgePort {

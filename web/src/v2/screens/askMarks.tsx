@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useAsksLater, useMarkAsks } from '../api/hooks'
 import type { Ask as AskItem, Marked } from '../api/desk'
-import { mattersOf, matterLine, type Matter } from '../api/matters'
+import { mattersOf, matterLine, useItemNames, type Matter } from '../api/matters'
 import { ContextMenu, IconButton, IconClock, IconMore, IconX, OpenRow, Row, Rows, TextButton, plain, toast, orAgain, why } from '../kit'
 import { markedWords, nameOfAsks, online } from './answering'
 import { backAt, snoozes } from './itemActions'
@@ -59,9 +59,9 @@ export function MoreOf(props: { m: Matter }) {
 
 /** What the user put off: one line under the list, with the time each comes back. */
 export function PutOff() {
-    const later = useAsksLater().data ?? [], act = useAskMarks()
+    const later = useAsksLater().data ?? [], act = useAskMarks(), names = useItemNames()
     if (!later.length) return null
-    const list = mattersOf(later)
+    const list = mattersOf(later, names)
     return (
         <Rows label="先放着的"><OpenRow title={`先放着 ${list.length} 件`}><Rows label="放着的事">{list.map((m) => (
             <Row key={m.id} small title={matterLine(m)} end={backAt(Math.min(...m.asks.map((a) => a.snoozedUntil ?? 0)))}

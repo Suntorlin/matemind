@@ -4,6 +4,7 @@ import { basename, extname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 
+import { cleanedAsset } from '../../cleanup/trash'
 import type { Store, StoredReport, StoredReportAsset, StoredReportShare } from '../../store'
 import type { HandoffService } from '../../handoff/handoffService'
 import type { WebAppEnv } from '../middleware/auth'
@@ -501,6 +502,11 @@ export function createReportsRoutes(options: {
         const report = options.store.reports.getReportByNamespace(reportId, namespace)
         if (!report) {
             return c.json({ error: 'Report not found' }, 404)
+        }
+
+        // The app says it in its own words in the place of the picture.
+        if (cleanedAsset(options.store.database, options.reportsStorageDir, reportId, assetId)) {
+            return c.json({ error: '已清理' }, 410)
         }
 
         const asset = options.store.reports.getAssetByNamespace(reportId, assetId, namespace)

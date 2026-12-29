@@ -4,9 +4,11 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { marked, type Tokens } from 'marked'
 
+import { CLEANED_SVG, cleanedAsset } from '../../cleanup/trash'
 import type { Store, StoredReportAsset, StoredReportShare } from '../../store'
-import { calloutOf, escapeHtml, renderLayoutBlock, type BlockContext } from './reportBlocks'
+import { calloutOf, escapeHtml, fencedRanges, renderLayoutBlock, type BlockContext } from './reportBlocks'
 import { REPORT_GUIDE_MD, sampleSvg } from './reportGuide'
+import { LONG_CSS, takeLongMark } from './reportLong'
 import { embedFullPage, REPORT_CSS, REPORT_JS, REPORT_KIT_CSS_PATH, REPORT_KIT_JS_PATH } from './reportTheme'
 
 
@@ -63,7 +65,7 @@ export async function referencedAssetIds(store: Pick<Store, 'reports'>, storageD
     if (hit && hit.stamp === stamp) return hit.ids
     const ids = assetRefsIn(report.markdown)
     if (store.reports.pageUpdatedAt(reportId) !== null) {
-        for (const id of assetRefsIn(store.reports.getPage(reportId)?.html)) ids.add(id)
+        for (const id of assetRefsIn(store.reports.getPageText(reportId))) ids.add(id)
     }
     for (const id of [...ids]) {
         const asset = store.reports.getAsset(reportId, id)
@@ -119,8 +121,16 @@ function resolveLink(rawUrl: string, resolveAsset: AssetResolver): AssetLink {
     }
 }
 
-function mediaKind(mimeType: string | null): 'image' | 'video' | 'audio' | 'file' | null {
+/** In place of a type: the cleanup took this file away. */
+const CLEANED = 'matemind/cleaned'
+/** The answer for a file that the cleanup took away: a picture says it in its place, anything else in words. */
+export const cleanedResponse = (mimeType: string): Response => (mimeType.toLowerCase().startsWith('image/')
+    ? new Response(CLEANED_SVG, { headers: { 'Content-Type': 'image/svg+xml; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } })
+    : new Response('已清理', { status: 410, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } }))
+
+function mediaKind(mimeType: string | null): 'image' | 'video' | 'audio' | 'file' | 'cleaned' | null {
     if (mimeType === null) return null
+    if (mimeType === CLEANED) return 'cleaned'
     const mime = mimeType.toLowerCase()
     if (mime.startsWith('image/')) return 'image'
     if (mime.startsWith('video/')) return 'video'
@@ -131,24 +141,6 @@ function mediaKind(mimeType: string | null): 'image' | 'video' | 'audio' | 'file
 function renderMediaFigure(media: string, caption: string): string {
     const figcaption = caption ? `<figcaption>${escapeHtml(caption)}</figcaption>` : ''
     return `<figure class="inline-media">${media}${figcaption}</figure>`
-}
-
-/** Where fenced code blocks sit in a markdown text, so a rewrite can leave code examples alone. */
-function fencedRanges(markdown: string): Array<[number, number]> {
-    const ranges: Array<[number, number]> = []
-    let offset = 0
-    let open: { start: number; fence: string } | null = null
-    for (const line of markdown.split('\n')) {
-        const fence = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1]
-        if (fence && !open) open = { start: offset, fence }
-        else if (fence && open && fence[0] === open.fence[0] && fence.length >= open.fence.length && line.trim() === fence) {
-            ranges.push([open.start, offset + line.length])
-            open = null
-        }
-        offset += line.length + 1
-    }
-    if (open) ranges.push([open.start, markdown.length])
-    return ranges
 }
 
 /**
@@ -180,6 +172,8 @@ function renderMarkdown(markdown: string, resolveAsset: AssetResolver): string {
         const { url, mimeType } = resolveLink(token.href, resolveAsset)
         const src = escapeHtml(url)
         switch (mediaKind(mimeType)) {
+            case 'cleaned':
+                return `<figure class="cleaned">已清理${token.text ? `<figcaption>${escapeHtml(token.text)}</figcaption>` : ''}</figure>`
             case 'video':
                 return renderMediaFigure(`<video controls playsinline preload="metadata" src="${src}"></video>`, token.text)
             case 'audio':
@@ -297,7 +291,7 @@ function statusPill(status: string): string {
     return `<span class="pill${tone ? ` ${tone}` : ''}">${escapeHtml(status)}</span>`
 }
 
-function pageShell(options: { title: string; body: string; script: boolean; embed?: boolean; theme?: 'dark' | 'light' | null }): string {
+function pageShell(options: { title: string; body: string; script: boolean; embed?: boolean; theme?: 'dark' | 'light' | null; long?: boolean }): string {
     const attrs = options.embed ? ` class="embed"${options.theme ? ` data-theme="${options.theme}"` : ''}` : ''
     return `<!doctype html>
 <html lang="zh-CN"${attrs}>
@@ -305,7 +299,7 @@ function pageShell(options: { title: string; body: string; script: boolean; embe
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(options.title)} · Matemind</title>
-${options.embed ? '  <base target="_blank" />\n' : ''}  <style>${REPORT_CSS}</style>
+${options.embed ? '  <base target="_blank" />\n' : ''}  <style>${REPORT_CSS}${options.long ? LONG_CSS : ''}</style>
   <script>(function(q){if(/[?&]embed=1/.test(q)){document.documentElement.classList.add('embed');var b=document.createElement('base');b.target='_blank';document.head.appendChild(b)}var t=(q.match(/[?&]theme=(dark|light)/)||[])[1];if(t)document.documentElement.setAttribute('data-theme',t)})(location.search)</script>
 </head>
 <body>
@@ -348,11 +342,13 @@ function buildSharePageHtml(options: {
     updatedAt: number
     markdown: string
     assets: StoredReportAsset[]
+    /** Files that the cleanup took away. */ isCleaned: (assetId: string) => boolean
 }): string {
     const assetsById = new Map(options.assets.map((asset) => [asset.id, asset]))
-    const markdownHtml = renderMarkdown(options.markdown, (assetId) => {
+    const { long, markdown } = takeLongMark(options.markdown)
+    const markdownHtml = renderMarkdown(markdown, (assetId) => {
         const asset = assetsById.get(assetId)
-        return { url: toPublicAssetUrl(options.token, assetId), mimeType: asset?.mimeType ?? null }
+        return { url: toPublicAssetUrl(options.token, assetId), mimeType: options.isCleaned(assetId) ? CLEANED : asset?.mimeType ?? null }
     })
 
     // No attachments list: an upload the text does not use is an old version nobody reads. Files in the text download
@@ -360,19 +356,31 @@ function buildSharePageHtml(options: {
     const updated = new Date(options.updatedAt).toISOString()
     const meta = `<div class="meta">${statusPill(options.status)}<span>更新于 <time data-local datetime="${escapeHtml(updated)}">${escapeHtml(updated)}</time></span></div>`
     // The status line goes under the title, whether the page or the markdown writes the title.
-    const ownTitle = startsWithTitle(options.markdown)
+    const ownTitle = startsWithTitle(markdown)
     const head = ownTitle ? '' : `<h1>${escapeHtml(options.title)}</h1>\n${meta}`
     const content = ownTitle ? markdownHtml.replace('</h1>', `</h1>\n${meta}`) : markdownHtml
 
     return pageShell({
         title: options.title,
         script: true,
+        long,
         body: `<div class="layout"><main class="doc">
 ${head}
 ${content || '<p class="muted">（空报告）</p>'}
 </main></div>`
     })
 }
+
+const FRESH_PAGE = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>打开最新版</title></head>
+<body style="font:16px/1.6 system-ui;padding:2rem"><p id="t">正在清掉旧页面，马上打开最新版。</p><p><a href="/">没有自动打开，点这里</a></p>
+<script>(async () => {
+  try {
+    const all = navigator.serviceWorker ? await navigator.serviceWorker.getRegistrations() : []
+    await Promise.all(all.map((r) => r.unregister()))
+    if (window.caches) await Promise.all((await caches.keys()).map((k) => caches.delete(k)))
+    location.replace('/')
+  } catch (e) { document.getElementById('t').textContent = '没清掉。关掉这个网站的其他标签页，再打开一次这个地址。' }
+})()</script></body></html>`
 
 export function createPublicReportsRoutes(options: {
     store: Store
@@ -411,13 +419,20 @@ export function createPublicReportsRoutes(options: {
 
     // The layout guide: the page shows every block; the markdown is what an agent reads to write a report.
     app.get('/share/r/_kit/guide', (c) => c.html(buildSharePageHtml({
-        token: '_kit', title: 'Matemind 报告布局规范', status: '', updatedAt: Date.now(), markdown: REPORT_GUIDE_MD, assets: []
+        token: '_kit', title: 'Matemind 报告布局规范', status: '', updatedAt: Date.now(), markdown: REPORT_GUIDE_MD, assets: [], isCleaned: () => false
     })))
     app.get('/share/r/_kit/guide.md', (c) => c.body(REPORT_GUIDE_MD, 200, { ...kitHeaders, 'Content-Type': 'text/markdown; charset=utf-8' }))
     app.get('/share/r/_kit/sample/:name', (c) => {
         const svg = sampleSvg(c.req.param('name'))
         return svg ? c.body(svg, 200, { ...kitHeaders, 'Content-Type': 'image/svg+xml' }) : c.text('Not found', 404)
     })
+
+    // The way out for a browser that is stuck on an old app: its service worker opens the cached app for every page and also
+    // catches the way back from the login in front of the hub (Cloudflare Access), so signing in again does not help.
+    // It leaves /share/ alone, and this path needs no login. Only the worker and the cached files go; nothing is signed out.
+    app.get('/share/r/_kit/fresh', (c) => c.html(FRESH_PAGE, 200, { 'Cache-Control': 'no-store' }))
+
+    const cleaned = (reportId: string, assetId: string) => cleanedAsset(options.store.database, options.reportsStorageDir, reportId, assetId)
 
     app.get('/share/r/:token', (c) => {
         const token = c.req.param('token')
@@ -452,7 +467,8 @@ export function createPublicReportsRoutes(options: {
             status: report.status,
             updatedAt: report.updatedAt,
             markdown: report.markdown,
-            assets
+            assets,
+            isCleaned: (assetId) => cleaned(report.id, assetId) !== null
         })
 
         return c.html(html)
@@ -472,6 +488,8 @@ export function createPublicReportsRoutes(options: {
             return c.text('Asset not found', 404)
         }
 
+        const taken = cleaned(report.id, assetId)
+        if (taken) return cleanedResponse(taken.mimeType)
         const asset = options.store.reports.getAsset(report.id, assetId)
         if (!asset || !isTextAsset(asset) || !(await referencedAssetIds(options.store, options.reportsStorageDir, report.id, referenced)).has(asset.id)) {
             return c.text('Asset not found', 404)
@@ -513,6 +531,8 @@ export function createPublicReportsRoutes(options: {
             return c.text('Asset not found', 404)
         }
 
+        const taken = cleaned(report.id, assetId)
+        if (taken) return cleanedResponse(taken.mimeType)
         const asset = options.store.reports.getAsset(report.id, assetId)
         if (!asset || !(await referencedAssetIds(options.store, options.reportsStorageDir, report.id, referenced)).has(asset.id)) {
             return c.text('Asset not found', 404)

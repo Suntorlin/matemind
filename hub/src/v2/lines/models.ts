@@ -13,8 +13,9 @@ function freshOf(db: Database, now: number): string[] {
     if (was && now - was.at < KEEP_MS) return was.fresh
     const seen = new Set<string>()
     if (db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages'").get()) {
-        // One look at the last words of each session is enough: a session has one model.
-        const last = db.query(`SELECT content FROM messages WHERE session_id = ? AND content LIKE '%"model":"claude-%' ORDER BY rowid DESC LIMIT 1`)
+        // One look at the last words of each session is enough: a session has one model. By seq, for which there is an index: by
+        // rowid all messages of the session were read and sorted first (0.3 s for all, 1.6 s from the disk, every five minutes).
+        const last = db.query(`SELECT content FROM messages WHERE session_id = ? AND content LIKE '%"model":"claude-%' ORDER BY seq DESC LIMIT 1`)
         for (const b of db.query('SELECT session_id FROM line_bindings WHERE bound_at > ? ORDER BY bound_at DESC LIMIT 200').all(now - DAYS * 86_400_000) as { session_id: string }[]) {
             const id = MODEL.exec((last.get(b.session_id) as { content: string } | null)?.content ?? '')?.[1]
             if (id) seen.add(id)

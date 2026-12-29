@@ -17,7 +17,7 @@ export const monitorModule: V2Module = {
     name: 'monitor',
     install(kernel, wiring) {
         seedRules(kernel.db, kernel.clock.now())
-        for (const [name, p] of Object.entries(buildPredicates(kernel.db))) {
+        for (const [name, p] of Object.entries(buildPredicates(kernel.db, () => kernel.openAsks?.lines() ?? []))) {
             if (!kernel.predicates.has(name)) kernel.predicates.register(name, p)
         }
         // Outbox row id = (topic, target, time): the rule cooldown already spaces heals of one target,

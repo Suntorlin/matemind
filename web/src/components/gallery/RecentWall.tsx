@@ -201,7 +201,7 @@ function CandidateReader(props: { api: ApiClient | null; candidate: GalleryCandi
     const hubUrl = (path: string) => api?.hubUrl(path) ?? path
     return (
         <div role="dialog" aria-modal="true" aria-label={candidate.title} className="fixed inset-0 z-50 flex flex-col bg-[var(--social-canvas)]">
-            <header className="flex h-14 shrink-0 items-center gap-2 border-b border-[var(--social-border)] px-3 pt-[env(safe-area-inset-top)] lg:h-[72px]">
+            <header className="flex min-h-14 shrink-0 items-center gap-2 border-b border-[var(--social-border)] px-3 pt-[calc(env(safe-area-inset-top)/var(--app-font-scale,1))] lg:min-h-[72px]">
                 <IconButton label={t('button.close')} onClick={props.onClose}>
                     <CloseIcon className="h-5 w-5" />
                 </IconButton>

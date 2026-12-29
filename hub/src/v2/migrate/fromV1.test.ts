@@ -153,12 +153,12 @@ describe('injection with the real memory module', () => {
             // A line of employee e1 working in domain acme. Lines carry the root coordinate (memory module adds it when missing).
             const pack = await svc.statePack({ lineId: null, coordinates: { user: 'default', employee: 'e1', domain: 'acme' }, query: '部署' })
             expect(pack.injected).toBeGreaterThan(0)
-            expect(pack.markdown).toContain('部署用 anchor 重启') // employee memory, pinned, resident
+            expect(pack.markdown).toContain('页面看过真机再交付') // employee memory, pinned, resident
             expect(pack.markdown).toContain('标题不用感叹号') // user's words, domain acme
             expect(pack.markdown).not.toContain('旧说法') // archived: not migrated
             // Another employee does not see e1's memories.
             const other = await svc.statePack({ lineId: null, coordinates: { user: 'default', employee: 'e2' }, query: '部署' })
-            expect(other.markdown).not.toContain('部署用 anchor 重启')
+            expect(other.markdown).not.toContain('页面看过真机再交付')
             dst.close(); src.close()
         } finally { fx.cleanup() }
     })

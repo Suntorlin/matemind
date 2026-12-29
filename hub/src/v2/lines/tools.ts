@@ -6,13 +6,26 @@ import { MCP_V2_TOOLS, type Actor, type Refusal } from '@matemind/protocol/v2'
 import type { McpRouter } from '../api/mcp'
 import type { V2Kernel } from '../kernel/ports'
 import { LineRefusal, refuse } from './errors'
+import { wordsOfItem } from '../plan/store'
+import { userNamed } from './handoff'
 import type { LinesRuntime } from './runtime'
 import type { UpdateInput } from './scheduler'
+import { markWait } from './waits'
 
 /** Run a handler; a LineRefusal becomes the uniform Refusal body. */
 export async function refusing<T>(fn: () => Promise<T>): Promise<T | Refusal> {
     try {
         return await fn()
+    } catch (error) {
+        if (error instanceof LineRefusal) return error.toRefusal()
+        throw error
+    }
+}
+
+/** The same for an answer that is there at once (V2Router.read). */
+export function refusingNow<T>(fn: () => T): T | Refusal {
+    try {
+        return fn()
     } catch (error) {
         if (error instanceof LineRefusal) return error.toRefusal()
         throw error
@@ -82,6 +95,15 @@ export function registerLineTools(kernel: V2Kernel, rt: LinesRuntime, mcp: McpRo
         refusing(async () => {
             const lineId = lineRef(i.line_id)
             const base = { requestId: i.request_id, lineId }
+            if (i.op === 'hand_over') {
+                const to = /^employee\/([^/]+)$/.exec(i.to)?.[1]
+                if (!to) refuse('invalid_input', 'to must be employee/<id>.', 'find kind=employee lists them.')
+                // Only what the user said counts for the next time, not what an employee thought.
+                const from = s.store.spec(lineId)?.employee_id ?? null, said = userNamed(kernel.db, lineId, to)
+                await s.assignItem(caller, { requestId: i.request_id, lineId, employeeId: to, mainLineId: u.resolve(caller, i.to), note: i.note })
+                if (from && said) kernel.duties?.moved(wordsOfItem(kernel.db, kernel.namespace, lineId), from, to)
+                return { line_id: lineId, status: s.line(lineId)!.status, paused: s.isPaused(lineId), next: '这件事已经换过去了，你写的 note 用户也看得到。你这一轮到此结束：不要再调用工具，最后说一句换给了谁、不合适能换回来。' }
+            }
             let input: UpdateInput
             switch (i.op) {
                 case 'pause':
@@ -120,6 +142,7 @@ export function registerLineTools(kernel: V2Kernel, rt: LinesRuntime, mcp: McpRo
                 status: line.status,
                 paused: s.isPaused(lineId),
                 ...(typeof out.holdId === 'string' ? { hold_id: out.holdId } : {}),
+                ...(out.userSpeaks ? { next: '用户刚在这件里说了话，还没答完，所以它先不结束。等它答完再关；不关也行，闲一天系统会收起。' } : {}),
             }
         }),
     )
@@ -140,6 +163,8 @@ export function registerLineTools(kernel: V2Kernel, rt: LinesRuntime, mcp: McpRo
             return { delivery_id: res.deliveryId, to: d.to_line_id ? `line/${d.to_line_id}` : 'inbox' }
         }),
     )
+
+    mcp.handle('waiting_on', async (caller, i) => refusing(async () => markWait(kernel, caller, i)))
 
     mcp.handle('send', async (caller, i) =>
         refusing(async () => {

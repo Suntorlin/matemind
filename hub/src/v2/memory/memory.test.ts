@@ -12,7 +12,7 @@ import { ftsQuery } from './search'
 import { unescapeHtml } from './unescape'
 import { MIGRATIONS } from '../db/schema'
 import { makeService, migratedDb, OWNER, scriptedJudge } from './testkit'
-import { MemoryService } from './service'
+import { MemoryService, promoteDecision } from './service'
 import { MemoryInboxCollector, SentenceSplitter } from './ports'
 import { domainOf, importLegacy, LEGACY_COUNT_KEYS, mapLegacy, migrateLegacyMemory, type LegacyMemoryRow } from './legacy'
 import { Database } from 'bun:sqlite'
@@ -178,6 +178,9 @@ describe('write pipeline', () => {
 
         const [clash] = await service.write({ text: '额度不够时主会话补，每次 8 份以内。', origin: 'user_said', coordinates: ACME_LINE, actor: 't' })
         expect(clash).toMatchObject({ action: 'conflict', with: nextId })
+        expect(inbox.items).toEqual([]) // no card in the middle of the day
+        await service.checkConflicts()
+        expect(service.postConflicts()).toBe(1)
         expect(inbox.items.map((item) => item.kind)).toEqual(['decision'])
         expect(inbox.items[0]!.dedupeKey).toContain('memory:conflict:')
         expect(inbox.items[0]!.employeeId).toBe('acme-owner')
@@ -275,6 +278,26 @@ describe('changes, undo, feedback', () => {
         expect(service.get(id)).toMatchObject({ status: 'active', usedCount: 1 })
         expect((db.query("SELECT used FROM memory_recalls WHERE line_id = 'L5'").get() as { used: number }).used).toBe(1)
     })
+
+    test('at delivery what was looked up is judged first, in one request of 30; what nobody judged stays open', async () => {
+        const { service, db } = makeService(), asked: string[][] = []
+        const put = (text: string, status: 'active' | 'candidate') => service.store.insert({ text, coordinates: Matemind, facets: {}, maturity: 'experience', origin: 'agent', sourceRefs: [], status, tier: 'on_demand' }, 't').id as string
+        const rules = Array.from({ length: 40 }, (_, i) => put(`开工规矩 ${i}`, 'active')), found = put('图片先压缩再上传', 'candidate'), other = put('图片用竖版', 'candidate')
+        rules.forEach((id, i) => service.store.recall(id, 'L6', 'inject', null, i + 1)); service.store.recall(found, 'L6', 'search', '图片', 1); service.store.recall(other, 'L6', 'search', '图片', 2)
+        Object.assign(service, { judge: { ask: async (qs: { id: string }[]) => { asked.push(qs.map((q) => q.id)); return qs.map((q) => ({ id: q.id, probabilities: { yes: q.id === found ? 0.95 : 0.05 } })) } } })
+        const state = () => Object.fromEntries((db.query("SELECT coalesce(CAST(used AS TEXT), 'open') AS u, COUNT(*) AS n FROM memory_recalls WHERE line_id = 'L6' GROUP BY u").all() as { u: string; n: number }[]).map((r) => [r.u, r.n]))
+        expect(await service.markUsed('L6', { resultText: '图片都压缩过再传了' })).toEqual([found])
+        expect([asked.length, asked[0]!.length, asked[0]!.slice(0, 2)]).toEqual([1, 30, [found, other]])
+        expect(state()).toEqual({ '0': 29, '1': 1, open: 12 })
+        expect([service.get(found)!.status, service.get(other)!.status]).toEqual(['active', 'candidate'])
+        // The next delivery still asks once, and gets to rules that nobody judged.
+        await service.markUsed('L6', { resultText: '又交一次' })
+        expect([asked.length, asked[1]!.length, asked[1]!.includes(rules[39]!)]).toEqual([2, 30, true])
+        // Nothing to judge by, or no judge: nothing is counted.
+        service.store.recall(other, 'L7', 'search', '图片', 1); await service.markUsed('L7', {})
+        Object.assign(service, { judge: { ask: async () => { throw new Error('budget used up') } } }); await service.markUsed('L7', { resultText: '好了' }).catch(() => null)
+        expect(db.query("SELECT used FROM memory_recalls WHERE line_id = 'L7'").get()).toEqual({ used: null })
+    })
 })
 
 describe('nightly', () => {
@@ -354,7 +377,7 @@ describe('tools and module', () => {
         db.query("INSERT INTO work_lines (id, namespace, kind, root_id, status, created_at, updated_at) VALUES ('ln1', 'default', 'clone', 'ln1', 'running', ?, ?)").run(now, now)
         db.query("INSERT INTO line_specs (line_id, namespace, employee_id, title, brief, coordinates) VALUES ('ln1', 'default', 'matemind', '修部署', '部署后验证', '{}')").run()
 
-        // The user really said it: an agent's word alone is not enough (oneStore.test.ts).
+        // The user really said it: an agent's word alone is not enough.
         db.query("INSERT INTO line_commands (id, namespace, actor_id, operation, request_id, payload_hash, created_at) VALUES ('c-said', 'default', 'user', 'post', 'c-said', 'h', ?)").run(now)
         db.query("INSERT INTO line_queue (id, namespace, command_id, work_line_id, destination_line_id, control_line_id, sender_line_id, scope, kind, text, status, created_at, updated_at) VALUES ('q-said', 'default', 'c-said', 'ln1', 'ln1', 'ln1', NULL, 'line', 'message', '以后部署完都要在真实页面刷新确认。', 'completed', ?, ?)").run(now, now)
         const caller = { kind: 'line' as const, lineId: 'ln1' as never, sessionId: 's1' as never, bindingVersion: 1 }
@@ -468,14 +491,15 @@ describe('material and decisions', () => {
         expect(entries.every((entry) => entry.origin === 'material' && entry.sourceRefs.includes('report:rp1'))).toBe(true)
     })
 
-    test('promote and facet value cards come from the data and are applied from the answer', () => {
+    test('a facet value card comes from the data and is applied from the answer; 升为原则 has no card, and a promotion still works', () => {
         const { service, db, inbox } = makeService({ embed: false })
         const e = service.store.insert({ text: '部署前先跑类型检查。', coordinates: OWNER, facets: { maturity: [{ value: 'experience', confidence: 1 }] }, maturity: 'experience', origin: 'agent', sourceRefs: ['line:x'], status: 'active', tier: 'resident', support: 5 }, 't')
         upsertFacetValue(db, 'topic', { value: '渠道', covers: 'Distribution channel.', status: 'trial' })
-        expect(service.postDecisions()).toBe(2)
-        expect(service.postDecisions()).toBe(2)
-        expect(inbox.items).toHaveLength(2)
-        expect(inbox.items.map((item) => item.count)).toEqual([2, 2])
+        expect(service.decisions().promote).toHaveLength(1)
+        expect(morningReport(service, 0).markdown).toContain('有 1 条经验常被用上')
+        expect(service.postDecisions()).toBe(1)
+        expect(service.postDecisions()).toBe(1)
+        expect(inbox.items.map((item) => [item.dedupeKey, item.count])).toEqual([['memory:facet_value:topic:渠道', 2]])
         expect(service.applyDecision(`memory:promote:${e.id}`, 'promote')).toBe(true)
         expect(service.get(e.id)!.maturity).toBe('principle')
         expect(service.applyDecision('memory:facet_value:topic:渠道', 'accept')).toBe(true)
@@ -731,7 +755,7 @@ describe('the inbox is the only gate for decisions (ARCHITECTURE §3.6)', () => 
         const service = memory.service!
         const hono = new Hono()
         app.router.mount(hono)
-        // One of each detectable kind: promote, trial facet value, trial layer, conflict.
+        // One of each kind that asks: trial facet value, trial layer, conflict. A lesson used a lot asks nothing.
         service.store.insert({ text: '部署前先跑类型检查。', coordinates: { user: 'default' }, facets: {}, maturity: 'experience', origin: 'agent', sourceRefs: ['line:x'], status: 'active', tier: 'resident', support: 6 }, 't')
         upsertFacetValue(db, 'topic', { value: '渠道', covers: 'Distribution channel.', status: 'trial' })
         upsertLayer(db, { ...PROJECT_LAYER, status: 'trial' })
@@ -741,29 +765,31 @@ describe('the inbox is the only gate for decisions (ARCHITECTURE §3.6)', () => 
 
         const count = () => (db.query("SELECT COUNT(*) AS n FROM inbox_items WHERE kind = 'decision' AND status IN ('open','seen') AND json_extract(payload, '$.source') LIKE 'memory:%'").get() as { n: number }).n
         const book = async () => (await (await hono.request('/api/v2/memory/book')).json() as { pendingDecisions: number }).pendingDecisions
-        expect(await book()).toBe(4)
-        expect(count()).toBe(4)
+        expect(await book()).toBe(2)
+        expect(service.postConflicts()).toBe(1) // the night asks about conflicts
+        expect(service.postConflicts()).toBe(0)
+        expect(count()).toBe(3)
         // Asking again (book, the 5-minute tick, the night) neither adds cards nor raises their count.
-        expect(await book()).toBe(4)
+        expect(await book()).toBe(3)
         service.postDecisions()
         await app.tick()
         expect((db.query("SELECT MAX(count) AS n FROM inbox_items WHERE kind = 'decision'").get() as { n: number }).n).toBe(1)
         const sources = (db.query("SELECT dedupe_key AS k, json_extract(payload, '$.source') AS s FROM inbox_items WHERE kind = 'decision'").all() as Array<{ k: string; s: string }>)
         expect(sources.every((row) => row.k === row.s)).toBe(true)
-        expect(sources.map((row) => row.s.split(':').slice(0, 2).join(':')).sort()).toEqual(['memory:conflict', 'memory:facet_value', 'memory:layer', 'memory:promote'])
+        expect(sources.map((row) => row.s.split(':').slice(0, 2).join(':')).sort()).toEqual(['memory:conflict', 'memory:facet_value', 'memory:layer'])
 
         // Answering one closes it and applies it; the count follows the inbox.
         const layerCard = db.query("SELECT id FROM inbox_items WHERE dedupe_key = 'memory:layer:project'").get() as { id: string }
         expect(act(app.kernel, layerCard.id, { action: 'answer', choice: 'accept' }).ok).toBe(true)
         await app.tick()
         expect((db.query("SELECT status FROM address_layers WHERE key = 'project'").get() as { status: string }).status).toBe('active')
-        expect(await book()).toBe(3)
-        expect(count()).toBe(3)
+        expect(await book()).toBe(2)
+        expect(count()).toBe(2)
     })
 })
 
 describe('decision cards carry employeeId (web avatars)', () => {
-    test('promote and conflict cards take the employee coordinate; registry cards and the digest have none', async () => {
+    test('conflict cards take the employee coordinate; registry cards and the digest have none', async () => {
         const db = migratedDb()
         const memory = createMemoryModule({ apiKey: null })
         const app = await bootV2({ db, modules: [memory] })
@@ -780,7 +806,7 @@ describe('decision cards carry employeeId (web avatars)', () => {
         const rows = db.query("SELECT kind, employee_id AS e, json_extract(payload, '$.source') AS s, dedupe_key AS k FROM inbox_items").all() as Array<{ kind: string; e: string | null; s: string | null; k: string }>
         const byPrefix = (prefix: string) => rows.filter((row) => (row.s ?? row.k).startsWith(prefix)).map((row) => row.e)
         expect(byPrefix('memory:conflict')).toEqual(['e7'])
-        expect(byPrefix('memory:promote').sort()).toEqual(['e7', null].sort())
+        expect(byPrefix('memory:promote')).toEqual([])
         expect(byPrefix('memory:facet_value')).toEqual([null])
         expect(byPrefix('memory:morning')).toEqual([null])
         void app
@@ -797,6 +823,7 @@ describe('answering a memory card through the real inbox (card stayed under 要�
         const service = memory.service!
         const entry = service.store.insert({ text: 'Acme 结账只在远端机器上跑。', coordinates: { user: 'default', domain: 'acme' }, facets: {}, maturity: 'experience', origin: 'agent', sourceRefs: ['line:x'], status: 'active', tier: 'resident', support: 5 }, 't')
         const json = async (path: string, init?: RequestInit) => (await hono.request(path, init)).json() as Promise<any>
+        app.kernel.inbox.put(promoteDecision(entry) as never) // one from an older version
         expect((await json('/api/v2/memory/book')).pendingDecisions).toBe(1)
         const card = (await json('/api/v2/inbox?status=open&kind=decision')).items.find((item: any) => item.payload.source === `memory:promote:${entry.id}`)
         expect(card).toBeTruthy()
@@ -885,7 +912,7 @@ describe('memory tree and node (tree view of the memory page)', () => {
 describe('injection preview explains every memory left out', () => {
     test('the per-layer limits account for the gap (like Acme 领域: 93 considered, 25 injected, 68 on demand)', async () => {
         const { service } = makeService({ embed: false })
-        for (let i = 0; i < 18; i++) service.store.insert({ text: `你的规则 ${distinctText(i)}`, coordinates: { user: 'default' }, facets: {}, maturity: 'principle', origin: 'user_said', sourceRefs: [], status: 'active', tier: 'resident' }, 't')
+        for (let i = 0; i < 18; i++) service.store.insert({ text: `画图规则 ${distinctText(i)}`, coordinates: { user: 'default' }, facets: {}, maturity: 'principle', origin: 'agent', sourceRefs: [], status: 'active', tier: 'resident' }, 't')
         for (let i = 0; i < 14; i++) service.store.insert({ text: `acme 经验 ${distinctText(i + 30)}`, coordinates: { user: 'default', domain: 'acme' }, facets: {}, maturity: 'experience', origin: 'agent', sourceRefs: ['line:x'], status: 'active', tier: 'resident' }, 't')
         const node = await memoryNode(service, { view: 'domain', coords: { domain: 'acme' } })
         expect(node.injection.considered).toBe(32)

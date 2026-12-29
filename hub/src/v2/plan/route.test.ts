@@ -131,10 +131,10 @@ describe('nothing gets lost', () => {
 
 describe('judge', () => {
     test('asked once, only about what is not sure, and its choice is taken', async () => {
-        const judge = fake((q): Record<string, number> => (q.id.startsWith('who:') ? { 'employee:data': 0.8, none: 0.2 } : { do: 0.9 }))
-        const plan = await buildPlan('把封面换一张。帮我把增量那块看一下。', team(), { judge })
+        const judge = fake((q): Record<string, number> => (q.id === 'who:0' ? { 'employee:video': 0.95 } : q.id.startsWith('who:') ? { 'employee:data': 0.8, none: 0.2 } : { do: 0.9 }))
+        const plan = await buildPlan('把封面换一张。另外帮我把增量那块看一下。', team(), { judge })
         expect(judge.calls).toHaveLength(1)
-        expect(judge.calls[0]!.map((q) => q.id)).toEqual(['who:1'])
+        expect(judge.calls[0]!.map((q) => q.id)).toEqual(['who:all', 'who:0', 'who:1'])
         expect(new Set(judge.calls[0]!.map((q) => q.candidate)).size).toBe(1)
         expect(plan.parts.map((p) => p.employeeId)).toEqual(['video', 'data'])
         expect(plan.judged).toBe(true)
@@ -151,7 +151,7 @@ describe('judge', () => {
         const throwsAtOnce = { ask() { throw new Error('paid calls refused') } } as JudgePort
         expect((await buildPlan('帮我把增量那块看一下', team(), { judge: down })).parts).toEqual(rules)
         expect((await buildPlan('帮我把增量那块看一下', team(), { judge: throwsAtOnce })).parts).toEqual(rules)
-        expect((await buildPlan('帮我把增量那块看一下', team(), { judge: fake(() => ({ 'employee:data': 0.4, none: 0.4 })) })).parts).toEqual(rules)
+        expect((await buildPlan('帮我把增量那块看一下', team(), { judge: fake(() => ({ 'employee:data': 0.2, none: 0.4 })) })).parts[0]).toMatchObject({ employeeId: 'boss', reason: '不太有把握，先给主管' })
         const t = performance.now()
         expect((await buildPlan('帮我把增量那块看一下', team(), { judge: slow, judgeMs: 50 })).parts).toEqual(rules)
         expect(performance.now() - t).toBeLessThan(300)

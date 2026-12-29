@@ -1,29 +1,49 @@
 import { useMemo } from 'react'
 import { useQueries, useQueryClient } from '@tanstack/react-query'
-import type { Ask } from './desk'
-import { useAsks, useSource, v2Keys } from './hooks'
+import { itemOfAsk, type Ask } from './desk'
+import { useAsks, useOpenItems, useSource, v2Keys } from './hooks'
 
 /** One thing to decide: a report with all its questions, or a single question that came without a report. */
-export type Matter = { id: string; title: string; reportId: string | null; lineId: string | null; employeeId: string | null; asks: Ask[]; createdAt: number }
+export type Matter = { id: string; title: string; reportId: string | null; lineId: string | null; employeeId: string | null; asks: Ask[]; createdAt: number; /** Set = one item with all its questions, the newest first. title is the name of the item then, reportId the report of the newest question. */ itemId?: string }
 
-/** The questions of one report become one matter. Matters and questions keep the order of the hub. */
-export function mattersOf(asks: Ask[]): Matter[] {
-    const out: Matter[] = [], byReport = new Map<string, Matter>()
+/**
+ * One item is one matter, however many reports asked in it. items: the names of the items by their line; a question of
+ * something else (the dialogue of an employee, no item at all) goes with its report. Matters keep the order of the hub.
+ */
+export function mattersOf(asks: Ask[], items?: Map<string, string>): Matter[] {
+    const out: Matter[] = [], byReport = new Map<string, Matter>(), byItem = new Map<string, Matter>()
     for (const a of asks) {
+        const item = itemOfAsk(a), name = item ? items?.get(item) : undefined
+        if (name !== undefined) {
+            const was = byItem.get(item!)
+            if (was) { was.asks.push(a); continue }
+            const m: Matter = { id: `item:${item}`, title: name, reportId: a.reportId, lineId: item, employeeId: a.employeeId, asks: [a], createdAt: a.createdAt, itemId: item! }
+            out.push(m); byItem.set(item!, m)
+            continue
+        }
         const at = a.reportId ? byReport.get(a.reportId) : undefined
         if (at) { at.asks.push(a); continue }
         const m: Matter = { id: a.reportId ? `report:${a.reportId}` : a.id, title: a.title, reportId: a.reportId, lineId: a.lineId, employeeId: a.employeeId, asks: [a], createdAt: a.createdAt }
         out.push(m)
         if (a.reportId) byReport.set(a.reportId, m)
     }
+    // Of one time: the order of the report they stand in.
+    for (const m of byItem.values()) { m.asks = m.asks.map((a, n) => ({ a, n })).sort((x, y) => y.a.createdAt - x.a.createdAt || x.n - y.n).map((x) => x.a); const top = m.asks[0]!; m.reportId = m.asks.find((a) => a.reportId)?.reportId ?? null; m.createdAt = top.createdAt; m.employeeId = top.employeeId }
     return out
+}
+
+/** The open items by name. Undefined: not known yet. */
+export function useItemNames(): Map<string, string> | undefined {
+    const items = useOpenItems(), open = items.data, known = !!open || items.isError || !!items.errorUpdateCount
+    return useMemo(() => (known ? new Map((open ?? []).map((i) => [i.id, i.title])) : undefined), [open, known])
 }
 
 /** useAsks, one entry a matter. */
 export function useMatters() {
-    const q = useAsks()
-    const data = useMemo(() => (q.data ? mattersOf(q.data) : undefined), [q.data])
-    return { data, isPending: q.isPending, isError: q.isError, error: q.error, refetch: q.refetch }
+    const q = useAsks(), names = useItemNames()
+    // Not before the items are known: 过一遍 keeps the order it opens with, and must not keep one card a report. Without them the reports have to do.
+    const data = useMemo(() => (q.data && names ? mattersOf(q.data, names) : undefined), [q.data, names])
+    return { data, isPending: q.isPending, isError: q.isError, error: q.error, errorUpdateCount: q.errorUpdateCount, refetch: q.refetch }
 }
 
 /** How a matter reads on one line: its question, or its title and how many questions. */

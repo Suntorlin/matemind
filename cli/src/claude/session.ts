@@ -41,6 +41,7 @@ export class Session extends AgentSessionBase<EnhancedMode> {
     private sessionStartContext: ((source: SessionStartSource | undefined) => string | null) | null = null;
     private compactionListener: ((event: CompactionEvent) => void) | null = null;
     private sdkMessageListener: ((message: unknown) => void) | null = null;
+    private stopFailureListener: ((failure: { error: string; text: string }) => void) | null = null;
 
     constructor(opts: {
         api: ApiClient;
@@ -256,11 +257,20 @@ export class Session extends AgentSessionBase<EnhancedMode> {
 
     notifySdkMessage = (message: unknown): void => {
         this.background.observe(message);
+        // The result ends the turn, so no compaction is under way any more, whether it said so or not.
+        if ((message as { type?: string } | null)?.type === 'result') {
+            this.clearAuxiliaryActivity('claude-compact');
+        }
         try {
             this.sdkMessageListener?.(message);
         } catch (error) {
             logger.debug('[Session] sdk message listener failed', error);
         }
+    }
+
+    /** Hears of a turn that broke off, before its ready goes out (claudeRemoteLauncher: another account may take it over). */
+    setStopFailureListener = (listener: ((failure: { error: string; text: string }) => void) | null): void => {
+        this.stopFailureListener = listener;
     }
 
     applyClaudeHookEvent = (data: SessionHookData): HookResponse | void => {
@@ -296,6 +306,12 @@ export class Session extends AgentSessionBase<EnhancedMode> {
             // A tool call another PreToolUse hook blocked never gets PostToolUse; no tool
             // outlives the turn, so drop them all or the session reads as busy forever.
             this.clearAuxiliaryActivity('claude-tool:');
+            if (data.hook_event_name === 'StopFailure') {
+                // A compaction the account refused gets no PostCompact, only this. Its key kept the session busy for good:
+                // the hub sent it nothing more.
+                this.setAuxiliaryActivity('claude-compact', false);
+                this.stopFailureListener?.({ error: data.error, text: data.last_assistant_message ?? '' });
+            }
             this.client.sendSessionEvent({ type: 'ready' });
             this.refreshClaudeTeamSnapshot();
             return;
@@ -320,7 +336,9 @@ export class Session extends AgentSessionBase<EnhancedMode> {
         if (data.hook_event_name === 'PostCompact') {
             this.setAuxiliaryActivity('claude-compact', false);
             this.compactionListener?.({ phase: 'post', trigger: data.trigger, summary: data.compact_summary });
-            this.client.sendSessionEvent({ type: 'ready' });
+            // Claude compacted by itself inside a turn: the turn goes on, and its own end says ready. A ready here ended the
+            // round before its work began, and every later round one message too early.
+            if (data.trigger !== 'auto') this.client.sendSessionEvent({ type: 'ready' });
             return;
         }
 

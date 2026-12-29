@@ -7,7 +7,7 @@ import type { SyncEngine } from '../../sync/syncEngine'
 import type { VisibilityState } from '../../visibility/visibilityTracker'
 import type { VisibilityTracker } from '../../visibility/visibilityTracker'
 import type { WebAppEnv } from '../middleware/auth'
-import { omitInlineMedia } from '../inlineMedia'
+import { messageForWeb } from '../messageMedia'
 import { requireSession } from './guards'
 
 function parseOptionalId(value: string | undefined): string | null {
@@ -61,6 +61,9 @@ export function createEventsRoutes(
         const groupId = parseOptionalId(query.groupId)
         const subscriptionId = randomUUID()
         const visibility = parseVisibility(query.visibility)
+        // Each session tells every ten seconds that it is alive (session-updated): with 40 of them four events a second for every
+        // tab. Only a client that says so goes without; an old page in a browser cache still lives on them.
+        const skip = (query.skip ?? '').split(',').map((type) => type.trim()).filter(Boolean)
         const namespace = c.get('namespace')
         let resolvedSessionId = sessionId
 
@@ -102,7 +105,8 @@ export function createEventsRoutes(
                 machineId,
                 groupId,
                 visibility,
-                send: (event) => stream.writeSSE({ data: JSON.stringify(event.type === 'message-received' ? omitInlineMedia(event) : event) }),
+                skip,
+                send: (event) => stream.writeSSE({ data: JSON.stringify(event.type === 'message-received' ? { ...event, message: messageForWeb(event.sessionId, event.message) } : event) }),
                 sendHeartbeat: async () => {
                     await stream.writeSSE({
                         data: JSON.stringify({

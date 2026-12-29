@@ -30,6 +30,35 @@ export function shareLinkReminder(event: ClaudeHookEvent, enabled: boolean): Hoo
     return { exit_code: 0, stdout: JSON.stringify({ decision: 'block', reason: REASON }) };
 }
 
+/** The reports this turn made or changed, by their public link: what 'new' asks for. The MCP server of the session adds, the end of the turn empties. */
+export class TurnReports {
+    private readonly links = new Map<string, string>();
+
+    add(url: string | null | undefined): void {
+        const token = url && /\/share\/r\/([A-Za-z0-9_-]{16,})/.exec(url)?.[1];
+        if (token) this.links.set(token, url);
+    }
+
+    /** The newest one, when the reply names none of them. */
+    missing(reply: string): string | null {
+        const tokens = [...this.links.keys()];
+        return tokens.length && !tokens.some((token) => reply.includes(token)) ? this.links.get(tokens.at(-1)!)! : null;
+    }
+
+    clear(): void { this.links.clear(); }
+}
+
+/**
+ * With `requireShareLink: 'new'`: a turn that made or changed a report and does not say where it is, is held once. A turn without a report
+ * passes, however long the reply: with `true`, most replies with a link carried only links the user had already.
+ */
+export function newReportReminder(event: ClaudeHookEvent, reports: TurnReports): HookResponse | undefined {
+    if (event.hook_event_name !== 'Stop') return undefined;
+    const reply = event.last_assistant_message?.trim(), url = reply && !event.stop_hook_active ? reports.missing(reply) : null;
+    if (!url) { reports.clear(); return undefined; }
+    return { exit_code: 0, stdout: JSON.stringify({ decision: 'block', reason: `这一轮新建或更新了报告，回复里没有它的链接：${url} 。把原来的回复重写一遍，带上这个链接，不用再发报告。` }) };
+}
+
 type FetchJson = (path: string, init?: RequestInit) => Promise<Record<string, unknown>>;
 const noPublicShares = new Map<string, boolean>();
 

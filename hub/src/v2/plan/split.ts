@@ -18,8 +18,11 @@ const PROBLEM = /太(?!棒|好|牛|赞|强|厉害|感谢|谢谢)[^，,。]{1,5}|
 
 const WH = /怎么样|怎样|到哪|到底|在哪|差在|过了没|多少|什么时候|为什么|为啥|有没有|(?:^|[^那这好们])几[个点条天次]|哪(?!怕)[个些里天位家种款条]|来着|什么[？?。，,\s]*$|谁|是什么|什么意思|怎么(?:做到|回事|算|来)|是不是|对不对|多久|能不能/
 
+/** 「想几个方案吧」, 「给官网出几条标题」: 几 says 「some」 here, not 「how many」. Put as a question it stays one. */
+const MAKES_SOME = /(?<![我他她在要得该能会才]|[我他她]们)(?:想|出|写|列|拟|起)(?:出)?几[个条种套版份][^，,。？?！!]{0,12}(?:方案|点子|创意|选题|主意|思路|标题|名字|文案)(?!了|过|[^，,。]*(?:吗|呢|够|行|多少|怎么|什么|哪))/
+
 /** Progress of work in flight: always a question, even with 帮我看下. */
-const PROGRESS = /进展|进度|到哪(?:了|一?步)|(?:(?:做完|改完|弄完|写完|搞定|修好|做好|改好|弄好|完成|上线)了?|(?:好|发|修)了)(?:吗|没有?)(?:[？?。，,\s]|$)|(?:做|改|弄|写|修)得?怎么样|还差(?:什么|多少)|卡在哪/
+export const PROGRESS = /进展|进度|到哪(?:了|一?步)|(?:(?:做完|改完|弄完|写完|搞定|修好|做好|改好|弄好|完成|上线)了?|(?:好|发|修)了)(?:吗|没有?)(?:[？?。，,\s]|$)|(?:做|改|弄|写|修)得?怎么样|还差(?:什么|多少)|卡在哪/
 const MAKES_DOC = /(?:写|出|做|整理|汇总|生成)[^，,。]{0,14}(?:报告|报表|表格?|文档|总结|方案|清单|列表|周报|日报|简报)/
 
 /** 「它交回来以后」, 「上线以后」 is 「after that」 and no rule. */
@@ -263,6 +266,7 @@ export function classify(segment: string): Classified {
     if (/你(?:觉得|认为|看(?=要不要|是不是|行不行))[^，,。]*(?:要不要|是不是|有没有|能不能|该不该|好不好|行不行|怎么|哪|吗|呢|[？?])/.test(t) && !/帮我|把/.test(t)) return { kind: 'question', sure: false }
     if (isAck(t)) return { kind: 'ack', sure: contentLength(t) <= 16 }
     if (ask) return { kind: 'do', sure: true }
+    if (MAKES_SOME.test(t) && !/(?:吗|呢|没有?)[？?。，,\s]*$|[？?]\s*$/.test(t)) return { kind: 'do', sure: true }
     // 「今天有几件事卡住了」 asks for a number.
     if (/^(?:现在|今天|目前|一共|总共|还)*有几[个件条位]/.test(c) && contentLength(t) <= 14) return { kind: 'question', sure: true }
     // 「怎么还在」, 「怎么又跳了」: a complaint, not a question.

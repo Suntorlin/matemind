@@ -2,6 +2,7 @@ import { hubStart } from '@/agent/utils/hubStart';
 import { logger } from '@/ui/logger';
 import { geminiLoop } from './loop';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
+import { linePolicy } from '@/v2/plugins/linePolicy';
 import { createGroupMessageMerger, isEmployeeMainSession } from '@/agent/utils/mainSessionDispatch';
 import { hashObject } from '@/utils/deterministicJson';
 import { registerKillSessionHandler } from '@/claude/registerKillSessionHandler';
@@ -248,10 +249,10 @@ export async function runGemini(opts: {
     };
 
     session.onUserMessage((message) => {
-        const formattedText = hubStart.take(formatMessageWithAttachments(message.content.text, message.content.attachments), message.meta);
+        const formattedText = hubStart.take(linePolicy.take(formatMessageWithAttachments(message.content.text, message.content.attachments), message.meta), message.meta);
         if (formattedText === null) return;
         const mode: GeminiMode = {
-            permissionMode: currentPermissionMode,
+            permissionMode: linePolicy.readOnly ? 'read-only' : currentPermissionMode,
             model: resolvedModel
         };
         messageQueue.push(formattedText, mode);

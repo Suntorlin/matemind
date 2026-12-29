@@ -229,3 +229,57 @@ describe('a newer report asks it again', () => {
         expect(askedAgain(q('广告要投多少？', pay(100)), q('广告要投多少？', pay(200)))).not.toBe('same')
     })
 })
+
+describe('the same report asks again in other words', () => {
+    const write = (t: Awaited<ReturnType<typeof desk>>, markdown: string) => { t.clock.advance(6000); t.db.query("UPDATE reports SET markdown = ?, updated_at = ? WHERE id = 'R1'").run(markdown, t.clock.now()) }
+    const start = async (question: string, ...options: string[]) => {
+        const t = await desk()
+        t.report('R1', '方案', DECIDE(question, ...options), { sessionId: t.item.sessionId })
+        return { t, id: (await t.list()).items[0].id as string }
+    }
+    test('closed, then a remark in brackets and another option text: it stays away, and 撤回 brings it back', async () => {
+        const { t, id } = await start('橱窗的旧灯，要不要也修？', '修：换新灯泡（推荐）', '先不修')
+        await t.mark('close', [id])
+        write(t, DECIDE('橱窗的旧灯，要不要也修？（上次说过一半）', '修：换新灯（推荐）', '先不修'))
+        expect((await t.list()).items).toEqual([])
+        const shown = (await t.http('GET', `/items/${t.item.lineId}/asks?reports=R1`)).body.items
+        expect(shown.map((a: any) => a.answer)).toEqual(['不用定了'])
+        expect(shown[0].id).not.toBe(id)
+        expect((await t.http('POST', `/asks/${encodeURIComponent(shown[0].id)}/answer`, { note: '好', requestId: t.rid() })).status).toBe(409)
+        await t.mark('open', [shown[0].id])
+        expect((await t.list()).items.map((a) => a.id)).toEqual([shown[0].id])
+    })
+    test('answered, then a remark: the answer holds and shows; taken back, it is open', async () => {
+        const { t, id } = await start('颜色用哪个？', '绿（推荐）', '蓝')
+        const green = (await t.list()).items[0].options[0].id
+        expect((await t.http('POST', `/asks/${encodeURIComponent(id)}/answer`, { optionId: green, requestId: t.rid() })).status).toBe(200)
+        write(t, DECIDE('颜色用哪个？（样图已补）', '绿（推荐）', '蓝'))
+        expect((await t.list()).items).toEqual([])
+        const shown = (await t.http('GET', `/items/${t.item.lineId}/asks?reports=R1`)).body.items[0]
+        expect(shown.answer).toBe('绿')
+        expect((await t.http('POST', `/asks/${encodeURIComponent(shown.id)}/reopen`, { requestId: t.rid() })).status).toBe(200)
+        expect((await t.list()).items.map((a) => a.id)).toEqual([shown.id])
+    })
+    test('a new round is asked: other options, other numbers, another question, or the user had answered in own words', async () => {
+        const covers = await start('封面用几号？', '2 号，浅底', '3 号，深底')
+        await covers.t.http('POST', `/asks/${encodeURIComponent(covers.id)}/answer`, { optionId: (await covers.t.list()).items[0].options[0].id, requestId: covers.t.rid() })
+        write(covers.t, DECIDE('封面用几号？（新出的 4 张）', '4 号，木纹底', '5 号，纸纹底'))
+        expect((await covers.t.list()).items).toHaveLength(1)
+        const own = await start('颜色用哪个？', '绿', '蓝')
+        await own.t.http('POST', `/asks/${encodeURIComponent(own.id)}/answer`, { note: '都不行，再出几个', requestId: own.t.rid() })
+        write(own.t, DECIDE('颜色用哪个？（重出了）', '绿', '蓝'))
+        expect((await own.t.list()).items).toHaveLength(1)
+        const money = await start('先投 100 可以吗？', '可以', '不投')
+        await money.t.mark('close', [money.id])
+        write(money.t, DECIDE('先投 200 可以吗？', '可以', '不投'))
+        expect((await money.t.list()).items).toHaveLength(1)
+        write(money.t, DECIDE('先投 100 可以吗，并删掉旧的？', '可以', '不投'))
+        expect((await money.t.list()).items).toHaveLength(1)
+    })
+    test('the old question is still in the report: the one with a remark stands for itself', async () => {
+        const { t, id } = await start('要不要上线？', '上线', '先不上')
+        await t.mark('close', [id])
+        write(t, [DECIDE('要不要上线？', '上线', '先不上'), DECIDE('要不要上线？（手机版）', '上线', '先不上')].join('\n'))
+        expect((await t.list()).items.map((a) => a.question)).toEqual(['要不要上线？（手机版）'])
+    })
+})

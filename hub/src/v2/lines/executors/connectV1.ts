@@ -3,13 +3,40 @@
  * lines runtime to the sync engine's round events, and routes group @ through chat lines.
  * Called once by the hub at boot: connectLinesToV1(app.kernel, syncEngine).
  */
+import { randomUUID } from 'node:crypto'
+import { EVENT_DATA_MAX_BYTES } from '@matemind/protocol/v2'
 import type { V2Kernel } from '../../kernel/ports'
 import type { GroupMentionRoute } from '../../../sync/groupService'
 import type { RoundProtocolSink, V2FactSink } from '../../../sync/syncEngine'
+import { untilFree } from '../../../store/locked'
 import { renderRound } from '../render'
 import { getLinesRuntime } from '../runtime'
+import { quotaWaitOf } from '../quotaWait'
 import { V1SessionExecutor, type V1SessionLayer } from './v1Session'
 import { Sleeper, sleepModeOf, sleepOptionsOf, type SleepPort } from '../sleep'
+
+const COMMAND_MAX_CHARS = 200
+const TOOL_MAX_BYTES = 160
+
+const jsonBytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
+
+/** The start of a text that takes at most maxBytes inside a JSON string (escapes counted) and maxChars. Never half a character. */
+function clipForJson(text: string, maxBytes: number, maxChars = Infinity): string {
+    let bytes = 0
+    let end = 0
+    for (const ch of text) {
+        bytes += jsonBytes(ch) - 2 // without the quotes
+        if (bytes > maxBytes || end + ch.length > maxChars) break
+        end += ch.length
+    }
+    return text.slice(0, end)
+}
+
+/** The data of a tool_call event, cut so that the whole JSON fits: Chinese, quotes and line breaks take more bytes than characters. */
+export function toolCallData(sessionId: string, tool: string, command: string): { sessionId: string; tool: string; command: string } {
+    const data = { sessionId, tool: clipForJson(tool, TOOL_MAX_BYTES), command: '' }
+    return { ...data, command: clipForJson(command, EVENT_DATA_MAX_BYTES - jsonBytes(data), COMMAND_MAX_CHARS) }
+}
 
 export interface V1SyncEngineLike extends V1SessionLayer {
     setRoundSink(sink: RoundProtocolSink | null): void
@@ -75,6 +102,8 @@ export function connectLinesToV1(kernel: V2Kernel, engine: V1SyncEngineLike, opt
         if (s.store.lineBySession(sid)) return
         const owner = engine.v2SessionOwner(sid)
         if (!owner || !owner.active || owner.archived) return
+        // Its line let it go and it is about to be ended (it handed its item over and says its last words): no plain session of the user.
+        if (s.isEnding(sid)) return
         if (owner.employeeId && owner.isMain) await rt.usages.ensureEmployeeMain(owner.employeeId, sid, owner.title ?? undefined)
         else if (!owner.employeeId) await rt.usages.adoptUserSession(sid, owner.title ?? undefined)
         // Other employee sessions (v1 clones and workers) get no line: v2 opens its own.
@@ -101,6 +130,10 @@ export function connectLinesToV1(kernel: V2Kernel, engine: V1SyncEngineLike, opt
         return m === 'default' ? (engine.defaultPlacement()?.machineId ?? null) : m
     }
 
+    /** The line this session works or worked for. */
+    const lineThatHad = (sid: string): string | null =>
+        kernel.db.query<{ line_id: string }, [string]>('SELECT line_id FROM line_bindings WHERE session_id = ? ORDER BY bound_at DESC LIMIT 1').get(sid)?.line_id ?? null
+
     engine.setRoundSink({
         sessionAlive: (sid, thinking) => {
             maybeAdopt(sid)
@@ -115,10 +148,21 @@ export function connectLinesToV1(kernel: V2Kernel, engine: V1SyncEngineLike, opt
             const machineId = machineOfSession(sid)
             if (machineId) void checkRunnerSessions(kernel, executor as never, machineId).catch((error) => console.warn('[lines] runner check failed', error))
         },
+        tellLine: async (sid, text) => {
+            const lineId = lineThatHad(sid)
+            if (!lineId) return false
+            await s.post({ kind: 'user' }, { requestId: randomUUID(), to: [lineId], kind: 'message', text, workLineId: lineId, scope: `private:${lineId}` })
+            return true
+        },
+        leftByLine: (sid) => !s.store.lineBySession(sid) && lineThatHad(sid) !== null,
         sessionReplaced: async (from, to, reason) => {
             rt.sessionEnded(from)
             // v1 does not say whether tools ran before the switch: treat a started round as possibly run.
             await kernel.scheduler.onSessionReplaced(from as never, to as never, reason, { executedTools: true })
+        },
+        waitsForQuota: (sid) => {
+            const line = s.store.lineBySession(sid)
+            return !!line && s.store.pendingFor(line.id).some((q) => quotaWaitOf(q.error) !== null)
         },
         // Same entry as the drill: the socket goes through kernel.scheduler (contract .9).
         roundAck: async (sid, roundId, version, state) => {
@@ -152,15 +196,16 @@ export function connectLinesToV1(kernel: V2Kernel, engine: V1SyncEngineLike, opt
     // Facts the monitor's guards read, in the event stream (contract .7).
     const ev = kernel.events
     const lineOf = (sid: string) => (s.store.lineBySession(sid)?.id ?? null) as never
+    const fact = (event: Parameters<typeof ev.append>[0]) => void untilFree(() => ev.append(event)).catch((error) => console.warn('[lines] a fact was not written', error))
     engine.setV2FactSink({
         toolCall: (sid, tool, command, key) =>
-            void ev.append({ type: 'tool_call', lineId: lineOf(sid), data: { sessionId: sid, tool, command }, actor: 'system:v1', dedupeKey: `tool_call:${key}` }),
+            fact({ type: 'tool_call', lineId: lineOf(sid), data: toolCallData(sid, tool, command), actor: 'system:v1', dedupeKey: `tool_call:${key}` }),
         approvalWait: (sid, requestId, tool) =>
-            void ev.append({ type: 'approval_wait', lineId: lineOf(sid), data: { sessionId: sid, requestId, tool }, actor: 'system:v1', dedupeKey: `approval_wait:${sid}:${requestId}` }),
-        accountState: (_sid, accountId, state, key) =>
-            void ev.append({ type: 'account_state', lineId: null, data: { accountId, state, resetsAt: null }, actor: 'system:v1', dedupeKey: `account_state:${key}` }),
+            fact({ type: 'approval_wait', lineId: lineOf(sid), data: { sessionId: sid, requestId, tool }, actor: 'system:v1', dedupeKey: `approval_wait:${sid}:${requestId}` }),
+        accountState: (_sid, accountId, state, key, resetsAt) =>
+            fact({ type: 'account_state', lineId: null, data: { accountId, state, resetsAt }, actor: 'system:v1', dedupeKey: `account_state:${key}` }),
         machineState: (machineId, online, at) =>
-            void ev.append({ type: 'machine_state', lineId: null, data: { machineId, online }, actor: 'system:v1', dedupeKey: `machine_state:${machineId}:${online}:${at}` }),
+            fact({ type: 'machine_state', lineId: null, data: { machineId, online }, actor: 'system:v1', dedupeKey: `machine_state:${machineId}:${online}:${at}` }),
     })
 
     // The CLI sends its line identity with v2 MCP calls; it reads it from the session metadata.

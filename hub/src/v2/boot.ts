@@ -4,6 +4,7 @@
  */
 import type { Database } from 'bun:sqlite'
 import { DEFAULT_NAMESPACE, SSE_V2_PATH, type ClockPort } from '@matemind/protocol/v2'
+import { changesOf } from './kernel/changes'
 import { v2StreamResponse } from './events/stream'
 import { applyV2Migrations } from './db/migrate'
 import { V2Router } from './api/router'
@@ -23,13 +24,14 @@ import { monitorModule } from './monitor/module'
 import { groupsModule } from './groups/module'
 import { createPlanModule } from './plan/module'
 import { AttachmentStore } from './lines/attachments'
+import { pluginsModule } from './plugins/module'
 import { drillModule } from './drill/module'
 import { createDeskModule } from './desk/module'
 import { deskPorts } from './desk/wiring'
 import { tableExists } from './desk/util'
 
 /** Install order matters only for `provide`: providers before consumers. The drill module goes last. */
-export const V2_MODULES: readonly V2Module[] = [eventsModule, inboxModule, identityModule, memoryModule, linesModule, monitorModule, createDeskModule(deskPorts(() => memoryModule.service)), groupsModule, createPlanModule({ attachmentName: (id) => new AttachmentStore().get(id)?.name ?? null })]
+export const V2_MODULES: readonly V2Module[] = [eventsModule, inboxModule, identityModule, pluginsModule, memoryModule, linesModule, monitorModule, createDeskModule(deskPorts(() => memoryModule.service)), groupsModule, createPlanModule({ describeFiles: (ids) => new AttachmentStore().describe(ids) })]
 
 export interface V2App {
     kernel: V2Kernel
@@ -66,7 +68,7 @@ export async function bootV2(opts: { db: Database; clock?: ClockPort; namespace?
         liveness: notProvided('liveness') as V2Kernel['liveness'],
         drillHook: () => {},
     }
-    const router = new V2Router()
+    const router = new V2Router({ changes: changesOf(opts.db), now: () => clock.now() })
     const mcp = new McpRouter()
     const ticks = new Map<string, (now: number) => Promise<void> | void>()
     const wiring: V2Wiring = {
@@ -88,7 +90,7 @@ export async function bootV2(opts: { db: Database; clock?: ClockPort; namespace?
     }
     // SSE (contract SSE_V2_PATH): the events context owns the stream; wired here because it is a raw route.
     router.raw('GET', SSE_V2_PATH, (req) =>
-        v2StreamResponse(kernel.events, () => (opts.db.query('SELECT COALESCE(MAX(id), 0) AS id FROM line_events').get() as { id: number }).id, { signal: req.signal, reports: (since) => (tableExists(kernel, 'reports') ? opts.db.query('SELECT id, updated_at AS at FROM reports WHERE namespace = ? AND updated_at > ? ORDER BY updated_at LIMIT 50').all(kernel.namespace, since) as { id: string; at: number }[] : []) }),
+        v2StreamResponse(kernel.events, () => (opts.db.query('SELECT COALESCE(MAX(id), 0) AS id FROM line_events').get() as { id: number }).id, { signal: req.signal, version: () => changesOf(opts.db).version('line_events', 'reports'), reports: (since) => (tableExists(kernel, 'reports') ? opts.db.query('SELECT id, updated_at AS at FROM reports WHERE namespace = ? AND updated_at > ? ORDER BY updated_at LIMIT 50').all(kernel.namespace, since) as { id: string; at: number }[] : []) }),
     )
     return {
         kernel,

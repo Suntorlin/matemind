@@ -61,7 +61,7 @@ Matemind 只管理上下文。左臂把用户的意图拆进会话（开线）�
 
 | # | 不变式 | 谁保证 |
 |---|---|---|
-| L1 | 线的状态只按 `LINE_STATE_MACHINE` 转换；表里没有的格子一律拒绝（invalid_transition）。唯一的例外写在 `resolveLineTransition`：常驻线（main、key、chat）的 deliver 和 accept 是自转换，状态不变；常驻线已 closed 或 failed 时仍拒绝。closed 只有一条出边：用户的 reopen（回 running，只对 clone、task；failed 仍是终态） | `resolveLineTransition` + 单测逐格覆盖 |
+| L1 | 线的状态只按 `LINE_STATE_MACHINE` 转换；表里没有的格子一律拒绝（invalid_transition）。唯一的例外写在 `resolveLineTransition`：常驻线（main、key、chat）的 deliver 和 accept 是自转换，状态不变；常驻线已 closed 或 failed 时仍拒绝。closed 只有一条出边：用户的 reopen（回 running，只对 clone、task、run；failed 仍是终态） | `resolveLineTransition` + 单测逐格覆盖 |
 | L2 | 暂停不是状态。暂停是 line_pause_holds 的一行，对本线和所有后代生效 | 调度器的 `isPaused`（查祖先链） |
 | L3 | 线树深度不超过 3（root=0） | schema CHECK + 开线拒绝 depth_exceeded |
 | L4 | 一个会话同一时刻只做一条活动线的家（uq_work_lines_home） | schema 唯一索引 |
@@ -249,6 +249,7 @@ O5、O6、O7 会改联合类型。这是有意的：编译器会在 `assertNever
 | AD-35 | 每件事项必须有负责的员工（owner），子线继承根线的 owner。没选员工的事归「主管」（position=supervisor）；小哈（position=overseer）只跟员工要总结、跟用户对话，不接活。职位存在 employee_roles（没有行就是 staff） | 没有负责人的事没人收尾 |
 | AD-36 | 启动时先跑一次 `scheduler.recover()` 再接流量。recover 处理 claimed 轮次时，和 tick 走同一个函数：注入过的先查 CLI 账本，按账本补状态或收尾，账本里没有才用原 roundId 重发 | 直接重发会绕过账本检查，同一轮可能做两遍 |
 | AD-37 | 删除员工 = employees.status 改成 retired，名字加「（已删除）」，行不删。未完的事由用户选：交给别人（带走问题和定时，暂停的仍暂停），或一起关掉（定时停用并记到主管名下）。之后关 main/key 线，撤下没人能处理的问题和故障，告诉在等他答复的线。报告、记忆、身份文件都保留。主管和小哈不能删。旧接口 DELETE /api/employees/:id 改为拒绝 | v1 的删除只删行：会话还在跑，主线、事项、定时没有主人，报告和记忆失去名字 |
+| AD-38 | 工作线插件：一个插件给员工加一种做事方式，每位员工单独选配（表 employee_plugins，没有行就用插件的默认）。插件能做三件事：写开工说明、限制工具、提醒。hub 决定规则，随每一轮下发（meta.linePlugins，只有 hub 能设）；CLI 不认识具体插件，只照规则拦工具。加插件：在 hub/src/v2/plugins/ 写一个文件，登记进 PLUGINS。第一个插件 dispatch（只对话、分发、合并）管用户直接说话的每条线 | 每个事项的负责人都应该先对话、再分发；工作线做成插件机制，每人选配。只写进说明不管用，所以规则要在工具调用前强制。随轮下发，切换后下一句就生效，不用重开会话 |
 | AD-17 | 「记一件事」= 开一条 task 线并立刻加一条 reason='draft' 的暂停；「交给员工」= 设员工并释放这条暂停 | 复用暂停机制，不加新状态；暂停期间调度器不起会话 |
 
 ## 11. 旧工具名 → 新工具名

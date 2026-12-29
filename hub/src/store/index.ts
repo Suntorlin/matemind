@@ -8,6 +8,7 @@ import { TurnStore } from './turnStore'
 import { ProjectPreferenceStore } from './projectPreferenceStore'
 import { PushStore } from './pushStore'
 import { SessionStore } from './sessionStore'
+import { lockFirst, WriteQueue } from './locked'
 import { UserStore } from './userStore'
 import { GroupStore } from './groupStore'
 import { ReportStore } from './reportStore'
@@ -124,6 +125,8 @@ export class Store {
         return this.db
     }
 
+    /** For writes that nobody sends again when they fail. */
+    readonly writes: WriteQueue
     readonly sessions: SessionStore
     readonly machines: MachineStore // public-safety: allow
     readonly messages: MessageStore
@@ -166,6 +169,7 @@ export class Store {
         this.db.exec('PRAGMA synchronous = NORMAL')
         this.db.exec('PRAGMA foreign_keys = ON')
         this.db.exec('PRAGMA busy_timeout = 5000')
+        lockFirst(this.db)
         this.initSchema()
 
         if (dbPath !== ':memory:' && !dbPath.startsWith('file::memory:')) {
@@ -177,6 +181,7 @@ export class Store {
             }
         }
 
+        this.writes = new WriteQueue()
         this.sessions = new SessionStore(this.db)
         this.machines = new MachineStore(this.db) // public-safety: allow
         this.messages = new MessageStore(this.db)
@@ -211,6 +216,7 @@ export class Store {
         this.ensureGroupColumnsPresent()
         this.ensureMemoryColumnsPresent()
         this.ensureEmployeeColumnsPresent()
+        this.ensureIndexesPresent()
         this.mergeSessionTasksIntoGroups()
     }
 
@@ -840,7 +846,7 @@ export class Store {
         }
 
         try {
-            this.db.exec('BEGIN')
+            this.db.exec('BEGIN IMMEDIATE')
             this.db.exec('ALTER TABLE machines RENAME COLUMN daemon_state TO runner_state')
             this.db.exec('ALTER TABLE machines RENAME COLUMN daemon_state_version TO runner_state_version')
             this.db.exec('COMMIT')
@@ -850,7 +856,7 @@ export class Store {
         }
 
         try {
-            this.db.exec('BEGIN')
+            this.db.exec('BEGIN IMMEDIATE')
             this.db.exec(`
                 CREATE TABLE machines_new (
                     id TEXT PRIMARY KEY,
@@ -897,7 +903,7 @@ export class Store {
     private migrateFromV3ToV4(): void {
         const sessionColumns = this.getSessionColumnNames()
         try {
-            this.db.exec('BEGIN')
+            this.db.exec('BEGIN IMMEDIATE')
 
             if (!sessionColumns.has('preview_url')) {
                 this.db.exec('ALTER TABLE sessions ADD COLUMN preview_url TEXT')
@@ -996,7 +1002,7 @@ export class Store {
         }
 
         try {
-            this.db.exec('BEGIN')
+            this.db.exec('BEGIN IMMEDIATE')
             if (!groupMessageColumns.has('quoted_message_id')) {
                 this.db.exec('ALTER TABLE group_messages ADD COLUMN quoted_message_id TEXT')
             }
@@ -1010,7 +1016,7 @@ export class Store {
 
     private migrateFromV5ToV6(): void {
         try {
-            this.db.exec('BEGIN')
+            this.db.exec('BEGIN IMMEDIATE')
             this.db.exec(`
                 CREATE TABLE IF NOT EXISTS project_offline_preferences (
                     namespace TEXT NOT NULL DEFAULT 'default',
@@ -1036,7 +1042,7 @@ export class Store {
 
     private migrateFromV6ToV7(): void {
         try {
-            this.db.exec('BEGIN')
+            this.db.exec('BEGIN IMMEDIATE')
             createConversationTurnsSchema(this.db)
             this.db.exec('COMMIT')
         } catch (error) {
@@ -1046,7 +1052,7 @@ export class Store {
         }
 
         try {
-            this.db.exec('BEGIN')
+            this.db.exec('BEGIN IMMEDIATE')
             const turnStore = new TurnStore(this.db)
             turnStore.rebuildAllTurns()
             this.db.exec('COMMIT')
@@ -1059,7 +1065,7 @@ export class Store {
 
     private migrateFromV7ToV8(): void {
         try {
-            this.db.exec('BEGIN')
+            this.db.exec('BEGIN IMMEDIATE')
             createGroupConversationTurnsSchema(this.db)
             this.db.exec('COMMIT')
         } catch (error) {
@@ -1073,7 +1079,7 @@ export class Store {
         }
 
         try {
-            this.db.exec('BEGIN')
+            this.db.exec('BEGIN IMMEDIATE')
             const groupStore = new GroupStore(this.db)
             groupStore.rebuildAllGroupConversationTurns()
             this.db.exec('COMMIT')
@@ -1086,7 +1092,7 @@ export class Store {
 
     private migrateFromV8ToV9(): void {
         try {
-            this.db.exec('BEGIN')
+            this.db.exec('BEGIN IMMEDIATE')
             this.db.exec(`
                 CREATE TABLE IF NOT EXISTS reports (
                     id TEXT PRIMARY KEY,
@@ -1149,7 +1155,7 @@ export class Store {
 
     private migrateFromV9ToV10(): void {
         try {
-            this.db.exec('BEGIN')
+            this.db.exec('BEGIN IMMEDIATE')
 
             if (this.hasTable('sessions') && this.hasTable('messages') && this.hasTable('conversation_turns')) {
                 const turnStore = new TurnStore(this.db)
@@ -1171,7 +1177,7 @@ export class Store {
 
     private migrateFromV10ToV11(): void {
         try {
-            this.db.exec('BEGIN')
+            this.db.exec('BEGIN IMMEDIATE')
 
             if (this.hasTable('sessions') && this.hasTable('messages') && this.hasTable('conversation_turns')) {
                 const turnStore = new TurnStore(this.db)
@@ -1200,7 +1206,7 @@ export class Store {
 
     private migrateFromV11ToV12(): void {
         try {
-            this.db.exec('BEGIN')
+            this.db.exec('BEGIN IMMEDIATE')
             this.db.exec(`
                 CREATE TABLE IF NOT EXISTS review_loops (
                     id TEXT PRIMARY KEY,
@@ -1256,7 +1262,7 @@ export class Store {
         // assistant text and no longer leak tool_result / sidechain content.
         // Rebuild all projections so existing turns pick up the new logic.
         try {
-            this.db.exec('BEGIN')
+            this.db.exec('BEGIN IMMEDIATE')
 
             if (this.hasTable('sessions') && this.hasTable('messages') && this.hasTable('conversation_turns')) {
                 const turnStore = new TurnStore(this.db)
@@ -1273,7 +1279,7 @@ export class Store {
 
     private migrateFromV13ToV14(): void {
         try {
-            this.db.exec('BEGIN')
+            this.db.exec('BEGIN IMMEDIATE')
             this.db.exec(MEMORY_SCHEMA_SQL)
             this.db.exec('COMMIT')
         } catch (error) {
@@ -1285,7 +1291,7 @@ export class Store {
 
     private migrateFromV14ToV15(): void {
         try {
-            this.db.exec('BEGIN')
+            this.db.exec('BEGIN IMMEDIATE')
             this.db.exec('COMMIT')
         } catch (error) {
             this.db.exec('ROLLBACK')
@@ -1296,7 +1302,7 @@ export class Store {
 
     private migrateFromV15ToV16(): void {
         try {
-            this.db.exec('BEGIN')
+            this.db.exec('BEGIN IMMEDIATE')
             this.db.exec(HANDOFF_SCHEMA_SQL)
             this.db.exec('COMMIT')
         } catch (error) {
@@ -1309,7 +1315,7 @@ export class Store {
     /** Employee tables; the new memories columns come from ensureMemoryColumnsPresent, which runs on every startup. */
     private migrateFromV16ToV17(): void {
         try {
-            this.db.exec('BEGIN')
+            this.db.exec('BEGIN IMMEDIATE')
             this.db.exec(EMPLOYEE_SCHEMA_SQL)
             this.db.exec('COMMIT')
         } catch (error) {
@@ -1322,7 +1328,7 @@ export class Store {
     /** Scheduled tasks can belong to an employee and pick where their runs go. */
     private migrateFromV17ToV18(): void {
         try {
-            this.db.exec('BEGIN')
+            this.db.exec('BEGIN IMMEDIATE')
             const columns = new Set((this.db.prepare('PRAGMA table_info(scheduled_tasks)').all() as Array<{ name: string }>).map((row) => row.name))
             if (!columns.has('employee_id')) this.db.exec('ALTER TABLE scheduled_tasks ADD COLUMN employee_id TEXT')
             if (!columns.has('session_target')) this.db.exec("ALTER TABLE scheduled_tasks ADD COLUMN session_target TEXT NOT NULL DEFAULT 'isolated'")
@@ -1337,7 +1343,7 @@ export class Store {
     /** Review loops remember the employee whose work they review; the weekly review table arrives via REQUIRED_TABLES. */
     private migrateFromV18ToV19(): void {
         try {
-            this.db.exec('BEGIN')
+            this.db.exec('BEGIN IMMEDIATE')
             const columns = new Set((this.db.prepare('PRAGMA table_info(review_loops)').all() as Array<{ name: string }>).map((row) => row.name))
             if (!columns.has('employee_id')) this.db.exec('ALTER TABLE review_loops ADD COLUMN employee_id TEXT')
             this.db.exec('COMMIT')
@@ -1351,7 +1357,7 @@ export class Store {
     /** 小哈's run journal (the dashboard's data), one copy per account. */
     private migrateFromV19ToV20(): void {
         try {
-            this.db.exec('BEGIN')
+            this.db.exec('BEGIN IMMEDIATE')
             this.db.exec(COMPANION_JOURNAL_SCHEMA_SQL)
         this.db.exec(EMPLOYEE_ITEM_SCHEMA_SQL)
             this.db.exec('COMMIT')
@@ -1507,7 +1513,7 @@ export class Store {
                 json_each(CASE WHEN json_valid(s.metadata) THEN json_extract(s.metadata, '$.tags') END) tag
             WHERE s.namespace = ? AND tag.value = ?
         `)
-        this.db.exec('BEGIN')
+        this.db.exec('BEGIN IMMEDIATE')
         try {
             for (const task of tasks) {
                 insertGroup.run({
@@ -1545,6 +1551,12 @@ export class Store {
             const columns = new Set((this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((row) => row.name))
             if (columns.size > 0 && !columns.has(column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
         }
+    }
+
+    /** Indexes added after a database was made. No schema version bump: an older build still opens the database. */
+    private ensureIndexesPresent(): void {
+        // The last answer of a line reads the messages of a session by time (v2/lines/conclusion.ts answerOf).
+        this.db.exec('CREATE INDEX IF NOT EXISTS idx_messages_session_created ON messages(session_id, created_at)')
     }
 
     private getMissingRequiredTables(): string[] {

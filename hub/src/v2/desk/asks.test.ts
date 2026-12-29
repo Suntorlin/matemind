@@ -24,8 +24,8 @@ describe('askList: where questions come from', () => {
         const asks = await t.asks()
         expect(asks).toEqual([{
             id: `inbox:${id}`, question: '先看哪块？', why: '少一步', lineId: t.item.lineId, employeeId: 'emp1', reportId: null, title: '改首页', lock: null, createdAt: t.clock.now(),
-            options: [{ id: 'a', label: '甲', recommended: true }, { id: 'b', label: '乙', recommended: false }],
-        }])
+            options: [{ id: 'a', label: '甲', recommended: true }, { id: 'b', label: '乙', recommended: false }], itemId: t.item.lineId, // beside the contract: the card it stands on
+        }] as never)
         expect(AskSchema.safeParse(asks[0]).success).toBe(true)
     })
 

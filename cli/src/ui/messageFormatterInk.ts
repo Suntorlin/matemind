@@ -13,6 +13,7 @@ export function formatClaudeMessageForInk(
     onAssistantResult?: OnAssistantResultInkCallback
 ): void {
     logger.debugLargeJson('[CLAUDE INK] Message from remote mode:', message)
+    if (!messageBuffer.keep && !onAssistantResult) return
 
     switch (message.type) {
         case 'system': {

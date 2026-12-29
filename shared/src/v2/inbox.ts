@@ -23,6 +23,16 @@ export type InboxItem =
     | (InboxBase & { kind: 'fault'; payload: { ruleKey: string; target: string; detail: string } })
     | (InboxBase & { kind: 'digest'; payload: { digest: 'morning' | 'health'; reportId: string | null; stats: Record<string, number> } })
 
+/** The alerts that say a line hangs or cannot start: 卡住了. Every other fault is something to know (a command, an account, a machine). */
+export const HANG_RULES: readonly string[] = ['patrol.stuck', 'patrol.queue_wait', 'spawn_failed']
+
+/**
+ * Alerts that are only kept as a record. They are written like
+ * any other; a page shows them where it asks for the rule: the page of the item, and a part of its own in 运行情况.
+ */
+export const DANGER_RULE = 'guard.danger_command'
+export const RECORD_RULES: readonly string[] = [DANGER_RULE]
+
 export type InboxKind = InboxItem['kind']
 export const INBOX_KINDS = ['decision', 'delivery', 'violation', 'fault', 'digest'] as const satisfies readonly InboxKind[]
 

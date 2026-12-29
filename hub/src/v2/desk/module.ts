@@ -5,15 +5,16 @@
  * (hub/src/v2/plan).
  */
 import { newId } from '../kernel/ids'
-import type { V2Module } from '../kernel/ports'
+import type { V2Kernel, V2Module } from '../kernel/ports'
 import { Asks } from './asks'
-import { AskGate, gateMode, gateStats, listHeld, type GateMode } from './gate'
+import { AskGate, gateMode, gateStats, heldWithItem, type GateMode } from './gate'
 import { buildHandover } from './handover'
 import { listMarks, mark } from './marks'
 import { mute } from './mute'
 import { overview } from './overview'
 import type { DeskPortsFactory } from './ports'
 import { memoryStages } from './stages'
+import { StaleAsks } from './stale'
 import { isRefusal, refusal } from './util'
 
 export type DeskOptions = {
@@ -22,13 +23,18 @@ export type DeskOptions = {
     gateTimeoutMs?: number
 }
 
+/** The memory context has them; without them the round still goes with the rest of its notes. */
+function projectNote(kernel: V2Kernel, lineId: string, roundId: string): string {
+    try { return kernel.statusPack.roundNote?.(lineId, roundId) ?? '' } catch (error) { console.warn('[desk] no rules of a project with this round:', error); return '' }
+}
+
 export function createDeskModule(portsOf: DeskPortsFactory, options: DeskOptions = {}): V2Module {
     return {
         name: 'desk',
         install(kernel, wiring) {
             const ports = portsOf(kernel)
             const asks = new Asks(kernel, ports)
-            wiring.router.handle('askList', async () => ({ items: asks.list(), later: asks.later() }))
+            wiring.router.read('askList', () => ({ items: asks.list(), later: asks.later() }))
             wiring.router.handle('askStates', async ({ query }) => ({ items: asks.states([...new Set(query.ids.split(',').filter(Boolean))].slice(0, 200)) }))
             wiring.router.handle('messageTakeBack', async ({ params, body }) => {
                 const id = params.id ?? ''
@@ -45,23 +51,44 @@ export function createDeskModule(portsOf: DeskPortsFactory, options: DeskOptions
                       ? refusal('not_found', '没有找到这句话，可能已经撤回了。')
                       : res
             })
-            wiring.router.handle('askOfItem', async ({ params, query }) => ({ items: asks.ofItem(params.lineId ?? '', query.reports?.split(',').filter(Boolean) ?? []) }))
-            wiring.router.handle('itemMarks', async () => ({ items: listMarks(kernel) }))
+            wiring.router.read('askOfItem', ({ params, query }) => ({ items: asks.ofItem(params.lineId ?? '', query.reports?.split(',').filter(Boolean) ?? []) }))
+            wiring.router.read('itemMarks', () => ({ items: listMarks(kernel) }))
             wiring.router.handle('itemMark', async ({ body }) => ({ items: mark(kernel, body) }))
             wiring.router.handle('askAnswer', async ({ params, body }) => asks.answer(params.id ?? '', body))
             wiring.router.handle('askReopen', async ({ params, body }) => asks.reopen(params.id ?? '', body.requestId))
             wiring.router.handle('askMark', async ({ body }) => asks.mark(body))
-            wiring.provide('roundNotes', { note: (lineId, roundId) => asks.noteFor(lineId, roundId) })
+            wiring.provide('roundNotes', { note: (lineId, roundId) => [asks.noteFor(lineId, roundId), asks.guesses.noteFor(lineId, roundId), asks.moot.noteFor(roundId), projectNote(kernel, lineId, roundId)].filter(Boolean).join('\n') })
+            wiring.mcp.handle('ask_answered', async (caller, input) => {
+                const went = asks.moot.mark(caller, input)
+                if (went) return went
+                const res = asks.guesses.mark(caller, input)
+                // Their words settled this one: the others of the item are read again, in the same turn.
+                const more = isRefusal(res) && res.message.startsWith('已经定了') && caller.kind === 'line' ? asks.moot.after(String(caller.lineId), input.ask) : ''
+                return more && isRefusal(res) ? { ...res, next: [res.next, more].filter(Boolean).join('\n') } : res
+            })
+            wiring.provide('openAsks', { lines: () => asks.open().flatMap((a) => a.lineId ?? []) })
             wiring.router.handle('askMute', async ({ params, body }) => mute(kernel, ports, asks, params.id ?? '', body.requestId))
             wiring.router.handle('handoverGet', async () => ({ handover: buildHandover(kernel, ports, asks) }))
             wiring.router.handle('memoryStages', async () => memoryStages(kernel))
             wiring.router.handle('overviewGet', async () => overview(kernel, ports, asks))
             const gate = new AskGate(kernel, ports, options.gate ?? gateMode(), options.gateTimeoutMs)
-            wiring.provide('askGate', { check: (caller, input) => gate.check(caller, input), takeBack: (id) => asks.reopen(`inbox:${id}`, newId('back', kernel.clock.now())) })
-            wiring.router.handle('askHeld', async ({ query }) => ({ items: listHeld(kernel, query.since) }))
+            wiring.provide('askGate', { check: (caller, input) => gate.check(caller, input), asked: (caller, id) => {
+                const said = asks.guesses.asked(caller, id), old = asks.moot.asked(caller, id)
+                return old ? { ...(said ?? refusal('conflict', '题已经发给用户了，在等他定，不要再问一遍。', '接着做不用等这题的部分；没有就结束这一轮。')), next: [old, said?.next ?? '接着做不用等这题的部分；没有就结束这一轮。'].join('\n') } : said
+            }, takeBack: (id) => asks.reopen(`inbox:${id}`, newId('back', kernel.clock.now())) })
+            wiring.router.handle('askHeld', async ({ query }) => ({ items: heldWithItem(kernel, query.since) }))
             // Not in the contract: how often the check holds a question and how often it is forced (?since=ms).
             wiring.router.raw('GET', '/asks/gate', (req) => Response.json(gateStats(kernel, gate.mode, Number(new URL(req.url).searchParams.get('since')) || 0)))
+            // Not in the contract either: what employees read as an answer in the words of the user, which of it was taken as one, and what stands now.
+            wiring.router.raw('GET', '/asks/shadow', () => {
+                const items = asks.guesses.shadow(), would = items.filter((s) => s.would === 'close')
+                return Response.json({ total: items.length, wouldClose: would.length, right: would.filter((s) => s.right === true).length, wrong: would.filter((s) => s.right === false).length, items })
+            })
             wiring.onTick('desk.answers', (now) => asks.resend(now))
+            wiring.onTick('desk.repeats', (now) => asks.repeats.tick(now))
+            const stale = new StaleAsks(kernel, ports, { open: () => asks.open(), itemOf: (id) => asks.guesses.itemOf(id), inItem: (id) => asks.guesses.inItem(id), said: (id) => asks.guesses.saidIn(id), close: (ask, gone, tell) => void asks.closeStale(ask, gone, tell) })
+            // Not waited for: a slow judge must not hold up the tick of everybody else.
+            wiring.onTick('desk.stale', (now) => { stale.tick(now).catch((error) => console.error('[v2 desk] questions out of date were not looked at:', error)) })
         },
     }
 }

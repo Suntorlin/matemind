@@ -38,7 +38,7 @@ async function setup(mode: SleepMode = 'on', o: { memory?: () => MachineMemory |
 
 describe('休眠', () => {
     test('the figures of the instance: six hours, one hour when handed in; at most 15 sessions on a machine', async () => {
-        expect(SLEEP).toMatchObject({ idleMs: 360 * MIN, deliveredMs: 60 * MIN, maxAwake: 15, manyIdleMs: 30 * MIN })
+        expect(SLEEP).toMatchObject({ idleMs: 360 * MIN, deliveredMs: 60 * MIN, maxAwake: 15, manyIdleMs: 60 * MIN })
         const t = await setup('on', { options: { idleMs: SLEEP.idleMs } })
         const open = await t.clone('open'), done = await t.clone('done')
         await t.h.s.deliver(t.h.s.actorForSession(done.sid)!, { requestId: 'd', lineId: done.id, text: 'here it is' })
@@ -51,12 +51,12 @@ describe('休眠', () => {
         expect(t.sessionOf(open.id)).toBeNull()
     })
 
-    test('too many on one machine: only as many as it is over, longest idle first, from half an hour on', async () => {
+    test('too many on one machine: only as many as it is over, longest idle first, from an hour on', async () => {
         const t = await setup('on', { options: { idleMs: SLEEP.idleMs, maxAwake: 3 } })
         t.h.runner.session(t.main.id).presence = 'busy' // it counts, but it works
         const lines = []
         for (const k of ['a', 'b', 'c', 'd']) { lines.push(await t.clone(k)); t.h.clock.advance(MIN) }
-        await t.later(20)
+        await t.later(50)
         expect(lines.map((c) => t.sessionOf(c.id) !== null)).toEqual([true, true, true, true])
         await t.later(15)
         expect(lines.map((c) => t.sessionOf(c.id) !== null)).toEqual([false, false, true, true])
@@ -196,7 +196,7 @@ describe('休眠', () => {
         const many = await setup('dry', { options: { idleMs: SLEEP.idleMs, maxAwake: 2 } })
         many.h.runner.session(many.main.id).presence = 'busy'
         for (const k of ['a', 'b', 'c']) await many.clone(k)
-        await many.later(31)
+        await many.later(61)
         await many.later(1)
         await many.later(1)
         expect(many.rows()).toHaveLength(2)

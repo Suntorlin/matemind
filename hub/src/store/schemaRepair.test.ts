@@ -100,4 +100,26 @@ describe('Store schema repair', () => {
         closeStore(migrated)
         rmSync(dir, { recursive: true, force: true })
     })
+
+    it('adds the index on messages by time to a database made without it, and starts again without a change', () => {
+        const dir = mkdtempSync(join(tmpdir(), 'matemind-store-index-'))
+        const dbPath = join(dir, 'matemind.db')
+        try {
+            const dbOf = (store: Store) => (store as unknown as { db: Database }).db
+            const old = new Store(dbPath)
+            dbOf(old).exec('DROP INDEX idx_messages_session_created')
+            const version = dbOf(old).query('PRAGMA user_version').get()
+            closeStore(old)
+            for (let i = 0; i < 2; i++) {
+                const store = new Store(dbPath)
+                const plan = dbOf(store).query('EXPLAIN QUERY PLAN SELECT id FROM messages WHERE session_id = ? AND created_at >= ? AND created_at <= ? ORDER BY created_at DESC, rowid DESC LIMIT 40').all('s', 0, 1) as { detail: string }[]
+                expect(plan.map((p) => p.detail).join('\n')).toContain('idx_messages_session_created')
+                expect(plan.some((p) => p.detail.includes('TEMP B-TREE'))).toBe(false)
+                expect(dbOf(store).query('PRAGMA user_version').get()).toEqual(version)
+                closeStore(store)
+            }
+        } finally {
+            rmSync(dir, { recursive: true, force: true })
+        }
+    })
 })

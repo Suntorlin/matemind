@@ -183,6 +183,25 @@ function wordsOf(t: string): Set<string> {
     return out
 }
 
+/** The question is about how something looks: 「封面用哪张？」, 「这版画面行不行？」. The Chinese and English words of the employees, not ours. */
+const LOOKS = /(?:哪|几)\s*(?:一)?\s*(?:张|幅|款|套图|版画面|个?(?:封面|形象|造型|画风|风格|配色|颜色|场景|字体|logo|标志|图标|镜头))|(?:封面|形象|造型|画风|风格|配色|颜色|字体|logo|标志|图标|海报|插图|头图|首图|主视觉|角色图|关键帧|概念图)[^？?]{0,8}(?:用哪|选哪|哪个|哪种|怎么选|定哪|行不行|行吗|可以吗|好看吗|对吗)|(?:画面|样子|图|界面|长相|脸|动画|原型|截图|效果)[^，,。？?]{0,10}(?:行不行|行吗|可以吗|好看吗|对吗|像吗|顺吗|满意)|\bwhich (?:cover|image|picture|logo|style|colou?r|look)\b/i // i18n: raw
+/** 「A 书架」, 「B：窗边」, 「3 号」: what an option calls the picture it means. */
+const codeOf = (label: string) => /^(?:用|选|要|就)?\s*(?:方案|版本|图)?\s*([A-H]|\d{1,2}\s*号|第[一二三四五六1-9]张)(?![A-Za-z0-9.%])/.exec(label)?.[1]?.replace(/\s/g, '') // i18n: raw
+/**
+ * Nobody can choose here without seeing a picture of the report. Only when that is plain: the question asks for a look and its section has a
+ * picture, or two of the options are named like the pictures. In doubt no: then the options stand on the card, and the report is one tap away.
+ */
+export function pictureFor(parsed: Parsed, d: { question: string; options: { label: string }[] }): boolean {
+    const pictures = parsed.parts.flatMap((p) => (p.kind === 'head' || p.kind === 'decide' ? [] : [...p.text.matchAll(/!\[([^\]]*)]\(/g)].map((m) => m[1]!.trim())))
+    if (!pictures.length || /价|费|多少钱/.test(d.question)) return false // i18n: raw
+    const named = new Set(d.options.flatMap((o) => { const code = codeOf(o.label); return code && pictures.some((c) => codeOf(c) === code) ? [code] : [] }))
+    if (named.size > 1) return true
+    if (!LOOKS.test(d.question)) return false
+    const near = new Set(refsFor(parsed, `${d.question} ${d.options.map((o) => o.label).join(' ')}`).map((r) => r.id))
+    let at = ''
+    return parsed.parts.some((p) => { if (p.kind === 'head') { at = p.id; return false } return p.kind !== 'decide' && (near.has(at) || !at) && /!\[[^\]]*]\(/.test(p.text) })
+}
+
 /**
  * The sections worth a jump for one question, in reading order. A section counts by the words it shares with the question:
  * three times in its heading, and less for a word that many sections use. Only sections near the best one stay.

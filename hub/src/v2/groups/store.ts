@@ -5,12 +5,14 @@
  */
 import type { Database } from 'bun:sqlite'
 import type { ItemGroup } from '@matemind/protocol/v2'
+import { changesOf } from '../kernel/changes'
 
 export const CLOSED_DAYS = 30
 type Row = { id: string; title: string; summary_line_id: string | null; summaries: number; created_at: number; closed_at: number | null }
 
 export class GroupStore {
-    constructor(readonly db: Database, private readonly ns: string, private readonly now: () => number) {}
+    /** told: this group changed (event item_grouped). */
+    constructor(readonly db: Database, private readonly ns: string, private readonly now: () => number, private readonly told: (id: string) => void) {}
 
     private view(r: Row): ItemGroup {
         const lineIds = (this.db.query('SELECT line_id AS id FROM item_group_members WHERE group_id = ? ORDER BY position, rowid').all(r.id) as { id: string }[]).map((x) => x.id)
@@ -18,7 +20,9 @@ export class GroupStore {
     }
 
     list(): ItemGroup[] {
-        return (this.db.query('SELECT * FROM item_groups WHERE namespace = ? AND (closed_at IS NULL OR closed_at >= ?) ORDER BY created_at DESC').all(this.ns, this.now() - CLOSED_DAYS * 86_400_000) as Row[]).map((r) => this.view(r))
+        const now = this.now(), rows = this.db.query('SELECT * FROM item_groups WHERE namespace = ? AND (closed_at IS NULL OR closed_at >= ?) ORDER BY created_at DESC').all(this.ns, now - CLOSED_DAYS * 86_400_000) as Row[]
+        for (const r of rows) if (r.closed_at !== null) changesOf(this.db).until(r.closed_at + CLOSED_DAYS * 86_400_000 + 1)
+        return rows.map((r) => this.view(r))
     }
 
     get(id: string): ItemGroup | null {
@@ -39,13 +43,15 @@ export class GroupStore {
     add(id: string, lineIds: readonly string[]): void {
         const at = (this.db.query('SELECT coalesce(max(position), -1) AS n FROM item_group_members WHERE group_id = ?').get(id) as { n: number }).n
         lineIds.forEach((line, i) => this.db.query('INSERT OR IGNORE INTO item_group_members (group_id, line_id, position) VALUES (?, ?, ?)').run(id, line, at + 1 + i))
-        this.db.query('UPDATE item_groups SET closed_at = NULL WHERE id = ?').run(id)
+        this.open(id)
     }
 
     /** False = one member or none is left, so there is no group any more. */
     remove(id: string, lineIds: readonly string[]): boolean {
         for (const line of lineIds) this.db.query('DELETE FROM item_group_members WHERE group_id = ? AND line_id = ?').run(id, line)
-        return this.settle(id)
+        const stays = this.settle(id)
+        if (stays) this.told(id)
+        return stays
     }
 
     /** A member can also go by itself: 撤回 takes the whole item away. */
@@ -55,10 +61,15 @@ export class GroupStore {
         return n >= 2
     }
 
-    dissolve(id: string): void { this.db.query('DELETE FROM item_groups WHERE id = ?').run(id) }
-    rename(id: string, title: string): void { this.db.query('UPDATE item_groups SET title = ? WHERE id = ?').run(title, id) }
-    open(id: string): void { this.db.query('UPDATE item_groups SET closed_at = NULL WHERE id = ?').run(id) }
-    close(id: string): void { this.db.query('UPDATE item_groups SET closed_at = coalesce(closed_at, ?) WHERE id = ?').run(this.now(), id) }
+    /** The change and its event together. */
+    private change(id: string, sql: string, ...params: (string | number)[]): void {
+        this.db.transaction(() => { this.db.query(sql).run(...params); this.told(id) })()
+    }
+
+    dissolve(id: string): void { this.change(id, 'DELETE FROM item_groups WHERE id = ?', id) }
+    rename(id: string, title: string): void { this.change(id, 'UPDATE item_groups SET title = ? WHERE id = ?', title, id) }
+    open(id: string): void { this.change(id, 'UPDATE item_groups SET closed_at = NULL WHERE id = ?', id) }
+    close(id: string): void { this.change(id, 'UPDATE item_groups SET closed_at = coalesce(closed_at, ?) WHERE id = ?', this.now(), id) }
     summaries(id: string): number { return (this.db.query('SELECT summaries AS n FROM item_groups WHERE id = ?').get(id) as { n: number } | null)?.n ?? 0 }
-    summarized(id: string, lineId: string): void { this.db.query('UPDATE item_groups SET summary_line_id = ?, summaries = summaries + 1 WHERE id = ?').run(lineId, id) }
+    summarized(id: string, lineId: string): void { this.change(id, 'UPDATE item_groups SET summary_line_id = ?, summaries = summaries + 1 WHERE id = ?', lineId, id) }
 }

@@ -60,8 +60,26 @@ describe('managed Claude account identity check', () => {
         await expect(verifyAccount(claude, dir, { CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-abc' }, profile)).resolves.toBeUndefined();
         await expect(verifyAccount(claude, dir, {}, profile)).rejects.toThrow('已阻止启动');
     });
-    it('keeps the generic failure when the check itself cannot run', async () => {
-        await expect(verifyAccount(await fakeClaude('', 1), dir, {}, profile)).rejects.toThrow('账号身份检查失败');
+    it('says the check did not finish when the answer is missing or cut off, whatever the exit code', async () => {
+        for (const [out, code] of [['', 0], ['{"loggedIn": tr', 0], ['', 1], ['', 143], ['{"loggedIn":true,"em', 143], ['null', 0]] as const) {
+            const said = await verifyAccount(await fakeClaude(out, code), dir, {}, profile).then(() => 'passed', (e: Error) => e.message);
+            expect(said).toContain('账号检查没跑完');
+            expect(said).not.toMatch(/请先执行|登录后重试|不符|timed out|timeout/i);
+        }
+    });
+    it('a claude that ends by itself when the time is up did not finish either, also when it still printed something', async () => {
+        const file = join(dir, 'claude');
+        for (const last of ['exit 143', 'exit 0', `printf '%s' '{"loggedIn":false}'; exit 1`]) {
+            await writeFile(file, `#!/bin/sh\ntrap 'kill $!; ${last}' TERM\nsleep 5 >/dev/null 2>&1 &\nwait\n`);
+            await chmod(file, 0o755);
+            await expect(verifyAccount(file, dir, {}, profile, 300)).rejects.toThrow('账号检查没跑完');
+        }
+    });
+    it('a full answer still blocks: another account, another way to log in, logged in but failed', async () => {
+        for (const [out, code] of [['{"loggedIn":true,"email":"other@example.com","authMethod":"claude.ai"}', 0], ['{"loggedIn":true,"email":"work@example.com","authMethod":"api_key"}', 0], ['{"loggedIn":true}', 0]] as const) {
+            await expect(verifyAccount(await fakeClaude(out, code), dir, {}, profile)).rejects.toThrow('已阻止启动');
+        }
+        await expect(verifyAccount(await fakeClaude('{"loggedIn":true,"email":"work@example.com","authMethod":"claude.ai"}', 1), dir, {}, profile)).rejects.toThrow('账号身份检查失败');
     });
     it('says the check did not finish, not that the login is gone, when it ran out of time, was stopped or never started', async () => {
         const script = async (body: string) => {

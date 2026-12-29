@@ -100,6 +100,8 @@
 
 /* Several questions of one report, one under the other */
 .m-slot { scroll-margin-top: 4px; }
+/* The question the user came for. */
+.m-slot[data-at] { position: relative; } .m-slot[data-at]::before { content: ""; position: absolute; inset-block: 12px 0; inset-inline-start: -12px; width: 3px; border-radius: 2px; background: var(--fg-primary); }
 .m-slot + .m-slot, .m-all + .m-slot { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-hairline); }
 .m-slot:has(> .m-settled, .m-ask > .m-settled) + .m-slot:has(> .m-settled, .m-ask > .m-settled) { margin-top: 0; padding-top: 0; }
 .m-all { display: flex; align-items: center; gap: 12px; min-height: 44px; } .m-all .s-btn { gap: 8px; } .m-all .s-btn svg { width: 14px; height: 14px; fill: currentColor; flex: none; }
@@ -153,9 +155,10 @@ body:has(.m-dock) .m-toast { bottom: 72px; }
   .m-work__side { padding: 8px var(--gutter); max-height: calc(45dvh / var(--app-font-scale, 1)); }
   .m-work__side:has(> .m-oneline) { padding-top: 0; } .m-work__side[data-folded] { padding-bottom: 0; } .m-work__side[data-folded] > :not(.m-oneline) { display: none; }
   .m-oneline { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; width: calc(100% + 2 * var(--gutter)); min-height: 44px; margin-inline: calc(-1 * var(--gutter)); padding: 0 var(--gutter); border: 0; background: var(--bg-reading); color: var(--fg-secondary); font: inherit; font-size: 15px; text-align: start; cursor: pointer; }
+  .m-oneline ~ .m-slot { scroll-margin-top: 44px; }
   .m-oneline > svg { width: 18px; height: 18px; flex: none; } .m-oneline > .m-num { flex: none; font-weight: 500; color: var(--status-caution); } .m-oneline > .m-clamp1 { flex: 1; min-width: 0; color: var(--fg-primary); }
-  body:has(.m-work__side) .m-toast { top: 48px; bottom: auto; }
-  body:has(.m-bar):has(.m-work__side) .m-toast { top: 104px; }
+  body:has(.m-work__side) .m-toast { top: calc(48px + var(--safe-top) / var(--app-font-scale, 1)); bottom: auto; }
+  body:has(.m-bar):has(.m-work__side) .m-toast { top: calc(104px + var(--safe-top) / var(--app-font-scale, 1)); }
   .m-steps li { grid-template-columns: 88px minmax(0, 1fr); gap: 12px; }
   .m-bars li { grid-template-columns: minmax(72px, 34%) minmax(0, 1fr); gap: 12px; }
   .m-bars li > span:last-child { min-width: 0; } .m-bars i { flex-shrink: 1; }

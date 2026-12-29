@@ -151,7 +151,7 @@ describe('定时', () => {
     })
 })
 
-const tree = (over: Partial<Runtime> = {}): Partial<DataSource> => ({ runtime: async () => ({ summary: '', stuck: null, tree: [], last24h: '', ...over }), recentEvents: async () => [], home: async () => ({ decided: [], now: null, inbox: [], items: [], notes: [], itemCount: 0 }) })
+const tree = (over: Partial<Runtime> = {}): Partial<DataSource> => ({ runtime: async () => ({ summary: '', stuck: null, tree: [], last24h: '', ...over }), recentEvents: async () => [], items: async () => ({ summary: '', items: [], doneCount: 0 }), home: async () => ({ decided: [], now: null, inbox: [], items: [], notes: [], itemCount: 0 }) })
 const held = (id: string, pauseReason: string, now: string) => ({ itemId: id, title: `事 ${id}`, employeeId: 'qh', state: 'done' as const, now, paused: true, pauseReason, kids: [] })
 
 describe('运行情况', () => {
@@ -186,15 +186,41 @@ describe('运行情况', () => {
         expect(within(list).queryByRole('button', { name: '重试', hidden: true })).toBeNull()
         expect(document.body.textContent).not.toMatch(/会话，|冻结/)
     })
-    it('a stuck item is open on its conversations; an account that must sign in is one click away', async () => {
+    it('what hangs stands there with the way out, as on 收件箱; an account that must sign in is one click away', async () => {
         open('/me/runtime', { recentEvents: async () => [] })
         const must = await screen.findByRole('list', { name: '要你管的' })
-        expect(within(must).getByText('云朵桌面版上线').closest('details')!.open).toBe(true)
+        const row = within(must).getByText('云朵桌面版上线').closest('li')!
+        expect(within(row).getByRole('button', { name: '放开它' })).toBeTruthy()
         cleanup()
         open('/me/runtime', tree({ accounts: [{ id: 'x', label: '尾号 9f3a 的 Claude 账号', state: 'auth_failed', resetsAt: null }], machines: [{ id: 'm', name: 'Mac mini', online: true, sessions: 2 }, { id: 'n', name: 'vm', online: false, sessions: 0 }] }))
         expect((await screen.findByRole('link', { name: /尾号 9f3a 的 Claude 账号要重新登录/ })).getAttribute('href')).toBe('/me/settings?g=accounts')
         expect(screen.getByRole('img', { name: '在线的机器 1/2' })).toBeTruthy()
     })
+    it('the number is the one of 卡住了 on 收件箱: a part that failed long ago or an alert of a closed thing is not one; what is over is counted, not laid out', async () => {
+        const kid = (id: string, more: object = {}) => ({ id, kind: '分身' as const, employeeId: 'qh', text: `分身 ${id}`, last: '最近：昨天', time: '结束了', ...more })
+        const card = (id: string, item: string, more: object = {}) => ({ id, group: 'stuck' as const, employeeId: 'qh', state: 'stuck' as const, say: `告警 ${id}`, ctx: '', when: '', to: { kind: 'item' as const, id: item }, item, createdAt: 1, ...more })
+        const item = (id: string, side: string, state: string) => ({ id, title: `事 ${id}`, status: '', employeeId: 'qh', state, side, updatedAt: 1 })
+        const base = await createMockSource({ latency: 0 }).home()
+        open('/me/runtime', { ...tree({ tree: [{ ...held('m', '', ''), paused: false, resident: true, state: 'busy', kids: [kid('open', { time: '昨天' }), kid('failed', { error: '没做成', over: true }), ...Array.from({ length: 30 }, (_, i) => kid(`c${i}`, { over: true }))] }] }),
+            items: async () => ({ summary: '', doneCount: 0, items: [item('gone', 'done', 'done'), item('dead', 'done', 'stuck'), item('runs', 'team', 'busy')] as never }),
+            home: async () => ({ ...base, inbox: [card('a', 'gone'), card('b', 'dead', { hang: true }), card('c', 'runs', { hang: true })] }) })
+        const must = await screen.findByRole('list', { name: '要你管的' })
+        expect(within(must).getAllByRole('listitem').map((x) => /告警 \w/.exec(x.textContent!)?.[0])).toEqual(['告警 b'])
+        expect(screen.getByText('分身 open')).toBeTruthy()
+        expect(screen.queryByText('分身 failed')).toBeNull(); expect(screen.queryByText('分身 c0')).toBeNull()
+        expect(screen.getByText('另有 31 条结束了，在事项的「做完的」里。')).toBeTruthy()
+    })
+    it('危险命令 stand in a part of their own, as a record: not under 要你管, nothing to press', async () => {
+        const base = createMockSource({ latency: 0 })
+        open('/me/runtime', { dangers: async () => [{ id: 'd1', what: '推送代码（git push）', employeeId: 'ds', item: 'i-home', when: '21:03' }, { id: 'd2', what: '部署', employeeId: 'ds', item: 'c-ds', when: '20:10' }], home: base.home })
+        const list = await screen.findByRole('list', { name: '危险命令' }), row = within(list).getByText('推送代码（git push）').closest('a')!
+        expect(row.getAttribute('href')).toBe('/items/i-home')
+        expect(await within(list).findByText('Matemind 新首页')).toBeTruthy()
+        expect(within(list).getByText(/的对话$/)).toBeTruthy()
+        expect(within(list).queryByRole('button')).toBeNull()
+        expect(screen.queryByRole('list', { name: '要你管的' })?.textContent ?? '').not.toContain('推送代码')
+    })
+
     it('a system issue is known by its fixed start even with an employee; it opens on its whole text; 知道了 takes it away and 撤回 puts it back', async () => {
         const base = createMockSource({ latency: 0 })
         const issue: InboxEntry = { id: 'f1', group: 'stuck', employeeId: 'qh', state: 'stuck', say: '遗留问题 3 天没人再提：血压没存上', ctx: '', when: '昨天', to: null, createdAt: 0 }
@@ -322,5 +348,12 @@ describe('展厅', () => {
     it('without a login it says so', async () => {
         open('/me/gallery')
         await screen.findByText('登录后才能看展厅')
+    })
+})
+
+describe('memories that did not fit at a start', () => {
+    it('says whose and how many, and that is no failed job', () => {
+        const names = { line: () => '系统', rule: (k: string) => k }
+        expect(plainEvent({ id: 1, type: 'job_run', at: 0, actor: 'system:memory', lineId: null, data: { job: 'memory.left_out:3:店面设计师', ok: false, ms: 0 } }, names, () => 'Mac mini')).toBe('店面设计师开工时有 3 条记忆没带上')
     })
 })

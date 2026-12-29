@@ -9,17 +9,22 @@ import { Outlet, RouterProvider, createHashHistory, createRootRoute, createRoute
 import '../index.css'
 import './styles/index.css'
 import { SourceContext } from './api/hooks'
+import { createCardSource } from './api/cardMock'
 import { createMockSource } from './api/mock'
 import { SourceError, type DataSource } from './api/source'
 import { v2Routes } from './routes'
 
 /**
  * ?state=loading|error|empty shows that state on every page (for review and screenshots).
+ * ?demo=card: one item with several questions out of several reports; card5 has two more.
  * Offline: the browser's own offline switch (DevTools or Playwright setOffline).
  */
+const q = new URLSearchParams(location.search)
+// The hash router reads the search of the page as part of its own: 「#/review?a=x」 would open question 「x?demo=card」.
+if (location.search && location.hash.includes('?')) history.replaceState(null, '', location.pathname + location.hash)
+
 function stateSource(): DataSource {
-    const q = new URLSearchParams(location.search)
-    const base = createMockSource({ latency: Number(q.get('latency') ?? 80) })
+    const latency = Number(q.get('latency') ?? 80), base = /^card/.test(q.get('demo') ?? '') ? createCardSource({ latency, more: q.get('demo') === 'card5' }) : createMockSource({ latency })
     const state = q.get('state')
     if (!state) return base
     return new Proxy(base, {

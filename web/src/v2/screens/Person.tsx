@@ -1,16 +1,18 @@
+import type { EmployeePlugin } from '@matemind/protocol/v2'
 import { inTwo } from '@/i18n/runtime'
 import { modelName, resolveModel } from '@matemind/protocol/v2'
 import { ROLE_MAX } from '@matemind/protocol/v2'
 import { useEffect, useState } from 'react'
 import { useHandbook } from '@/hooks/queries/useGallery'
-import { useEmployee, useEmployeeConfig, useItems, usePauseItem, useSaveIdentity, useSetEmployeeSetup, useSetRole } from '../api/hooks'
+import { useEmployee, useEmployeeConfig, useEmployeePlugins, useSetEmployeePlugin, useItems, usePauseItem, useSaveIdentity, useSetEmployeeSetup, useSetRole } from '../api/hooks'
 import { matterLine, useMatters } from '../api/matters'
-import type { DeliveryRef, EmployeeConfig, EmployeeDetail, EmployeeSetup, IdentityFile, Item } from '../api/model'
+import { isYours, type DeliveryRef, type EmployeeConfig, type EmployeeDetail, type EmployeeSetup, type IdentityFile, type Item } from '../api/model'
 import { SourceError, tooLong } from '../api/source'
-import { Avatar, BarHead, Body, Button, Empty, Fail, Few, FileEdit, IconFile, InlineEdit, Last, LineEdit, Load, OpenRow, P, Page, Pick, PlainText, Row, Rows, RuleRow, Segments, SetRow, Shelf, spaced, Stats, Switch, TextButton, Xiaoha, addsTo, toast, useEmployeeName, useGo, useKept, useOptionalApi, useTalk, why, type Choice, type StatOf } from '../kit'
+import { Avatar, BarHead, Body, Button, Empty, Fail, Few, FileEdit, IconFile, IconRepeat, InlineEdit, Last, LineEdit, Load, OpenRow, P, Page, Pick, PlainText, Row, Rows, RuleRow, Segments, SetRow, Shelf, spaced, Stat, Stats, Switch, TextButton, Xiaoha, addsTo, toast, useEmployeeMap, useEmployeeName, useGo, useKept, useOptionalApi, useTalk, why, type Choice, type StatOf } from '../kit'
 import { online } from './answering'
 import { EFFORTS, useModels } from './employeeSetup'
 import { useFileDraft } from './fileDraft'
+import { runsTogether } from './Bunch'
 import { isSnoozed } from './itemActions'
 import { useNumbers } from './numbers'
 import { RemoveStaff } from './RemoveStaff'
@@ -91,14 +93,18 @@ function Role(props: { e: EmployeeDetail }) {
 /* ------------------------------------------------------------------ 事情 */
 function Work(props: { e: EmployeeDetail }) {
     const { e } = props, go = useGo()
-    const items = (useItems().data?.items ?? []).filter((i) => i.employeeId === e.id && !isSnoozed(i))
-    const now = items.filter((i) => (i.side === 'you' || i.side === 'team') && !i.paused), held = items.filter((i) => i.side === 'note' || (i.paused && i.side !== 'done'))
+    const every = useItems().data?.items ?? [], people = useEmployeeMap(), items = every.filter((i) => i.employeeId === e.id && !isSnoozed(i))
+    // The runs of a schedule are one line here too, and so is what they handed in: the newest, with how many.
+    const runs = new Map(every.flatMap((i) => (i.schedule ? [[i.id, i.schedule.id] as const] : []))), given = new Map<string, DeliveryRef & { runs?: { id: string; n: number } }>()
+    for (const d of e.deliveries) { const id = d.itemId ? runs.get(d.itemId) : undefined, was = id ? given.get(id) : undefined; if (was) was.runs = { id: id!, n: (was.runs?.n ?? 1) + 1 }; else given.set(id ?? d.id, { ...d }) }
+    const deliveries = [...given.values()]
+    const now = runsTogether(items, people).filter((i) => (isYours(i) || i.side === 'team' || i.side === 'seen') && !i.paused), held = items.filter((i) => i.side === 'note' || (i.paused && i.side !== 'done'))
     if (!now.length && !held.length && !e.deliveries.length) return <Empty title="还没交过东西">{e.gone ? null : e.position === 'overseer' ? '他只汇总，不交活。' : e.mainConversationId ? '跟他说一件事，做完会交在这里。' : '他做完的事会交在这里。'}</Empty>
     return (
         <>
-            {now.length ? <Shelf title="手上的事" n={now.length}><Few items={now} rowsLabel="手上的事">{(i) => <Row key={i.id} title={i.title} note={i.last && addsTo(i.title, i.last) ? `${i.status}：${i.last}` : addsTo(i.title, i.status)} end={i.when} to={P.item(i.id)} />}</Few></Shelf> : null}
+            {now.length ? <Shelf title="手上的事" n={now.length}><Few items={now} rowsLabel="手上的事">{(i) => <Row key={i.id} title={i.title} note={i.last && addsTo(i.title, i.last) ? `${i.status}：${i.last}` : addsTo(i.title, i.status)} end={<>{i.bunch ? <Stat icon={IconRepeat} n={i.bunch.members.length} label="做了几次" /> : null}{i.when}</>} to={i.bunch && !isYours(i) && i.side !== 'team' ? P.schedule(i.bunch.schedule!) : P.item(i.bunch?.lead.id ?? i.id)} />}</Few></Shelf> : null}
             {held.length ? <Shelf title="还没开工的" n={held.length} end={<TextButton onClick={() => go(P.items)}>去事项里交代 ›</TextButton>}><Few items={held} rowsLabel="还没开工的">{(i) => <Held key={i.id} item={i} />}</Few></Shelf> : null}
-            {e.deliveries.length ? <Shelf title="最近交的" n={e.moreDeliveries ? undefined : e.deliveries.length} note={e.moreDeliveries ? `只列最近 ${e.deliveries.length} 份` : undefined}><Few items={e.deliveries} rowsLabel="最近交的" unit="份">{(d) => <Delivered key={d.id} d={d} />}</Few></Shelf> : null}
+            {deliveries.length ? <Shelf title="最近交的" n={e.moreDeliveries ? undefined : e.deliveries.length} note={e.moreDeliveries ? `只列最近 ${e.deliveries.length} 份` : undefined}><Few items={deliveries} rowsLabel="最近交的" unit="份">{(d) => <Delivered key={d.id} d={d} />}</Few></Shelf> : null}
         </>
     )
 }
@@ -108,10 +114,10 @@ function Held(props: { item: Item }) {
     return <Row title={i.title} note={i.last && addsTo(i.title, i.last) ? <Last>{i.last}</Last> : null} end={i.notedAt ?? i.when} to={P.item(i.id)} />
 }
 
-function Delivered(props: { d: DeliveryRef }) {
+function Delivered(props: { d: DeliveryRef & { runs?: { id: string; n: number } } }) {
     const { d } = props
     const to = d.itemId ? P.item(d.itemId, d.reportId ?? undefined) : d.reportId ? P.report(d.reportId) : d.url ?? undefined
-    return <Row title={d.title} note={d.sub} end={d.when} to={to} />
+    return <Row title={d.title} note={d.sub} end={<>{d.runs ? <Stat icon={IconRepeat} n={d.runs.n} label="这个定时最近交了几份" /> : null}{d.when}</>} to={d.runs ? P.schedule(d.runs.id) : to} />
 }
 
 /* ------------------------------------------------------------------ 规矩 */
@@ -140,6 +146,7 @@ function Settings(props: { e: EmployeeDetail }) {
                     <SetRow title="机器">{c.machine ?? <span className="m-soft">没连上</span>}</SetRow>
                     <Setup e={e} c={c} />
                 </ul>
+                <Plugins e={e} />
                 <Shelf title="身份文件" note={c.filesOpen ? undefined : '机器没连上，现在只能看'}>
                     <Rows label="身份文件">{FILES.map(([file, label]) => <FileRow key={file} id={e.id} file={file} label={label} c={c} />)}</Rows>
                 </Shelf>
@@ -168,6 +175,23 @@ function Setup(props: { e: EmployeeDetail; c: EmployeeConfig }) {
             <SetRow title="工作目录"><InlineEdit key={refused} label="工作目录" placeholder="还没写目录" value={c.directory} onEmpty={() => toast('工作目录不能空着，放回原来的了')} onSave={(directory) => put('工作目录改好了，下次开工用', { directory }, { directory: c.directory })} /></SetRow>
             <SetRow title="时区"><Pick label="时区" value={c.timezone} options={having(ZONES, c.timezone)} onPick={(timezone) => put('时区改好了，新的定时按它算', { timezone }, { timezone: c.timezone })} /></SetRow>
         </>
+    )
+}
+
+/** Ways of working the user can give him. The rules go with every round, so a change counts from the next words. */
+function Plugins(props: { e: EmployeeDetail }) {
+    const { e } = props, q = useEmployeePlugins(e.id), set = useSetEmployeePlugin()
+    const put = (p: EmployeePlugin, done: string, next: { on?: boolean; level?: string }, was?: { on?: boolean; level?: string }) => !online() ? void toast('没改成：现在没有网络') : void set.mutateAsync([e.id, p.id, next]).then(
+        () => toast(done, ...(was ? [{ label: '撤回', run: () => put(p, '撤回了', was) }] : [])), (x) => toast(`没改成：${why(x)}`))
+    return (
+        <Shelf title="插件" note="改了以后，下一句话就生效">
+            <Load q={q} what="插件">{(list) => <>{list.map((p) => (
+                <div key={p.id}><Rows label={p.name}>
+                    <Row title={p.name} more={<Switch label={p.name} off="关着" on={p.on} busy={set.isPending} onChange={(on) => put(p, on ? `${p.name}开着了` : `${p.name}关了，活都在对话里直接做`, { on }, { on: !on })} />} />
+                    {p.on && p.levels.length > 1 ? <SetRow title="做法"><Pick label="做法" value={p.level ?? ''} options={p.levels.map((l) => ({ value: l.value, label: l.label, end: l.what }))} onPick={(v) => put(p, '改好了，下一句话就按它来', { level: v }, p.level ? { level: p.level } : undefined)} /></SetRow> : null}
+                </Rows><p className="m-note">{p.what}</p></div>
+            ))}</>}</Load>
+        </Shelf>
     )
 }
 

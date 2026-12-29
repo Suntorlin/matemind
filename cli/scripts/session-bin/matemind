@@ -1,0 +1,10 @@
+#!/bin/sh
+# In front on the PATH of a session (src/agent/sessionBin.ts). An installed matemind of another version stops the runner of this
+# Matemind and takes its place: it has the same MATEMIND_HOME here, and that is how it updates itself.
+case "$1" in --version|-v) echo "Matemind 会话里的占位命令，不是安装的 $(basename "$0")"; exit 0 ;; esac
+cat >&2 <<MSG
+没有执行：线上执行程序不能从会话里启停。
+$(basename "$0") 会停掉正在运行的执行程序，所以会话里不能用它。
+要开分身、发消息、发报告，用 matemind 工具（line_open、send、report_create）。缺什么功能，写进交付。
+MSG
+exit 1

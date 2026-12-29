@@ -1,9 +1,10 @@
-import { createContext, useContext } from 'react'
+import { createContext, useContext, useEffect } from 'react'
 import { useMutation, useQueries, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
-import type { RunWith } from '@matemind/protocol/v2'
+import type { EmployeePlugin, RunWith } from '@matemind/protocol/v2'
 import type { MemoryFilter, DataSource } from './source'
 import type { AskMark, GroupChange, ItemMarks, PlanGroup, PlanPart } from './desk'
-import { arrangeStaff, type Attachment, type DispatchInput, type Employee, type MemoryPatch, type Schedule, type ScheduleChange, type ScheduleDraft, type ScheduleOverview, type ScheduleWas, type StaffChange, type LeavingWork, type NewEmployee, type IdentityFile, type EmployeeConfig, type EmployeeSetup } from './model'
+import { isHeard, isPushed, tellTabs, useHeard, usePushed, watchSession } from './pushed'
+import { arrangeStaff, type Attachment, type Conversation, type DispatchInput, type Employee, type MemoryPatch, type Schedule, type ScheduleChange, type ScheduleDraft, type ScheduleOverview, type ScheduleWas, type StaffChange, type LeavingWork, type NewEmployee, type IdentityFile, type EmployeeConfig, type EmployeeSetup } from './model'
 
 export const SourceContext = createContext<DataSource | null>(null)
 
@@ -17,6 +18,7 @@ const K = {
     all: ['v2'] as const,
     home: ['v2', 'home'] as const,
     items: ['v2', 'items'] as const,
+    open: ['v2', 'open'] as const,
     item: (id: string) => ['v2', 'item', id] as const,
     employees: ['v2', 'employees'] as const,
     employee: (id: string) => ['v2', 'employee', id] as const,
@@ -33,29 +35,41 @@ const K = {
 }
 export const v2Keys = K
 
-/** Light polling keeps the pages fresh until the hub event stream feeds them. */
-const LIVE = { refetchInterval: 15_000, staleTime: 5_000 }
-/** 收件箱: the event stream brings changes at once (live.tsx); this is only the net under it. */
-const INBOX = { refetchInterval: 60_000, staleTime: 5_000 }
+/**
+ * While the event stream is up (live.tsx), nothing polls the hub: a view is made again when a hint says so, and once a minute
+ * from what is here already, so 「3 分钟前」 stays right (reads.ts). Without the stream the pages poll as before.
+ */
+const MINUTE = 60_000
+const useEvery = (ms: number) => ({ refetchInterval: usePushed() ? MINUTE : ms, staleTime: 5_000 })
+const useLiveQ = () => useEvery(15_000), useInboxQ = () => useEvery(MINUTE)
+/** Not read from what is here (reads.ts): with the stream its hints are enough. */
+const useAsked = () => { const on = usePushed(); return { refetchInterval: on ? 5 * MINUTE : 15_000, staleTime: 5_000 } }
 
-export const useHome = () => { const s = useSource(); return useQuery({ queryKey: K.home, queryFn: () => s.home(), ...INBOX }) }
-export const useItems = () => { const s = useSource(); return useQuery({ queryKey: K.items, queryFn: () => s.items(), ...LIVE }) }
-export const useItem = (id: string) => { const s = useSource(); return useQuery({ queryKey: K.item(id), queryFn: () => s.item(id), ...LIVE }) }
-export const useEmployees = () => { const s = useSource(); return useQuery({ queryKey: K.employees, queryFn: () => s.employees(), staleTime: 30_000 }) }
-export const useEmployee = (id: string) => { const s = useSource(); return useQuery({ queryKey: K.employee(id), queryFn: () => s.employee(id), ...LIVE }) }
+export const useHome = () => { const s = useSource(); return useQuery({ queryKey: K.home, queryFn: () => s.home(), ...useInboxQ() }) }
+export const useItems = (o: { enabled?: boolean } = {}) => { const s = useSource(); return useQuery({ queryKey: K.items, queryFn: () => s.items(), enabled: o.enabled ?? true, ...useLiveQ() }) }
+export const useOpenItems = () => { const s = useSource(); return useQuery({ queryKey: K.open, queryFn: () => s.openItems(), ...useLiveQ() }) }
+export const useItem = (id: string, o: { enabled?: boolean } = {}) => { const s = useSource(); return useQuery({ queryKey: K.item(id), queryFn: () => s.item(id), enabled: o.enabled ?? true, ...useLiveQ() }) }
+/** states: the page shows what they do now, so a change of it is read at once. Most pages only need their names and faces. */
+export const useEmployees = (o: { states?: boolean } = {}) => { const s = useSource(); return useQuery({ queryKey: K.employees, queryFn: () => s.employees(), staleTime: 30_000, meta: { states: !!o.states } }) }
+export const useEmployee = (id: string) => { const s = useSource(); return useQuery({ queryKey: K.employee(id), queryFn: () => s.employee(id), ...useLiveQ() }) }
 export const useEmployeeConfig = (id: string) => { const s = useSource(); return useQuery({ queryKey: ['v2', 'employeeConfig', id], queryFn: () => s.employeeConfig(id), staleTime: 60_000 }) }
-export const useStaffMachines = () => { const s = useSource(); return useQuery({ queryKey: ['v2', 'staffMachines'], queryFn: () => s.staffMachines(), ...LIVE }) }
+export const useStaffMachines = () => { const s = useSource(); return useQuery({ queryKey: ['v2', 'staffMachines'], queryFn: () => s.staffMachines(), refetchInterval: 15_000, staleTime: 5_000 }) }
 /** Always read again: it is what the user decides on. */
-export const useLeaving = (id: string) => { const s = useSource(); return useQuery({ queryKey: ['v2', 'leaving', id], queryFn: () => s.leaving(id), ...LIVE, gcTime: 0 }) }
+export const useLeaving = (id: string) => { const s = useSource(); return useQuery({ queryKey: ['v2', 'leaving', id], queryFn: () => s.leaving(id), refetchInterval: 15_000, staleTime: 5_000, gcTime: 0 }) }
 export const useConversation = (id: string) => {
     const s = useSource()
-    return useQuery({
+    usePushed(); useHeard() // up or down: the interval is taken anew
+    const q = useQuery({
         queryKey: K.conversation(id),
         queryFn: () => s.conversation(id),
-        // Poll fast while the employee writes an answer.
-        refetchInterval: (q) => (q.state.data?.busy || q.state.data?.turns.some((t) => t.role === 'agent' && t.thinking) ? 1_000 : 10_000),
+        // While the employee writes: its session tells of each part (pushed.ts watchSession), and this is the net under it. Until the hub sends that, poll fast.
+        refetchInterval: (q) => { const busy = isWorking(q.state.data); return busy ? (isPushed() && isHeard(q.state.data?.sessionId) ? 30_000 : 1_000) : isPushed() ? MINUTE : 10_000 },
     })
+    const session = isWorking(q.data) ? q.data!.sessionId : null
+    useEffect(() => (session ? watchSession(session) : undefined), [session])
+    return q
 }
+const isWorking = (c: Conversation | undefined) => !!c && (!!c.busy || c.turns.some((t) => t.role === 'agent' && t.thinking))
 export const useReport = (id: string, o: { enabled?: boolean } = {}) => { const s = useSource(); return useQuery({ queryKey: K.report(id), queryFn: () => s.report(id), enabled: o.enabled ?? true }) }
 /** Several reports at once (an item's deliveries), each cached as useReport would. */
 export const useReports = (ids: string[]) => { const s = useSource(); return useQueries({ queries: ids.map((id) => ({ queryKey: K.report(id), queryFn: () => s.report(id) })) }) }
@@ -63,28 +77,32 @@ export const useReports = (ids: string[]) => { const s = useSource(); return use
 export const useReportsHere = (refs: string[]) => { const s = useSource(), key = [...refs].sort().join(); return useQuery({ queryKey: ['v2', 'reportsHere', key], queryFn: () => s.reportsHere(refs), enabled: refs.length > 0, staleTime: 30_000, placeholderData: (was) => was }) }
 /** The next older part of a dialogue. Reading only: nothing else changes with it. */
 export const useEarlier = (id: string) => { const s = useSource(), qc = useQueryClient(); return useMutation({ mutationFn: async () => { await s.earlier(id); await qc.invalidateQueries({ queryKey: K.conversation(id) }) } }) }
-export const useSchedules = () => { const s = useSource(); return useQuery({ queryKey: K.schedules, queryFn: () => s.schedules(), ...LIVE }) }
+export const useSchedules = () => { const s = useSource(); return useQuery({ queryKey: K.schedules, queryFn: () => s.schedules(), ...useLiveQ() }) }
 export const useMemory = () => { const s = useSource(); return useQuery({ queryKey: K.memory, queryFn: () => s.memory() }) }
 export const useMemorySearch = (q: string, f: MemoryFilter = {}) => { const s = useSource(); return useQuery({ queryKey: K.memorySearch(q, f), queryFn: () => s.memorySearch(q, f), enabled: q.trim().length > 0 || !!f.scope || !!f.facet || !!f.archived || !!f.stage }) }
 export const useMemoryEntry = (id: string | null) => { const s = useSource(); return useQuery({ queryKey: K.memoryEntry(id ?? ''), queryFn: () => s.memoryEntry(id!), enabled: !!id }) }
-export const useRuntime = () => { const s = useSource(); return useQuery({ queryKey: K.runtime, queryFn: () => s.runtime(), ...LIVE }) }
+export const useRuntime = () => { const s = useSource(); return useQuery({ queryKey: K.runtime, queryFn: () => s.runtime(), ...useLiveQ() }) }
 /** 「最近动静」 for 运行情况: { items } newest first, polled. */
 export const useOpsEvents = (limit = 30) => {
     const s = useSource()
-    return useQuery({ queryKey: ['v2', 'runtime', 'events', limit], queryFn: async () => ({ items: await s.recentEvents(limit) }), ...LIVE })
+    return useQuery({ queryKey: ['v2', 'runtime', 'events', limit], queryFn: async () => ({ items: await s.recentEvents(limit) }), ...useLiveQ() })
 }
+/** 危险命令, a record. null = not for this page. */
+export const useDangers = (itemId?: string | null) => { const s = useSource(); return useQuery({ queryKey: ['v2', 'runtime', 'dangers', itemId ?? ''], queryFn: () => s.dangers(itemId ?? undefined), enabled: itemId !== null, ...useInboxQ() }) }
+/** Questions of an item that did not come to the user. null = not for this page. */
+export const useNotAsked = (itemId: string | null) => { const s = useSource(); return useQuery({ queryKey: ['v2', 'asks', 'notAsked', itemId ?? ''], queryFn: () => s.notAsked(itemId!), enabled: itemId !== null, ...useInboxQ() }) }
 export const useMe = () => { const s = useSource(); return useQuery({ queryKey: K.me, queryFn: () => s.me() }) }
 export const useSettingsData = () => { const s = useSource(); return useQuery({ queryKey: K.settings, queryFn: () => s.settings() }) }
 
 /* ------------------------------------------------------------------ desk */
-export const useAsks = () => { const s = useSource(); return useQuery({ queryKey: ['v2', 'asks'], queryFn: () => s.asks(), ...INBOX }) }
-export const useAsksLater = () => { const s = useSource(); return useQuery({ queryKey: ['v2', 'asksLater'], queryFn: () => s.asksLater(), ...INBOX }) }
+export const useAsks = () => { const s = useSource(); return useQuery({ queryKey: ['v2', 'asks'], queryFn: () => s.asks(), ...useInboxQ() }) }
+export const useAsksLater = () => { const s = useSource(); return useQuery({ queryKey: ['v2', 'asksLater'], queryFn: () => s.asksLater(), ...useInboxQ() }) }
 /** Not kept: what became of a question can change, and an old answer would settle it wrongly. */
 export const useAskStates = (ids: string[]) => { const s = useSource(); return useQuery({ queryKey: ['v2', 'askStates', ids.join()], queryFn: () => s.askStates(ids), enabled: ids.length > 0, staleTime: 0, gcTime: 0 }) }
 /** Every question of one item and of these reports. No item (a report page): '-'. */
-export const useAsksOfItem = (itemId: string, reports: string[]) => { const s = useSource(); return useQuery({ queryKey: ['v2', 'asksOfItem', itemId, reports.join()], queryFn: () => s.asksOfItem(itemId, reports), placeholderData: (was) => was, ...INBOX }) }
+export const useAsksOfItem = (itemId: string, reports: string[]) => { const s = useSource(); return useQuery({ queryKey: ['v2', 'asksOfItem', itemId, reports.join()], queryFn: () => s.asksOfItem(itemId, reports), placeholderData: (was) => was, ...useInboxQ() }) }
 export const useHandover = () => { const s = useSource(); return useQuery({ queryKey: ['v2', 'handover'], queryFn: () => s.handover(), staleTime: 60_000 }) }
-export const useOverview = () => { const s = useSource(); return useQuery({ queryKey: ['v2', 'overview'], queryFn: () => s.overview(), ...LIVE }) }
+export const useOverview = () => { const s = useSource(); return useQuery({ queryKey: ['v2', 'overview'], queryFn: () => s.overview(), ...useAsked() }) }
 export const useMemoryStages = () => { const s = useSource(); return useQuery({ queryKey: ['v2', 'memory', 'stages'], queryFn: () => s.memoryStages(), staleTime: 30_000 }) }
 
 /**
@@ -115,7 +133,7 @@ function useWrite<A extends unknown[], R>(name: string, fn: (s: DataSource, requ
             return r
         },
         // Not awaited: the page says 成功 or 失败 at once, not after every view has loaded again.
-        onSettled: () => { void qc.invalidateQueries({ queryKey: K.all }) },
+        onSettled: () => { void qc.invalidateQueries({ queryKey: K.all }); tellTabs() },
     })
 }
 
@@ -131,6 +149,7 @@ export const useCloseItem = () => useWrite('closeItem', (s, _, id: string) => s.
 export const useDiscardNote = () => useWrite('discardNote', (s, _, id: string) => s.discardNote(id))
 export const useTakeBackItem = () => useWrite('takeBackItem', (s, _, id: string, employeeId: string | null, hold: string | null) => s.takeBackItem(id, employeeId, hold))
 export const useStopWork = () => useWrite('stopWork', (s, _, id: string) => s.stopWork(id))
+export const useReleaseWork = () => useWrite('releaseWork', (s, _, id: string) => s.releaseWork(id))
 export const usePauseItem = () => useWrite('pauseItem', (s, _, id: string, paused: boolean, until?: number) => (until === undefined ? s.pauseItem(id, paused) : s.pauseItem(id, paused, until)))
 /** until: a time, undefined = no end, null = let go. */
 export const useSnoozeWork = () => useWrite('snoozeWork', (s, _, id: string, until: number | null | undefined) => s.snoozeWork(id, until))
@@ -154,6 +173,13 @@ export const useArrangeStaff = () => {
         qc.setQueryData<Employee[]>(K.employees, (list) => (list ? arrangeStaff(list, change) : list))
     })
 }
+export const useEmployeePlugins = (id: string) => { const s = useSource(); return useQuery({ queryKey: ['v2', 'employeePlugins', id], queryFn: () => s.employeePlugins(id), staleTime: 60_000 }) }
+export const useSetEmployeePlugin = () => {
+    const qc = useQueryClient()
+    return useWrite('setEmployeePlugin', async (s, _, id: string, plugin: string, patch: { on?: boolean; level?: string }) => {
+        qc.setQueryData<EmployeePlugin[]>(['v2', 'employeePlugins', id], await s.setEmployeePlugin(id, plugin, patch))
+    })
+}
 export const useSetEmployeeSetup = () => {
     const qc = useQueryClient()
     return useWrite('setEmployeeSetup', async (s, _, id: string, patch: EmployeeSetup, back?: boolean) => {
@@ -170,7 +196,7 @@ export const useSaveIdentity = () => {
         qc.setQueryData<EmployeeConfig>(['v2', 'employeeConfig', id], (c) => (c ? { ...c, files: { ...c.files, [file]: text } } : c))
     })
 }
-export const useScheduleRuns = (id: string) => { const s = useSource(); return useQuery({ queryKey: ['v2', 'schedules', id, 'runs'], queryFn: () => s.scheduleRuns(id), ...LIVE }) }
+export const useScheduleRuns = (id: string) => { const s = useSource(); return useQuery({ queryKey: ['v2', 'schedules', id, 'runs'], queryFn: () => s.scheduleRuns(id), ...useAsked() }) }
 export const useEmployeeTimezone = (id: string | null) => { const s = useSource(); return useQuery({ queryKey: ['v2', 'employeeTimezone', id ?? ''], queryFn: () => s.employeeTimezone(id!), enabled: !!id, staleTime: 60_000 }) }
 /** The list on the page follows at once; the refresh of every view then reads it back from the hub. */
 function useScheduleList() {

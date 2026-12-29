@@ -11,9 +11,12 @@
  *   4. emit events (inside the same transaction);
  *   5. only after commit, run RPCs (spawn, inject, abort, archive) as "effects".
  */
+import { StartUpdates } from './startUpdates'
+import { isCloseNotice, SETTLE_MS, titleOf, withClosed, withoutClosed } from './closeNotice'
+import { STUCK_GROUP, nameOfLine } from '../monitor/stuck'
 import { allowedWorkdirRoots, workdirRefusal } from '../kernel/workdirs'
 import type { Database } from 'bun:sqlite'
-import {
+import { type LinePluginsMeta,
     actorKey,
     type Actor,
     type ExecutorPort,
@@ -49,12 +52,16 @@ import { claimOutboxRow, OUTBOX_BACKOFF_MS, outboxBackoffAfter, releaseExpiredLe
 import { newId, payloadHash } from '../kernel/ids'
 import { LineRefusal, refuse, spawnOutcomeUnknown } from './errors'
 import { checkFollowUp, checkTalk } from './talk'
+import { changesOf } from '../kernel/changes'
 import { answerOf, safeLine } from './conclusion'
+import { AGAIN_NOTE, clockOf, lastAfterRefusal, quotaMark, quotaWaitOf, quotaWaitUntil } from './quotaWait'
+import { asBefore, isCalling, needsUser, runCardKey, runOf, type RunOf } from './runReports'
 import { LINE_OUTBOX_TOPICS, type LineOutboxPayload } from './ports'
 import { createHash } from 'node:crypto'
-import { buildHandoff } from './handoff'
+import { tellInbox } from '../kernel/sqlPorts'
+import { buildHandoff, HANDED_LIMITS, HANDED_MARK, handedAt, userNamed } from './handoff'
 import { sleepNote } from './sleep'
-import { NO_PUBLIC_SHARES_NOTE } from '../kernel/flags'
+import { NO_PUBLIC_SHARES_NOTE, PUBLIC_SHARES_NOTE } from '../kernel/flags'
 import { LEASE_EXPIRED, LineStore, RUNNER_LOST, type LineRow, type QueueRow, type RoundRow, type SpawnRow } from './store' // public-safety: allow
 
 const randomUUID = (): string => crypto.randomUUID()
@@ -101,6 +108,8 @@ export interface SchedulerOptions {
      * sent before and older than this proves nothing by an "unknown": it is uncertain, never resent.
      */
     ledgerRetentionMs: number
+    /** A session that says busy for this long, with no round on it and no tool called, gets the waiting words anyway. */
+    falseBusyMs: number
 }
 
 export const DEFAULT_SCHEDULER_OPTIONS: SchedulerOptions = {
@@ -114,6 +123,8 @@ export const DEFAULT_SCHEDULER_OPTIONS: SchedulerOptions = {
     sessionEndGraceMs: 30_000,
     earlyDeathMs: 2 * 60_000,
     ledgerRetentionMs: 7 * 24 * 3600 * 1000,
+    // The same time as patrol.stuck: a turn Claude began by itself (a background task ended) is left alone until then.
+    falseBusyMs: 35 * 60_000,
     allowedWorkdirs: allowedWorkdirRoots(process.env.MATEMIND_ALLOWED_WORKDIRS),
     reviveLeaseMs: 60_000,
     defaultAskMs: 30 * 60_000,
@@ -137,8 +148,12 @@ export const QUICK_HOLD = 'quick'
 /** The mark of such an answer. source_ref is unique in the table: with one fixed word only the first answer ever was written. */
 export const QUICK_REF = 'quick:overseer:'
 export const FROZEN_EXCEPT_MAX_CLONES = 4
+/** Clones that one employee sent out and that are at work at the same time. */
+export const MAX_LIVE_CLONES = 10
 
-/** The error of a queue item the user took back (messageTakeBack). */
+/** The error of the queue rows that wait in an item 小哈 answered: the question and the answer. No session is to read them now; the employee who goes on gets both (takeOverInTx). */
+export const QUICK_ANSWERED = 'answered by the overseer'
+/** The error of the queue item the user took back (messageTakeBack). */
 export const TAKEN_BACK = 'taken back by the user'
 
 /** The error of a requested spawn that waits for its machine to come online (followed by the machine id). */
@@ -231,8 +246,8 @@ export interface DeliverInput {
 
 /** How long after its last round a line that somebody waits for may still hand in by itself. */
 export const UNSAID_QUIET_MS = 20_000
-/** A clone of an employee stays this long after its result, for a question about it. */
-export const TAKEN_CLOSE_MS = 60 * 60_000
+/** What a line sent out counts as over this long after its result: until then a question about it may still set it to work. */
+export const HANDED_IN_MS = 60 * 60_000
 /** First line of what Matemind hands in for a line that only said it: who reads it knows it is no delivery the line made. */
 export const UNSAID_MARK = '【系统代交】它在对话里答了，没有自己交付。下面是它最后说的话，按草稿看，要正式结果就再问它一次。'
 
@@ -292,14 +307,21 @@ class Tx {
         this.hooks.add(name)
     }
     /** Durable side effect: written in this transaction, run after commit. */
-    outbox(m: LineOutboxPayload): void {
-        const id = this.kernel.outbox.enqueue(m.topic, m.payload)
-        this.effects.push({ type: 'outbox', id, topic: m.topic })
+    outbox(m: LineOutboxPayload, delayMs = 0): void {
+        const id = this.kernel.outbox.enqueue(m.topic, m.payload, { delayMs })
+        // One for later: the tick runs it when it is due (drainOutbox).
+        if (!delayMs) this.effects.push({ type: 'outbox', id, topic: m.topic })
     }
 }
 
 /** line_queue.error of what the user broke off (停下). */
 const STOPPED = 'stopped by the user'
+/** A stop is done in 2 to 3 seconds. After this long it has not reached the session. */
+const STOP_SLOW_MS = 15_000
+/** An employee hands its item over from inside its own round: so long its session has to hear that it is done, and to say its last words. */
+const LAST_WORDS_MS = 30_000
+/** After 放开它, no new session starts before the old process is gone; at the latest after this long. */
+const RELEASE_HOLD_MS = 10 * 60_000
 
 const ACTIVE_STATUSES = new Set<LineStatus>(['opening', 'running', 'blocked', 'delivered'])
 const isActive = (l: LineRow | null): l is LineRow => !!l && ACTIVE_STATUSES.has(l.status)
@@ -329,6 +351,10 @@ export class LineScheduler {
         this.db = kernel.db
         this.store = new LineStore(kernel.db) // public-safety: allow
         this.opts = { ...DEFAULT_SCHEDULER_OPTIONS, ...options }
+        this.updates = new StartUpdates(kernel.db, {
+            render: (lineId, preview) => this.startSystemPrompt(lineId, preview),
+            news: async (lineId, had, since) => (await kernel.startPrompt?.news?.(lineId, had, since)) ?? { added: [], gone: [] },
+        }, () => this.now())
     }
 
     private now(): number {
@@ -497,6 +523,11 @@ export class LineScheduler {
         settleOutboxRow(this.kernel, row, outcome)
     }
 
+    /** Its process is to be ended, and that is not done yet. */
+    isEnding(sessionId: string): boolean {
+        return !!this.db.query(`SELECT 1 FROM outbox WHERE topic = 'lines.archive' AND status IN ('pending','leased') AND json_extract(payload, '$.sessionId') = ?`).get(sessionId)
+    }
+
     /** Due lines.* outbox rows (after a crash, or after a backoff). Claimed like every other path. */
     async drainOutbox(now = this.now()): Promise<number> {
         releaseExpiredLeases(this.db, now)
@@ -603,17 +634,17 @@ export class LineScheduler {
     /* =============================================================== open */
 
     /** The limits between employees (talk.ts). Throws the refusal; nothing is written before. */
-    mayTalk(actor: Actor, to: string[], text: string, requestId: string): void {
+    mayTalk(actor: Actor, to: string[], text: string, requestId: string, ask = false): void {
         if (actor.kind !== 'line') return
         this.assertCaller(actor)
         // One message to several (@ several, @all): each one counts, the ones before it in this message too.
-        to.forEach((id, i) => checkTalk(this.kernel, actor, { to: id, text, requestId, already: i }))
+        to.forEach((id, i) => checkTalk(this.kernel, actor, { to: id, text, requestId, ask, already: i }))
     }
 
     async open(actor: Actor, input: OpenLineInput): Promise<OpenLineResult> {
         // send kind=ask / tell comes in here, not through post (seven follow-ups to a clone all went through).
         if ((input.kind === 'ask' || input.kind === 'tell') && input.assigneeLineId) checkFollowUp(this.kernel, actor, { to: input.assigneeLineId, text: input.message?.text ?? input.brief ?? '', requestId: input.requestId })
-        if ((input.kind === 'ask' || input.kind === 'tell') && input.assigneeLineId) this.mayTalk(actor, [input.assigneeLineId], input.message?.text ?? '', input.requestId)
+        if ((input.kind === 'ask' || input.kind === 'tell') && input.assigneeLineId) this.mayTalk(actor, [input.assigneeLineId], input.message?.text ?? input.brief ?? '', input.requestId, input.kind === 'ask')
         return this.write((tx) =>
             this.command(tx, actor, 'line_open', input.requestId, input, () => this.openInTx(tx, actor, input)),
         )
@@ -707,19 +738,17 @@ export class LineScheduler {
         // C: while frozen, an excepted employee keeps at most FROZEN_EXCEPT_MAX_CLONES clones alive at once.
         if (input.kind === 'clone' && this.instanceFrozen() && this.frozenExempt(id)) {
             const owner = this.store.spec(id)!.employee_id
-            const alive = this.db
-                .query<{ n: number }, [string, string, string]>(
-                    `SELECT COUNT(*) AS n FROM work_lines w JOIN line_specs s ON s.line_id = w.id
-                     WHERE w.namespace = ? AND w.kind = 'clone' AND s.employee_id = ? AND w.id <> ? AND w.status IN ('opening','running','blocked','delivered')
-                       -- At work now. One that waits for the user, or is done and not closed, costs nothing and takes no place.
-                       AND (EXISTS (SELECT 1 FROM line_rounds r WHERE r.destination_line_id = w.id AND r.status IN ('claimed','sent','running'))
-                         OR EXISTS (SELECT 1 FROM line_queue q WHERE q.destination_line_id = w.id AND q.status IN ('pending','enqueued','running'))
-                         OR EXISTS (SELECT 1 FROM spawn_operations o WHERE o.line_id = w.id AND o.status IN ('requested','started')))`,
-                )
-                .get(this.kernel.namespace, owner ?? '', id)!.n
+            const alive = this.clonesAtWork(owner ?? '', id)
             if (alive >= FROZEN_EXCEPT_MAX_CLONES) {
                 refuse('rate_limited', `Employee ${owner} already has ${alive} things at work; during the trial it may keep ${FROZEN_EXCEPT_MAX_CLONES} at once.`, 'Close or finish a clone first.')
             }
+        }
+
+        // An employee's own clones: 10 at work at once, as in the first version. One that handed in and rests takes no place, nor does an item of the user.
+        if (input.kind === 'clone' && actor.kind === 'line' && row.upstream !== 'user') {
+            const owner = this.store.spec(id)!.employee_id
+            const alive = owner ? this.clonesAtWork(owner, id, true) : 0
+            if (alive >= MAX_LIVE_CLONES) refuse('rate_limited', `${alive} clones of employee ${owner} are at work; ${MAX_LIVE_CLONES} is the limit.`, 'Wait until one hands in, then send the next. Close the ones that are done: line_update op=close.')
         }
 
         if (spec.slot) {
@@ -1045,14 +1074,14 @@ export class LineScheduler {
         // Who the session is and the rules it works by. Without it the session still starts, as nobody.
         const systemPrompt = await this.startSystemPrompt(line.id)
         // It takes its own conversation up again when it can; the handoff is for when it cannot.
-        const handoff = buildHandoff(this.db, line.id), resumeFrom = this.resumeFrom(op)
+        const handoff = buildHandoff(this.db, line.id, handedAt(this.db, line.id) !== null ? HANDED_LIMITS : {}), resumeFrom = this.resumeFrom(op)
         if (handoff) this.handoffs.set(operationId, handoff)
         let start: SpawnResult
         try {
             const res = await this.executorFor(placement.agent).spawn({ operationId, lineId: line.id as never, attempt: op.attempt, placement, statusPack, ...(systemPrompt ? { systemPrompt } : {}), ...(handoff ? { handoff: handoff.text } : {}), ...(resumeFrom.length ? { resumeFrom: resumeFrom as SessionId[] } : {}) })
             start = res
             sessionId = res.sessionId
-            if (!res.resumed) this.prompted.add(res.sessionId) // a resumed one gets its identity with its first round
+            if (!res.resumed) this.updates.began(res.sessionId, this.pluginsOf(line.id)?.key ?? '', systemPrompt, placement.agent) // a resumed one gets its identity with its first round
         } catch (error) {
             // S5: a timeout says nothing about the outcome — the runner may have built the session. Keep the
             // operationId (started, lease running): a runner reconnect listing it is adopted; only when the lease
@@ -1078,13 +1107,16 @@ export class LineScheduler {
 
     /**
      * The sessions whose conversation a new start may take up again, newest first. None for account.rebind (the account
-     * is spent), and none after a start that took it up and died at once: the next one starts empty, or it would fail for ever.
+     * is spent), and none after two starts in a row that took it up and died at once: the next one starts empty, or it would
+     * fail for ever. One such end says nothing yet: the user closed it, or the machine went down, before its first round.
      */
     private resumeFrom(op: SpawnRow): string[] {
         if (op.intent === 'rebind') return []
-        const last = this.db.query<{ resumed: number; error: string | null }, [string, number]>(`SELECT resumed, error FROM spawn_operations WHERE line_id = ? AND attempt < ? ORDER BY attempt DESC LIMIT 1`).get(op.line_id, op.attempt)
-        if (last?.resumed && last.error === EARLY_DEATH) return []
-        return this.db.query<{ session_id: string }, [string]>('SELECT session_id FROM line_bindings WHERE line_id = ? ORDER BY version DESC LIMIT 3').all(op.line_id).map((r) => r.session_id)
+        const last = this.db.query<{ resumed: number; error: string | null }, [string, number]>(`SELECT resumed, error FROM spawn_operations WHERE line_id = ? AND attempt < ? AND status IN ('bound','stopped') ORDER BY attempt DESC LIMIT 2`).all(op.line_id, op.attempt)
+        if (last.length === 2 && last.every((o) => o.resumed && o.error === EARLY_DEATH)) return []
+        // Not the conversation of the employee who had the item before: another folder, another identity. Far enough back: a
+        // session closed within seconds knows neither account nor conversation, and there may be several in a row.
+        return this.db.query<{ session_id: string }, [string, number]>('SELECT session_id FROM line_bindings WHERE line_id = ? AND bound_at >= ? ORDER BY version DESC LIMIT 20').all(op.line_id, handedAt(this.db, op.line_id) ?? 0).map((r) => r.session_id)
     }
 
     /** A spawn reported its session: bind it, or stop it when the line no longer wants it. */
@@ -1166,6 +1198,8 @@ export class LineScheduler {
         const version = this.store.maxBindingVersion(line.id) + 1
         this.store.insertBinding({ id: randomUUID(), line_id: line.id, session_id: sessionId, version, reason, bound_at: now, unbound_at: null })
         this.store.setCurrentSession(line.id, sessionId, now)
+        // Another process, perhaps on an account the user picked: what waits for quota is tried once more.
+        if (previous !== sessionId && reason !== 'compact') this.endQuotaWaitInTx(line.id)
         const fresh = this.store.line(line.id)!
         this.transitionInTx(fresh, 'bound')
         this.ev({ type: 'rebound', lineId: line.id as never, data: { from: previous, to: sessionId, reason, version, ...(extra ?? {}) } })
@@ -1268,7 +1302,12 @@ export class LineScheduler {
                     const dest = this.store.line(t)
                     if (!dest) refuse('not_found', `Line ${t} not found.`)
                     // The user says more in an item 小哈 answered: its owner takes it on (QUICK_HOLD).
-                    if (actor.kind === 'user') for (const h of this.store.activeHoldsOn([dest.id])) if (h.reason === QUICK_HOLD) this.store.releaseHold(h.id, this.now())
+                    if (actor.kind === 'user') {
+                        for (const h of this.store.activeHoldsOn([dest.id])) if (h.reason === QUICK_HOLD) this.store.releaseHold(h.id, this.now())
+                        if (isActive(dest)) this.takeOverInTx(dest)
+                        // Words that wait for quota go with these: the user may have added an account.
+                        this.endQuotaWaitInTx(dest.id)
+                    }
                     queueIds.push(
                         this.enqueueInTx(tx, {
                             commandId,
@@ -1290,11 +1329,31 @@ export class LineScheduler {
         )
     }
 
+    /** quotaWait.ts: the words of this line that wait for quota may go now. */
+    private endQuotaWaitInTx(lineId: string): void {
+        const now = this.now(), waits = this.store.pendingFor(lineId).filter((q) => (quotaWaitOf(q.error) ?? 0) > now)
+        this.store.setQueueStatus(waits.map((q) => q.id), 'pending', now, { error: quotaMark(0) })
+    }
+
     private isMember(lineId: string, memberLineId: string): boolean {
         return this.store.members(lineId).some((m) => m.member_line_id === memberLineId)
     }
 
     /* =========================================================== dispatch */
+
+    /**
+     * Idle, or busy in name only: for falseBusyMs it says busy, with no round on it and no tool called. A CLI can keep saying
+     * busy after its turn is over. Words it
+     * gets are safe either way: a CLI that really works takes them after its turn.
+     */
+    private takesWords(lineId: string, sessionId: string): boolean {
+        const presence = this.presence(sessionId)
+        if (presence !== 'busy') return presence === 'idle'
+        if (this.store.activeRoundForSession(sessionId) || this.store.activeRoundForDest(lineId)) return false
+        const since = this.kernel.liveness.busySince?.(sessionId as SessionId) ?? null
+        const long = (from: number) => this.now() - from >= this.opts.falseBusyMs
+        return since !== null && long(since) && long(this.store.lastToolCall(lineId))
+    }
 
     /** Claim and send the next round for a destination line, if the gate is open. */
     async dispatch(lineId: string): Promise<void> {
@@ -1303,7 +1362,10 @@ export class LineScheduler {
         try {
             const line = this.store.line(lineId)
             if (!isActive(line) || !line.current_session_id) return
-            if (this.presence(line.current_session_id) !== 'idle') return
+            if (!this.takesWords(line.id, line.current_session_id)) return
+            // Only word of what the user closed, a moment ago: more may follow, and one notice says it all. tick comes back.
+            const waiting = this.store.pendingFor(lineId, 5)
+            if (waiting.length > 0 && waiting.every((q) => isCloseNotice(q) && this.now() - q.created_at < SETTLE_MS)) return
             if (await this.renewed(line)) return
             await this.write((tx) => {
                 const roundId = this.claimInTx(lineId)
@@ -1364,6 +1426,8 @@ export class LineScheduler {
         if (!binding || binding.session_id !== sessionId) return null
 
         const pending = this.store.pendingFor(lineId)
+        // Its account has no quota and no other one can take over: all that waits here would only be refused (quotaWait.ts).
+        if (pending.some((row) => (quotaWaitOf(row.error) ?? 0) > now)) return null
         const ready: QueueRow[] = []
         const pausedCache = new Map<string, boolean>()
         for (const row of pending) {
@@ -1433,6 +1497,7 @@ export class LineScheduler {
         let note = ''
         try { note = items.length ? this.kernel.roundNotes?.note(round.destination_line_id, round.id) ?? '' : '' } catch (error) { console.warn('[lines] round goes without its notes:', error) }
         try { note = [note, items.length ? sleepNote(this.kernel, round.destination_line_id, round.id) : ''].filter(Boolean).join('\n') } catch (error) { console.warn('[lines] round goes without what happened while it slept:', error) }
+        if (this.store.roundItems(round.id).some((q) => quotaWaitOf(q.error) !== null)) note = [AGAIN_NOTE, note].filter(Boolean).join('\n')
         const last = items.at(-1)
         if (note && last) last.text += `${last.text.includes(BACKGROUND_MARK) ? '\n' : BACKGROUND_MARK}${note}`
         return { roundId: round.id as never, attemptId, bindingVersion: round.binding_version, items }
@@ -1483,13 +1548,19 @@ export class LineScheduler {
                 lease_until: this.now() + this.opts.ackTimeoutMs,
             })
         })
-        // A Claude session that did not start through spawn here (account switch, resume, a hub restart) gets its identity
-        // and rules with this round, as its system prompt.
+        // A Claude session that did not start through spawn here (account switch, resume) gets its identity and rules with this
+        // round, as its system prompt. One that has them hears of changes at their time (startUpdates.ts).
         const agent = this.agentOf(round.destination_line_id)
-        const systemPrompt = agent === 'claude' && !this.prompted.has(round.session_id) ? await this.startSystemPrompt(round.destination_line_id) : ''
+        // The same when its plugins changed since: what it was told then no longer holds.
+        const key = this.pluginsOf(round.destination_line_id)?.key ?? ''
+        // Each scheduled run has a scope, so a round, of its own (openInTx): never words of the user in it.
+        const plugins = this.pluginsOf(round.destination_line_id, round.scope.startsWith('run:') ? 'schedule' : 'words')
+        const { systemPrompt, note, sent } = await this.updates.forRound({ sessionId: round.session_id, lineId: round.destination_line_id, roundId, agent, key, again: round.attempts > 0 })
+        const words = payload.items.at(-1)
+        if (note && words) words.text += `${words.text.includes(BACKGROUND_MARK) ? '\n' : BACKGROUND_MARK}${note}`
         try {
-            await this.executorFor(agent).inject(round.session_id as SessionId, payload, systemPrompt ? { systemPrompt } : undefined)
-            if (systemPrompt) this.prompted.add(round.session_id)
+            await this.executorFor(agent).inject(round.session_id as SessionId, payload, { ...(systemPrompt ? { systemPrompt } : {}), ...(plugins ? { plugins } : {}) })
+            sent()
         } catch {
             return // stays claimed or sent; tick resends after the lease
         }
@@ -1527,7 +1598,7 @@ export class LineScheduler {
      * ready from the CLI at turn end. roundId null = a turn without a round (the user typed):
      * only the session became idle.
      */
-    async onReady(e: { sessionId: string; roundId: string | null; bindingVersion: number; outcome: 'success' | 'failed' | 'aborted'; turnMessageId: string; executedTools?: boolean }): Promise<void> {
+    async onReady(e: { sessionId: string; roundId: string | null; bindingVersion: number; outcome: 'success' | 'failed' | 'aborted'; turnMessageId: string; executedTools?: boolean; /** Failed because no account has quota: when one has again (ms, null = not known). */ quota?: { resetsAt: number | null } }): Promise<void> {
         await this.write((tx) => {
             const line = this.store.lineBySession(e.sessionId)
             if (line) tx.add({ type: 'dispatch', lineId: line.id })
@@ -1553,11 +1624,11 @@ export class LineScheduler {
                 return
             }
             if (round.status !== 'claimed' && round.status !== 'sent' && round.status !== 'running') return
-            this.settleRoundInTx(tx, round, e.outcome, e.turnMessageId || null, e.executedTools)
+            this.settleRoundInTx(tx, round, e.outcome, e.turnMessageId || null, e.executedTools, e.quota)
         })
     }
 
-    private settleRoundInTx(tx: Tx, round: RoundRow, outcome: 'success' | 'failed' | 'aborted', turnMessageId: string | null, executedTools?: boolean): void {
+    private settleRoundInTx(tx: Tx, round: RoundRow, outcome: 'success' | 'failed' | 'aborted', turnMessageId: string | null, executedTools?: boolean, quota?: { resetsAt: number | null }): void {
         const now = this.now()
         const to = outcome === 'success' ? 'completed' : outcome === 'failed' ? 'failed' : 'aborted'
         if (!this.store.casRound(round.id, ['claimed', 'sent', 'running'], to, { outcome, finished_at: now, turn_message_id: turnMessageId, lease_until: null })) return
@@ -1580,11 +1651,17 @@ export class LineScheduler {
                 this.store.setQueueStatus(items.map((q) => q.id), 'uncertain', now, { error: 'aborted after it started' })
                 for (const q of items) this.noticeSenderInTx(tx, q, this.noticeText('uncertain', q.text, `Your message to line ${q.destination_line_id} was stopped after it started; its tools may have run. Check, then send it again if needed.`))
             }
+        } else if (outcome === 'failed' && quota) {
+            // Not done, and not lost: the same words are sent again when an account has quota (quotaWait.ts).
+            const until = quotaWaitUntil(quota.resetsAt, now)
+            this.store.setQueueStatus(items.map((q) => q.id), 'pending', now, { roundId: null, error: quotaMark(until) })
+            const when = quota.resetsAt === null ? '恢复时间不知道，每小时再试一次' : `${clockOf(until)} 恢复，到时自动接着做`
+            for (const q of items) this.noticeSenderInTx(tx, q, `你发给 line/${q.destination_line_id} 的话还没做成：它的账号额度用完了，也没有别的账号可换。${when}，不用重发。那句话是：${q.text.replace(/\s+/g, ' ').trim().slice(0, 120)}`)
         } else if (outcome === 'failed') {
             this.store.setQueueStatus(items.map((q) => q.id), 'failed', now, { error: 'turn failed' })
             for (const q of items) this.noticeSenderInTx(tx, q, this.noticeText('failed', q.text, `Your message to line ${q.destination_line_id} failed in its session.`))
         } else {
-            this.store.setQueueStatus(items.map((q) => q.id), 'completed', now)
+            this.store.setQueueStatus(items.map((q) => q.id), 'completed', now, items.some((q) => quotaWaitOf(q.error) !== null) ? { error: null } : {})
             for (const q of items) this.afterItemCompletedInTx(tx, q)
         }
         tx.add({ type: 'dispatch', lineId: round.destination_line_id })
@@ -1608,10 +1685,14 @@ export class LineScheduler {
      * [m:x] in its text. People read the sentence; drills and rules read the markers.
      */
     private noticeText(what: 'failed' | 'uncertain' | 'timeout', original: string, sentence: string): string {
-        const marks = [...original.matchAll(/\[m:([A-Za-z0-9_.-]+)\]/g)].map((m) => `[${what}:${m[1]}]`)
+        const marks = this.marksOf(what, original)
         // The quote drops the [m:x] markers: a notice is about a message, it is not that message again.
         const head = original.replace(/\[m:[A-Za-z0-9_.-]+\]/g, '').replace(/\s+/g, ' ').trim().slice(0, 120)
-        return `${marks.length ? `${marks.join(' ')} ` : ''}${sentence}${head ? ` Message: ${head}` : ''}`
+        return `${marks ? `${marks} ` : ''}${sentence}${head ? ` Message: ${head}` : ''}`
+    }
+
+    private marksOf(what: 'failed' | 'uncertain' | 'timeout', original: string): string {
+        return [...original.matchAll(/\[m:([A-Za-z0-9_.-]+)\]/g)].map((m) => `[${what}:${m[1]}]`).join(' ')
     }
 
     /** Tell the sender line something about its message. */
@@ -1661,6 +1742,20 @@ export class LineScheduler {
             employeeId: spec?.employee_id ?? null,
             dedupeKey: `delivery:${deliveryId}`,
             payload: { deliveryId, reportId, excerpt: text.slice(0, 280) },
+        } as never)
+    }
+
+    /** The hand-in of a scheduled run: which card it gets, if any, is in runReports.ts. */
+    private runToInboxInTx(line: LineRow, run: RunOf, deliveryId: string, input: DeliverInput): void {
+        const key = runCardKey(run, line.id, input.text, input.status ?? 'ok')
+        // It said 「要用户处理」 a moment ago and hands in once more: that still waits for the user.
+        if (!key || (!needsUser(input.text) && isCalling(this.db, run, line.id))) return
+        this.kernel.inbox.settle?.(key)
+        // A run in the main dialogue of an employee is over with its round, and its card would go with it: that one opens the report or the dialogue.
+        const opens = LINE_KIND_REGISTRY[line.kind].light ? (input.reportId ? null : line.parent_id) : line.id
+        this.kernel.inbox.put({
+            kind: 'delivery', title: run.name, lineId: opens as never, employeeId: this.store.spec(line.id)?.employee_id ?? this.ownerOf(line.id), dedupeKey: key,
+            payload: { deliveryId, reportId: input.reportId ?? null, excerpt: input.text.slice(0, 280) },
         } as never)
     }
 
@@ -1747,7 +1842,10 @@ export class LineScheduler {
         tx.hook('delivery.write')
         this.kernel.outbox.enqueue('memory.ingest', { sourceRef: `delivery:${id}`, lineId: null })
         const older = this.store.spec(target.id)?.final_delivery_id
-        if (!toLine) {
+        const run = target.upstream === 'schedule' ? runOf(this.db, target.id) : null
+        // Without an employee above it a run always handed in to the user.
+        if (run && !(asBefore(run) && !toLine)) this.runToInboxInTx(target, run, id, input)
+        else if (!toLine) {
             // One card for one item: the newest hand-in.
             if (older) this.kernel.inbox.settle?.(`delivery:${older}`)
             this.toInboxInTx(target, id, input.text, input.reportId ?? null)
@@ -1857,6 +1955,24 @@ export class LineScheduler {
         this.toInboxInTx(item, id, text, reportId)
         this.store.setSpecField(item.id, 'final_delivery_id', id)
         if (item.status !== 'delivered') this.transitionInTx(item, 'deliver')
+        // Settled: the question and its answer would wait for a session nobody starts.
+        this.store.setQueueStatus(this.store.pendingFor(item.id).map((q) => q.id), 'canceled', now, { error: QUICK_ANSWERED })
+    }
+
+    /**
+     * An employee goes on with an item 小哈 answered. It never had a session, so there is no handoff: the question and the answer
+     * come as they were, in front of the new words, in one round. New rows: a settled one never waits again (QUEUE_STATE_MACHINE).
+     */
+    private takeOverInTx(line: LineRow): void {
+        const now = this.now(), old = this.db.query<QueueRow, [string, string]>('SELECT * FROM line_queue WHERE destination_line_id = ? AND error = ? ORDER BY created_at, rowid').all(line.id, QUICK_ANSWERED)
+        if (!old.length) return
+        for (const q of old) {
+            const id = randomUUID()
+            // Not through enqueueInTx: the user did not say it again, so memory must not read it again.
+            this.store.insertQueue({ ...q, id, command_id: this.systemCommand('post', `asked:${q.id}`), status: 'pending', round_id: null, created_at: now, updated_at: now, completed_at: null, error: null })
+            this.ev({ type: 'enqueued', lineId: line.id as never, data: { queueId: id, kind: q.kind, from: q.sender_line_id } })
+        }
+        this.store.setQueueStatus(old.map((q) => q.id), 'canceled', now, { error: 'the item was taken over' })
     }
 
     /* ============================================================= update */
@@ -1920,6 +2036,7 @@ export class LineScheduler {
                 const holds = input.holdId ? [this.store.hold(input.holdId)].filter((h) => h && h.released_at === null && h.line_id === target.id) : this.store.activeHoldsOn([target.id])
                 if (holds.length === 0) return { released: false, deadlineShiftMs: 0 }
                 for (const h of holds) this.store.releaseHold(h!.id, now)
+                if (holds.some((h) => h!.reason === QUICK_HOLD)) this.takeOverInTx(target)
                 const shift = this.shiftDeadlinesInTx(target.id, now)
                 this.startDeferredSpawnsInTx(tx, target.id, now, actor.kind === 'user' && !!input.handedByUser)
                 for (const h of holds) this.ev({ type: 'line_resumed', lineId: target.id as never, data: { holdId: h!.id, deadlineShiftMs: shift } })
@@ -1933,10 +2050,15 @@ export class LineScheduler {
                 if (!this.canControl(actor, callerLine, target)) refuse('forbidden', 'You cannot close this line.')
                 if (!isActive(target)) return { closed: false }
                 const children = this.store.activeChildren(target.id).filter((c) => !LINE_KIND_REGISTRY[c.kind].light)
+                if (input.action === 'close' && this.userSpeaks(actor, callerLine, target)) return { closed: false, userSpeaks: true }
                 if (callerLine?.id === target.id && children.length > 0 && !input.force) {
                     refuse('invalid_transition', 'The line still has open child lines.', 'Close them first, or pass force to close them too.')
                 }
-                this.closeInTx(tx, target, input.action === 'fail' ? 'failed' : 'closed', input.reason ?? input.action)
+                // Its opener hears of it from here. Not when an employee is removed: leave.ts tells who asked it something.
+                const opener = actor.kind === 'user' && input.reason !== 'employee removed' ? this.openerOf(target) : null
+                const below = opener ? this.store.subtree(target.id).filter((l) => l.id !== target.id && isActive(l) && !LINE_KIND_REGISTRY[l.kind].light).length : 0
+                const ran = this.closeInTx(tx, target, input.action === 'fail' ? 'failed' : 'closed', input.reason ?? input.action, opener?.id)
+                if (opener) this.tellClosedInTx(tx, opener, target, below, ran)
                 return { closed: true }
             }
             case 'reopen': {
@@ -1946,13 +2068,21 @@ export class LineScheduler {
                 if (actor.kind !== 'user') refuse('forbidden', 'Only the user reopens a closed line.')
                 if (target.status !== 'closed' && target.status !== 'failed') return { reopened: false }
                 const to = resolveLineTransition(target.kind, target.status, 'reopen')
-                if (!to) refuse('invalid_transition', `A ${target.kind} line in ${target.status} cannot be reopened.`)
-                const parent = target.parent_id ? this.store.line(target.parent_id) : null
-                if (target.parent_id && !isActive(parent)) refuse('invalid_transition', 'Its parent line is closed.', 'Open a new item.')
+                if (!to) refuse('invalid_transition', `A ${target.kind} line in ${target.status} cannot be reopened.`, target.status === 'failed' ? '它是没做成停下的，开不回来，新开一件' : '这种事项开不回来，新开一件')
+                const above = target.parent_id ? this.store.line(target.parent_id) : null, main = target.parent_id && !isActive(above) ? this.mainOf(target.id) : null
+                if (target.parent_id && !isActive(above) && !main) refuse('invalid_transition', 'Its parent line is closed, and its employee has no main line.', '接这件事的员工已经不在了，新开一件交给别人')
                 if (!this.store.casReopen(target.id, target.status_version, to, now)) refuse('conflict', `Line ${target.id} changed while you acted.`, 'Read it again and retry.')
+                // What it was a part of is over, and stays over. It goes on as a thing of its own under its employee: under the closed line no
+                // list would show it, and patrol.orphan_line would close it again within minutes. The user asked for it, so it hands in to the user.
+                if (main) this.hangUnderInTx(target, main, now)
+                // Nor is a run the business of its schedule any more: it hands in to the user, a newer run does not take its card, and no
+                // patrol for finished runs closes it (stale_run_line).
+                if (main || target.kind === 'run') this.db.query("UPDATE work_lines SET upstream = 'user' WHERE id = ?").run(target.id)
+                const parent = main ?? above
                 for (const f of ['final_delivery_id', 'timeout_notified_at', 'revive_lease_until'] as const) this.store.setSpecField(target.id, f, null)
                 if ((this.store.spec(target.id)?.deadline_at ?? Infinity) <= now) this.store.setSpecField(target.id, 'deadline_at', null)
                 if (parent) this.store.addMember(randomUUID(), parent.id, target.id, 'worker', now)
+                this.untellClosedInTx(target)
                 this.ev({ type: 'line_status', lineId: target.id as never, data: { from: target.status, to, transition: 'reopen' } })
                 return { reopened: true }
             }
@@ -1963,6 +2093,8 @@ export class LineScheduler {
                 const finalId = this.store.spec(target.id)?.final_delivery_id
                 if (input.deliveryId && finalId && input.deliveryId !== finalId) refuse('conflict', 'A newer delivery replaced this one.', `Decide on delivery ${finalId}.`)
                 if (finalId) this.store.setDeliveryAcceptance(finalId, input.action === 'accept' ? 'accepted' : 'rejected', now)
+                // Taken, and it stays open for his words. After a day of nothing it is put away like any other (patrol.archive_idle_clone).
+                if (input.action === 'accept' && this.userSpeaks(actor, callerLine, target)) return { status: target.status, userSpeaks: true }
                 this.transitionInTx(target, input.action)
                 if (input.action === 'accept') {
                     // S10: accept closes like any close — its active sub-lines close with it (closeInTx), then the
@@ -2010,6 +2142,7 @@ export class LineScheduler {
                     const { account: _a, ...own } = PlacementSchema.parse(JSON.parse(this.store.spec(target.id)?.placement || '{}'))
                     this.db.query('UPDATE line_specs SET placement = ? WHERE line_id = ?').run(JSON.stringify({ ...own, ...(f.account ? { account: f.account } : {}) }), target.id)
                 }
+                if (Object.values(f).some((v) => v !== undefined)) this.ev({ type: 'line_edited', lineId: null, data: { lineId: target.id } })
                 return { status: target.status }
             }
             case 'block':
@@ -2018,6 +2151,19 @@ export class LineScheduler {
                 return { status: this.transitionInTx(target, input.action) }
             }
         }
+    }
+
+    /** The open main line of the employee who owns this line. */
+    private mainOf(lineId: string): LineRow | null {
+        const owner = this.ownerOf(lineId), id = owner ? this.store.slotLine(this.kernel.namespace, owner, 'main') : null, main = id ? this.store.line(id) : null
+        return isActive(main) ? main : null
+    }
+
+    /** Moves a line with all that is under it: parent, root and depth. */
+    private hangUnderInTx(line: LineRow, parent: LineRow, now: number): void {
+        const shift = parent.depth + 1 - line.depth
+        for (const l of this.store.subtree(line.id)) this.db.query('UPDATE work_lines SET root_id = ?, depth = depth + ?, updated_at = ? WHERE id = ?').run(parent.root_id, shift, now, l.id)
+        this.db.query('UPDATE work_lines SET parent_id = ? WHERE id = ?').run(parent.id, line.id)
     }
 
     /** Lines that opened under a pause (or lost their spawn while paused) start their session now. */
@@ -2053,16 +2199,17 @@ export class LineScheduler {
      * An item that already has (or had, or is starting) a session goes by a handoff: its active round is settled by
      * the one rule (T7), the old session is let go and archived, a starting spawn is abandoned, and a new session
      * is asked for under the new placement (pause, freeze and autospawn gates apply); it gets the handoff text.
+     * What an employee sent out for its own work (upstream line, or a run of a schedule) stays where its result is waited for: only who does it changes.
      * keepHolds: only the owner changes, a held item stays held (its employee was removed; nobody said 「start」).
      */
-    async assignItem(actor: Actor, input: { requestId: string; lineId: string; employeeId: string; mainLineId: string | null; keepHolds?: boolean }): Promise<Record<string, unknown> & { replayed?: boolean }> {
+    async assignItem(actor: Actor, input: { requestId: string; lineId: string; employeeId: string; mainLineId: string | null; keepHolds?: boolean; /** The words of the employee who hands it over: why, what is decided, what is open. */ note?: string }): Promise<Record<string, unknown> & { replayed?: boolean }> {
         const seen = await this.leftRoundEvidence(input.lineId, '')
         return this.write((tx) =>
             this.command(tx, actor, 'update', input.requestId, { action: 'assign', lineId: input.lineId, employeeId: input.employeeId }, () => {
                 const line = this.store.line(input.lineId)
                 if (!isActive(line)) refuse('not_found', `Line ${input.lineId} is not active.`)
-                if (actor.kind === 'line' && !this.canControl(actor, this.callerLine(actor), line)) refuse('forbidden', 'You cannot change this line.')
-                const spec = this.store.spec(line.id)!
+                const spec = this.store.spec(line.id)!, from = spec.employee_id
+                if (actor.kind === 'line') this.mayHandOver(actor, line, input)
                 const handoff = spec.employee_id !== input.employeeId && (line.current_session_id !== null || !!this.store.activeSpawn(line.id))
                 const now = this.now()
                 const tree = this.store.subtree(line.id)
@@ -2070,6 +2217,7 @@ export class LineScheduler {
                 this.db.query(`UPDATE line_specs SET employee_id = ? WHERE line_id IN (${marks})`).run(input.employeeId, ...tree.map((l) => l.id))
                 const parent = line.parent_id ? this.store.line(line.parent_id) : null
                 const main = input.mainLineId ? this.store.line(input.mainLineId) : null
+                const waited = !input.keepHolds && !!parent && isActive(parent) && line.upstream !== 'user'
                 if (main && main.id !== line.id && (!parent || parent.kind === 'main' || parent.kind === 'key') && parent?.id !== main.id) {
                     const oldInherited = parent ? this.parentPlacement(parent.id) : {}
                     const own = JSON.parse(spec.placement || '{}') as Record<string, unknown>
@@ -2077,16 +2225,18 @@ export class LineScheduler {
                     const defaults = PlacementSchema.parse({}) as Record<string, unknown>
                     const kept = Object.fromEntries(Object.entries(own).filter(([k, v]) => (oldInherited as Record<string, unknown>)[k] !== v && defaults[k] !== v))
                     const placement = JSON.stringify(PlacementSchema.parse({ ...this.parentPlacement(main.id), ...kept }))
-                    const shift = main.depth + 1 - line.depth
-                    for (const l of tree) {
-                        this.db.query('UPDATE work_lines SET root_id = ?, depth = depth + ?, updated_at = ? WHERE id = ?').run(main.root_id, shift, now, l.id)
-                        if (this.store.spec(l.id)?.placement === spec.placement) this.db.query('UPDATE line_specs SET placement = ? WHERE line_id = ?').run(placement, l.id)
-                    }
-                    this.db.query('UPDATE work_lines SET parent_id = ? WHERE id = ?').run(main.id, line.id)
+                    for (const l of tree) if (this.store.spec(l.id)?.placement === spec.placement) this.db.query('UPDATE line_specs SET placement = ? WHERE line_id = ?').run(placement, l.id)
+                    if (!waited) this.hangUnderInTx(line, main, now)
                 }
                 // The new owner's folder must be allowed (refused before anything changes: same transaction).
                 if (LINE_KIND_REGISTRY[line.kind].holdsSession) this.assertWorkdirAllowed(line.id)
-                if (handoff) this.handOverInTx(tx, line.id, seen)
+                if (handoff) this.handOverInTx(tx, line.id, seen, actor.kind === 'line')
+                if (from !== input.employeeId) {
+                    // Its open cards show who has it now.
+                    const cards = this.db.query<{ id: string }, [string, string, string]>(`UPDATE inbox_items SET employee_id = ? WHERE namespace = ? AND status IN ('open','seen') AND line_id IN (SELECT value FROM json_each(?)) RETURNING id`).all(input.employeeId, line.namespace, JSON.stringify(tree.map((l) => l.id)))
+                    for (const c of cards) tellInbox(this.kernel.events, c.id)
+                    if (from && !input.keepHolds && this.store.maxBindingVersion(line.id) > 0) this.tellNewOwnerInTx(tx, this.store.line(line.id)!, from, input.employeeId, input.note, actor.kind === 'line')
+                }
                 // The user hands it over now: its draft hold goes in this same transaction (not while frozen). The same for one 小哈 has.
                 if (!input.keepHolds && (!this.instanceFrozen() || this.frozenExempt(line.id))) {
                     for (const h of this.db
@@ -2108,9 +2258,46 @@ export class LineScheduler {
         )
     }
 
+    /** An employee hands over only the item it is in, only once unless the user named who gets it, and only to somebody who can take it. */
+    private mayHandOver(actor: Actor, line: LineRow, input: { employeeId: string; mainLineId: string | null; note?: string }): void {
+        const caller = this.callerLine(actor), parent = line.parent_id ? this.store.line(line.parent_id) : null
+        if (caller?.id !== line.id) refuse('forbidden', 'You can only hand over the item you are in.', 'If you work for that item, hand in with line_deliver and say whose it is. Its owner hands it over.')
+        if (line.kind === 'main' || line.kind === 'key') refuse('invalid_transition', 'This is your own dialogue. It stays with you.', 'Give your colleague the piece of work: line_open kind=ask.')
+        if (line.upstream !== 'user' || !['clone', 'task'].includes(line.kind) || (parent && parent.kind !== 'main')) refuse('invalid_transition', 'Only an item of the user can be handed over. The result of this one is waited for.', 'Hand in what you have with line_deliver and say whose it is.')
+        if (this.store.spec(line.id)?.employee_id === input.employeeId) refuse('invalid_input', 'It is yours already.', 'Go on with it, or name another employee.')
+        if (!input.note?.trim()) refuse('invalid_input', 'note is needed.', 'Say why it is theirs, what the user decided, and what is open. The user reads it.')
+        if (handedAt(this.db, line.id) !== null && !userNamed(this.db, line.id, input.employeeId)) refuse('conflict', 'This item changed hands before. Now the user says who has it.', 'Ask with ask_user who shall have it: one option for each employee, with the name. When the user picked one, call hand_over again for that one. Until then it is yours.')
+        if (this.db.query("SELECT 1 FROM employee_roles WHERE namespace = ? AND employee_id = ? AND position = 'overseer'").get(line.namespace, input.employeeId)) refuse('invalid_input', '小哈 takes no items.', 'Pick another employee, or keep it.')
+        const main = input.mainLineId ? this.store.line(input.mainLineId) : null
+        if (!isActive(main) || this.isPaused(main.id)) refuse('conflict', 'That employee is not there or is paused.', 'Pick another employee, or tell the user.')
+    }
+
+    /**
+     * The first words the new owner gets, so that it starts at once and tells the user. The page shows them as the place where the
+     * item changed hands. In the queue like any other words, so they wait out a pause and a machine that is away.
+     */
+    private tellNewOwnerInTx(tx: Tx, line: LineRow, from: string, to: string, note: string | undefined, byEmployee: boolean): void {
+        const own = this.db.query<{ n: number }, [string, string]>(`SELECT COUNT(*) AS n FROM work_lines w JOIN line_specs s ON s.line_id = w.id JOIN line_specs o ON o.line_id = s.assignee_line_id WHERE w.parent_id = ? AND w.kind = 'ask' AND w.status IN ('opening','running','blocked') AND o.employee_id = ?`).get(line.id, to)!.n
+        const hadIt = handedAt(this.db, line.id, to) !== null
+        this.enqueueInTx(tx, {
+            commandId: this.systemCommand('post', `handed:${line.id}:${randomUUID()}`), work: line, destination: line, control: line, sender: null, kind: 'notice', thread: null, scope: `private:${line.id}`, replyTarget: null,
+            text: [`${HANDED_MARK} employee/${from} -> employee/${to} by=${byEmployee ? 'employee' : 'user'}`,
+                // A line across the words would end them early for the page.
+                (note ?? '').replace(/^\s*-{3,}\s*$/gm, '').trim(), '---',
+                hadIt ? '用户把这件事换回给你，你接着做，直接和用户说。先看交接，里面有你不在时发生的事；用 get 看这条线，里面有用户定过的事和报告。别人可能做到一半，先核对再接着做。'
+                    : '这件事现在归你，原来的员工退出了，以后你直接和用户说。先看交接；用 get 看这条线，里面有用户定过的事和报告。上一位可能做到一半，先核对再接着做。',
+                ...(line.upstream === 'user' ? [] : ['这件事的结果有人在等，做完用 line_deliver 交付。']),
+                ...(own ? [`还没答复的 ask 里有 ${own} 条问的是你自己：答案会送到这里，不用再问。`] : []),
+                '这一轮先告诉用户：你接手了，下一步做什么。'].filter(Boolean).join('\n'),
+        })
+    }
+
     /** T9: an item that had a session moves to another employee: settle, let the old session go, ask for a new one. */
-    private handOverInTx(tx: Tx, lineId: string, seen: { round: RoundRow; state: RoundLedgerState | null } | null): void {
+    private handOverInTx(tx: Tx, lineId: string, seen: { round: RoundRow; state: RoundLedgerState | null } | null, ownWish = false): void {
         const now = this.now()
+        // The employee asked for this in its own round: that round did what it had to, it was not broken off.
+        const own = ownWish ? this.store.activeRoundForDest(lineId) : null
+        if (own) this.settleRoundInTx(tx, own, 'success', null)
         this.settleLeftInTx(tx, lineId, '', seen, 'the item was handed to another employee')
         const line = this.store.line(lineId)!
         const old = line.current_session_id
@@ -2118,7 +2305,8 @@ export class LineScheduler {
             this.store.unbind(lineId, now)
             this.db.query('UPDATE work_lines SET current_session_id = NULL, updated_at = ? WHERE id = ? AND current_session_id = ?').run(now, lineId, old)
             this.ev({ type: 'line_status', lineId: lineId as never, data: { from: line.status, to: line.status, transition: 'session_gone', reason: 'reassigned', sessionId: old } })
-            tx.outbox({ topic: 'lines.archive', payload: { topic: 'lines.archive', agent: this.agentOf(lineId), sessionId: old } })
+            // Its own wish: the answer of the tool still has to reach it. A process that ends now would be cut off in its words.
+            tx.outbox({ topic: 'lines.archive', payload: { topic: 'lines.archive', agent: this.agentOf(lineId), sessionId: old } }, ownWish ? LAST_WORDS_MS : 0)
         }
         const op = this.store.activeSpawn(lineId)
         if (op && this.store.casSpawn(op.id, ['requested', 'started'], 'abandoned', now, { error: 'the item was handed to another employee' })) {
@@ -2172,8 +2360,18 @@ export class LineScheduler {
 
     /* ============================================================== close */
 
+    /**
+     * The user said something here, or in a thing under it, that has no answer yet. Only they end it then: a colleague
+     * must not close a thing over words nobody has read. A line that ends itself has read the words of its own round.
+     */
+    private userSpeaks(actor: Actor, caller: LineRow | null, line: LineRow): boolean {
+        if (actor.kind === 'user') return false
+        return this.store.subtree(line.id).filter(isActive).some((l) => this.store.userWords([l.id], l.id === caller?.id ? ['pending'] : ['pending', 'enqueued', 'running']).some((q) => q.error !== STOPPED))
+    }
+
     /** Close a line and every active descendant (downstream closes with upstream). */
-    private closeInTx(tx: Tx, line: LineRow, to: 'closed' | 'failed', reason: string): void {
+    /** told: the line that hears of it in one notice of its own. Back: its messages that were being worked on. */
+    private closeInTx(tx: Tx, line: LineRow, to: 'closed' | 'failed', reason: string, told?: string): QueueRow[] {
         const subtree = this.store.subtree(line.id).filter(isActive)
         // Close children first so no child outlives its parent even on a CAS conflict.
         for (const l of [...subtree].reverse()) {
@@ -2185,13 +2383,58 @@ export class LineScheduler {
                 this.ev({ type: 'line_status', lineId: fresh.id as never, data: { from: fresh.status, to: next, transition: t } })
             }
         }
-        this.closeSideEffectsInTx(tx, subtree.map((l) => this.store.line(l.id)!), reason)
+        return this.closeSideEffectsInTx(tx, subtree.map((l) => this.store.line(l.id)!), reason, told)
+    }
+
+    /** Who opened a thing the user closes: a line that is still open. Not the user themselves, nor one that closed with it. */
+    private openerOf(line: LineRow): LineRow | null {
+        if (line.upstream !== 'line' || !line.parent_id || !['clone', 'task', 'subtask', 'ask'].includes(line.kind)) return null
+        const opener = this.store.line(line.parent_id)
+        return isActive(opener) && LINE_KIND_REGISTRY[opener.kind].holdsSession ? opener : null
+    }
+
+    /** One notice for all the user closes in a row (closeNotice.ts). An opener that sleeps wakes for it, as for any notice; a closed one never gets it. */
+    private tellClosedInTx(tx: Tx, opener: LineRow, line: LineRow, below: number, ran: QueueRow[]): void {
+        const spec = this.store.spec(line.id), marks = ran.map((q) => this.marksOf('uncertain', q.text)).filter(Boolean).join(' ')
+        const closed = { lineId: line.id, title: spec?.title || spec?.brief || '', below, ran: ran.length > 0 }
+        const open = this.store.pendingFor(opener.id).find(isCloseNotice)
+        if (open) {
+            this.db.query(`UPDATE line_queue SET text = ?, updated_at = ? WHERE id = ? AND status = 'pending'`).run(`[Matemind] ${withClosed(open.text, closed, marks)}`, this.now(), open.id)
+            return
+        }
+        this.enqueueInTx(tx, {
+            commandId: this.systemCommand('post', `closed:${line.id}:${line.status_version}:${this.now()}`),
+            work: opener, destination: opener, control: opener, sender: null, kind: 'notice',
+            text: withClosed(null, closed, marks), thread: line.id, scope: `private:${opener.id}`, replyTarget: null, senderLabel: 'Matemind',
+        })
+    }
+
+    /** Closed and brought back before the notice went out. */
+    private untellClosedInTx(line: LineRow): void {
+        const open = line.parent_id ? this.store.pendingFor(line.parent_id).find(isCloseNotice) : undefined
+        if (!open || !open.text.includes(line.id)) return
+        const text = withoutClosed(open.text, line.id)
+        if (text) this.db.query(`UPDATE line_queue SET text = ?, updated_at = ? WHERE id = ? AND status = 'pending'`).run(`[Matemind] ${text}`, this.now(), open.id)
+        else this.store.setQueueStatus([open.id], 'canceled', this.now(), { error: 'brought back' })
+    }
+
+    /** Who does this, for a notice to `reader`. */
+    private closer(reader: string | null): string {
+        if (this.eventActor === 'user') return '用户'
+        const id = this.eventActor.startsWith('line:') ? this.eventActor.slice(5) : null
+        if (!id) return '系统'
+        if (id === reader) return '你'
+        const spec = this.store.spec(id)
+        return `${spec?.title ? `「${titleOf(spec.title)}」` : '同事'}（${spec?.employee_id ? `employee/${spec.employee_id}, ` : ''}line/${id}）`
     }
 
     /** After lines reached a terminal state: release slots and bindings, cancel queue rows, stop sessions. */
-    private closeSideEffectsInTx(tx: Tx, lines: LineRow[], reason: string): void {
-        const now = this.now()
+    private closeSideEffectsInTx(tx: Tx, lines: LineRow[], reason: string, told?: string): QueueRow[] {
+        const now = this.now(), ranOfTold: QueueRow[] = []
         const ids = lines.map((l) => l.id)
+        // Its hand-ins and alerts go with it. A patrol that
+        // tidies up a finished run keeps the alert about that run: nobody may have seen it yet.
+        this.kernel.inbox.settleLines?.(ids, { keepRuns: this.eventActor !== 'user' && !this.eventActor.startsWith('line:') })
         for (const l of lines) {
             this.store.releaseSlot(l.id)
             // An item 小哈 answered is over: its wait goes with it (two closed items kept theirs).
@@ -2207,7 +2450,10 @@ export class LineScheduler {
                 const ran = items.filter((q) => q.status === 'running')
                 this.store.setQueueStatus(items.filter((q) => q.status !== 'running').map((q) => q.id), 'canceled', now, { error: reason })
                 this.store.setQueueStatus(ran.map((q) => q.id), 'uncertain', now, { error: `${reason} (it was running)` })
-                for (const q of ran) this.noticeSenderInTx(tx, q, this.noticeText('uncertain', q.text, `Line ${l.id} was closed while your message was running; its tools may have run.`))
+                for (const q of ran) {
+                    if (told && q.sender_line_id === told) ranOfTold.push(q)
+                    else this.noticeSenderInTx(tx, q, this.noticeText('uncertain', q.text, `${this.closer(q.sender_line_id)}关了《${titleOf(this.store.spec(l.id)?.title)}》（line/${l.id}）。你发去的这条当时正在做，可能做了一半。`))
+                }
                 tx.outbox({ topic: 'lines.abort', payload: { topic: 'lines.abort', agent: this.agentOf(l.id), sessionId: round.session_id, roundId: round.id, bindingVersion: round.binding_version } })
             }
             if (l.current_session_id && LINE_KIND_REGISTRY[l.kind].holdsSession) {
@@ -2224,6 +2470,7 @@ export class LineScheduler {
         const cancel = open.filter((q) => ids.includes(q.control_line_id) || ids.includes(q.destination_line_id))
         const pendingOnly = cancel.filter((q) => q.status === 'pending')
         this.store.setQueueStatus(pendingOnly.map((q) => q.id), 'canceled', now, { error: reason })
+        return ranOfTold
     }
 
     /* ====================================================== session events */
@@ -2402,8 +2649,16 @@ export class LineScheduler {
                 let stopped = 0
                 for (const l of this.store.subtree(line.id)) {
                     const r = this.store.activeRoundForDest(l.id)
-                    if (!r) continue
-                    this.db.query('UPDATE line_queue SET error = ? WHERE round_id = ?').run(STOPPED, r.id)
+                    if (!r) {
+                        // Its session is still starting: there is no round to break off, and the work would begin a moment after the stop.
+                        // Only then: words that wait behind work that was done before are not what the user stops.
+                        const first = this.db.query('SELECT 1 FROM line_rounds WHERE destination_line_id = ? LIMIT 1').get(l.id) ? [] : this.store.pendingFor(l.id)
+                        this.store.setQueueStatus(first.map((q) => q.id), 'canceled', this.now(), { error: STOPPED })
+                        if (first.length) stopped++
+                        continue
+                    }
+                    // updated_at = the first time the user said it; pressing again does not start the wait anew (stopping).
+                    this.db.query('UPDATE line_queue SET error = ?1, updated_at = ?2 WHERE round_id = ?3 AND error IS NOT ?1').run(STOPPED, this.now(), r.id)
                     stopped++
                     // Never sent: nothing can have run, it ends here. Sent or running: the CLI is told to stop; its ready
                     // (or any other path that settles the round) ends it as canceled, never sent again (endStoppedInTx).
@@ -2416,16 +2671,141 @@ export class LineScheduler {
         )
     }
 
-    /** Sessions that got the start system prompt from this hub process (spawn, or their first round). */
-    private readonly prompted = new Set<string>()
+    /** The user said stop and the round is still open: since when, and whether that is too long to be on its way (放开它 is offered). */
+    stopping(lineId: string): { since: number; stuck: boolean } | null {
+        const round = this.store.activeRoundForDest(lineId)
+        if (!round || !this.isStopped(round.id)) return null
+        const since = Math.min(...this.store.roundItems(round.id).map((q) => q.updated_at))
+        if (this.now() - since < STOP_SLOW_MS) changesOf(this.db).until(since + STOP_SLOW_MS)
+        return { since, stuck: this.now() - since >= STOP_SLOW_MS }
+    }
 
-    /** Identity and rules of a line's session (identity context), with the instance note first when there are no public links. */
-    private async startSystemPrompt(lineId: string): Promise<string> {
+    /**
+     * 放开它: the session of this line hangs, and a stop does not reach it. It is let go and its process ended; the line
+     * takes its conversation up again in a new one.
+     * What it hung on is settled by the one rule of a left round: broken off when the user had stopped
+     * it; back in the queue only when its ledger says it was received and no step of it started; else uncertain, and the
+     * sender and the user hear that part of it may be done. The new session starts only after the old process is gone
+     * (two processes in one folder), and a second let-go of the same line starts a fresh conversation with the handover
+     * only: the old one may be what it hangs on.
+     */
+    async release(actor: Actor, input: { requestId: string; lineId: string }): Promise<{ released: boolean; replayed?: boolean; waiting?: true }> {
+        // The ledger is asked outside the transaction; its answer counts only if the round did not move since.
+        const before = this.store.line(input.lineId)?.current_session_id
+        const seen = before ? this.store.activeRoundForSession(before) : null
+        const seenState = seen && !this.isStopped(seen.id) && seen.last_attempt_id !== null ? await this.askLedger(seen) : null
+        let old: string | null = null, fresh = false
+        const res = await this.write((tx) =>
+            this.command(tx, actor, 'update', input.requestId, { action: 'release', lineId: input.lineId }, () => {
+                const line = this.store.line(input.lineId), now = this.now()
+                if (!isActive(line)) refuse('not_found', `Line ${input.lineId} is not active.`)
+                old = line.current_session_id
+                if (!old) return { released: line.status === 'opening' && this.beginInTx(tx, line, input.requestId) } // else it is already on its way back
+                const round = this.store.activeRoundForSession(old), stopped = !!round && this.isStopped(round.id)
+                const at = round ? this.db.query<{ data: string }, [string, number]>("SELECT data FROM line_events WHERE line_id = ? AND type = 'tool_call' AND at >= ? ORDER BY id DESC LIMIT 1").get(line.id, round.created_at) : null
+                if (round && stopped) this.endStoppedInTx(tx, round.id)
+                else if (round) {
+                    const state = seen && seen.id === round.id && !this.roundMoved(seen, round) ? seenState : null
+                    this.settleLeftRoundInTx(tx, round, state, { ranNothing: !at, why: 'its session hung and the user let it go' })
+                }
+                const outcome = round ? this.store.round(round.id)?.status ?? null : null
+                fresh = this.db.query<{ n: number }, [string]>("SELECT count(*) AS n FROM line_events WHERE line_id = ? AND type = 'line_status' AND json_extract(data, '$.reason') = 'released'").get(line.id)!.n > 0
+                this.store.unbind(line.id, now)
+                this.store.setCurrentSession(line.id, null, now)
+                // Nothing starts again before the old process is gone (below); the hold ends then, or by itself after a while.
+                this.store.setSpecField(line.id, 'revive_lease_until', now + RELEASE_HOLD_MS)
+                this.ev({ type: 'line_status', lineId: line.id as never, data: { from: line.status, to: line.status, transition: 'session_gone', reason: 'released', sessionId: old } })
+                const unsure = outcome === 'uncertain'
+                // Beside words that wait, or when part of it may be done: after a stop nothing starts by itself.
+                if (round && (unsure || this.store.pendingFor(line.id, 1).length)) {
+                    const d = at ? (JSON.parse(at.data) as { tool?: string; command?: string }) : null
+                    // In Chinese: the user sees it in the dialogue too.
+                    const where = d?.tool ? `最后开始的一步是 ${d.tool}${d.command ? `：${d.command.slice(0, 300)}` : ''}。不要原样再跑这一步，换个办法。` : ''
+                    const then = stopped ? '那一轮用户已经叫停，不要接着做。'
+                        : unsure ? '那一轮可能已经做过一部分，所以没有重新发给你。先查清哪些已经做了，告诉用户，没做的等用户确认再做。'
+                        : '那一轮的消息又放回来了：它还没开始做，接着做就行。'
+                    const text = `你上一轮卡住了，用户把你放开，重新打开了。${then}${where}`
+                    this.enqueueInTx(tx, { commandId: this.systemCommand('post', `released:${input.requestId}`), work: line, destination: line, control: line, sender: null, kind: 'notice', text, thread: null, scope: `private:${line.id}`, replyTarget: null, senderLabel: 'Matemind' })
+                }
+                return { released: true }
+            }),
+        )
+        this.kernel.inbox.settle?.(`rule:${STUCK_GROUP}:line:${input.lineId}`)
+        if (!old) {
+            // No session to end: its words wait and nothing took them. The user pressed for it, so a failed try before does not hold it back.
+            const line = this.store.line(input.lineId)
+            if (!res.replayed && line && !line.current_session_id && this.store.pendingFor(line.id, 1).length) await this.revive(line, { byUser: true })
+            return res
+        }
+        if (res.replayed || !res.released) return res
+        const agent = this.agentOf(input.lineId)
+        try {
+            await this.executorFor(agent).archive(old as SessionId)
+        } catch {
+            // Not confirmed gone: the outbox tries again, and the hold keeps a second process out until it ends by itself.
+            await this.write((tx) => { tx.outbox({ topic: 'lines.archive', payload: { topic: 'lines.archive', agent, sessionId: old! } }) })
+            return { ...res, waiting: true }
+        }
+        const line = this.store.line(input.lineId)
+        if (!line || line.current_session_id) return res
+        this.store.setSpecField(line.id, 'revive_lease_until', null)
+        if (this.store.pendingFor(line.id, 1).length) await this.revive(line, { rebind: fresh })
+        return res
+    }
+
+    /**
+     * The user pushes a thing that was handed out and nobody began.
+     * One that came from the old system has no first words: then it gets what it is about.
+     */
+    private beginInTx(tx: Tx, line: LineRow, requestId: string): boolean {
+        if (!LINE_KIND_REGISTRY[line.kind].holdsSession) return false
+        const now = this.now(), spec = this.store.spec(line.id)
+        // 小哈 did not answer it: its owner takes it on.
+        for (const h of this.store.activeHoldsOn([line.id])) if (h.reason === QUICK_HOLD) this.store.releaseHold(h.id, now)
+        if (this.isPaused(line.id, now)) return false
+        const text = [spec?.brief, spec?.goal, spec?.title].find((t) => t?.trim())
+        if (!this.store.pendingFor(line.id, 1).length && text) {
+            // The hand of the user, so a session may start; but not the words of the user, so memory does not read them.
+            const by = this.eventActor
+            this.eventActor = 'system:lines'
+            this.enqueueInTx(tx, { commandId: this.userCommand('post', `begin:${requestId}`), work: line, destination: line, control: line, sender: null, kind: 'trigger', text, thread: null, scope: `private:${line.id}`, replyTarget: null })
+            this.eventActor = by
+        }
+        this.startDeferredSpawnsInTx(tx, line.id, now, true)
+        return true
+    }
+
+    /** What each session was told at its start, and when it hears of a change. */
+    private readonly updates: StartUpdates
+
+    /** Clones of an employee at work now. One that waits for the user, or is done and not closed, costs nothing and takes no place. */
+    private clonesAtWork(employeeId: string, except: string, ownOnly = false): number {
+        return this.db
+            .query<{ n: number }, [string, string, string]>(
+                `SELECT COUNT(*) AS n FROM work_lines w JOIN line_specs s ON s.line_id = w.id
+                 WHERE w.namespace = ? AND w.kind = 'clone' AND s.employee_id = ? AND w.id <> ? AND w.status IN ('opening','running','blocked','delivered')
+                   ${ownOnly ? "AND coalesce(w.upstream, '') <> 'user'" : ''}
+                   AND (EXISTS (SELECT 1 FROM line_rounds r WHERE r.destination_line_id = w.id AND r.status IN ('claimed','sent','running'))
+                     OR EXISTS (SELECT 1 FROM line_queue q WHERE q.destination_line_id = w.id AND q.status IN ('pending','enqueued','running'))
+                     OR EXISTS (SELECT 1 FROM spawn_operations o WHERE o.line_id = w.id AND o.status IN ('requested','started')))`,
+            )
+            .get(this.kernel.namespace, employeeId, except)!.n
+    }
+
+    /** What the plugins of a line ask of its session. A plugin that breaks never holds up the words of the user. */
+    private pluginsOf(lineId: string, round?: 'words' | 'schedule'): LinePluginsMeta | undefined {
+        try { return this.kernel.linePlugins?.meta(lineId, round) } catch (error) { console.warn(`[lines] no plugins for line ${lineId}`, error); return undefined }
+    }
+
+    /** Identity and rules of a line's session (identity context), with the instance note first: whether reports have public links. */
+    private async startSystemPrompt(lineId: string, preview = false): Promise<string> {
         let systemPrompt = ''
-        try { systemPrompt = (await this.kernel.startPrompt?.render(lineId)) ?? '' } catch (error) { console.warn(`[lines] no identity for line ${lineId}`, error) }
+        try { systemPrompt = (await this.kernel.startPrompt?.render(lineId, preview ? { preview } : undefined)) ?? '' } catch (error) { console.warn(`[lines] no identity for line ${lineId}`, error) }
         // No public links on this instance: say so first, above any rule that asks for one.
-        if (this.kernel.flags.publicSharesDisabled) systemPrompt = systemPrompt ? `${NO_PUBLIC_SHARES_NOTE}\n\n${systemPrompt}` : NO_PUBLIC_SHARES_NOTE
-        return systemPrompt
+        if (this.kernel.flags.publicSharesDisabled) return systemPrompt ? `${NO_PUBLIC_SHARES_NOTE}\n\n${systemPrompt}` : NO_PUBLIC_SHARES_NOTE
+        // Only beside an identity: a line without one starts with no system prompt, as before.
+        return systemPrompt ? `${PUBLIC_SHARES_NOTE}\n\n${systemPrompt}` : ''
+
     }
 
     /** Every item of the round was broken off by the user (停下). */
@@ -2637,7 +3017,8 @@ export class LineScheduler {
         const lastError = this.store.spawnFailureReason(line.id, failures)
         this.kernel.inbox.put({
             kind: 'fault',
-            title: `Line ${spec?.title ?? line.id} could not start a session ${failures} times; it is ${outcome}`.slice(0, 120),
+            // It stands under 卡住了, for a person.
+            title: `${nameOfLine(this.db, line.id)}试了 ${failures} 次没能开工${outcome === 'paused' ? '，先停下了' : ''}`,
             lineId: line.id as LineId,
             employeeId: spec?.employee_id ?? null,
             dedupeKey: `lines:spawn_${outcome}:${line.id}:${holdId ?? failures}`,
@@ -2704,36 +3085,39 @@ export class LineScheduler {
      */
     private async handInUnsaid(now: number): Promise<void> {
         const until = now - UNSAID_QUIET_MS
-        const clones = this.db.query<{ id: string; sid: string; round: string; since: number; until: number }, [string, number]>(
+        const out = (l: string) => `(${l}.status IN ('opening','running','blocked') OR (${l}.status = 'delivered' AND ${l}.updated_at > ${now - HANDED_IN_MS}))`
+        const clones = this.db.query<{ id: string; sid: string; round: string; since: number; until: number }, [string, number, number]>(
             `SELECT w.id, r.session_id AS sid, r.id AS round, r.created_at AS since, r.finished_at AS until
              FROM work_lines w JOIN line_rounds r ON r.id = (SELECT x.id FROM line_rounds x WHERE x.destination_line_id = w.id ORDER BY x.created_at DESC LIMIT 1)
              WHERE w.namespace = ? AND w.kind = 'clone' AND w.upstream = 'line' AND w.status = 'running' AND w.current_session_id = r.session_id
                AND r.status = 'completed' AND r.finished_at <= ?
                AND NOT EXISTS (SELECT 1 FROM line_queue q WHERE q.destination_line_id = w.id AND q.status IN ('pending','enqueued','running'))
-               AND NOT EXISTS (SELECT 1 FROM work_lines k WHERE k.parent_id = w.id AND k.status IN ('opening','running','blocked','delivered'))
-               AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.line_id = w.id AND d.created_at >= r.created_at)`).all(this.kernel.namespace, until)
+               AND NOT EXISTS (SELECT 1 FROM work_lines k WHERE k.parent_id = w.id AND ${out('k')})
+               -- It said in this round whom it waits for: its last words are no result.
+               AND NOT EXISTS (SELECT 1 FROM line_waits o WHERE o.line_id = w.id AND o.round_id = r.id AND o.until > ?)
+               AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.line_id = w.id AND d.created_at >= r.created_at)`).all(this.kernel.namespace, until, now)
+        // Who was asked may send somebody out for it, and seldom says for which ask (linked_ask): what it opened in the round that
+        // heard the ask counts as sent out for it. Then the answer is in the round that read the result, no longer in the first
+        // one, whose words are 「我派了分身去查」.
+        const sentOut = `SELECT k.id FROM work_lines k WHERE k.parent_id = first.destination_line_id AND k.kind <> 'tell' AND k.created_at BETWEEN first.created_at AND first.finished_at`
         const asks = this.db.query<{ id: string; dest: string; sid: string; round: string; since: number; until: number }, [string, number]>(
             `SELECT w.id, r.destination_line_id AS dest, r.session_id AS sid, r.id AS round, r.created_at AS since, r.finished_at AS until
-             FROM work_lines w JOIN line_queue q ON q.work_line_id = w.id AND q.kind = 'ask' JOIN line_rounds r ON r.id = q.round_id JOIN work_lines a ON a.id = r.destination_line_id
+             FROM work_lines w JOIN line_queue q ON q.work_line_id = w.id AND q.kind = 'ask' JOIN line_rounds first ON first.id = q.round_id JOIN work_lines a ON a.id = first.destination_line_id
+             JOIN line_rounds r ON r.id = CASE WHEN EXISTS (${sentOut})
+                 THEN (SELECT x.id FROM line_rounds x JOIN line_queue res ON res.round_id = x.id AND res.kind = 'result' WHERE res.destination_line_id = first.destination_line_id AND res.work_line_id IN (${sentOut}) ORDER BY x.created_at DESC LIMIT 1)
+                 ELSE first.id END
              WHERE w.namespace = ? AND w.kind = 'ask' AND w.status = 'running' AND r.status = 'completed' AND r.finished_at <= ? AND a.current_session_id = r.session_id
                AND (SELECT count(*) FROM line_queue i WHERE i.round_id = r.id) = 1
-               AND NOT EXISTS (SELECT 1 FROM work_lines k JOIN line_specs s ON s.line_id = k.id WHERE s.linked_ask_line_id = w.id AND k.status IN ('opening','running','blocked','delivered'))`).all(this.kernel.namespace, until)
+               AND NOT EXISTS (SELECT 1 FROM work_lines o WHERE o.id IN (${sentOut}) AND ${out('o')})
+               AND NOT EXISTS (SELECT 1 FROM work_lines k JOIN line_specs s ON s.line_id = k.id WHERE s.linked_ask_line_id = w.id AND ${out('k')})`).all(this.kernel.namespace, until)
         for (const x of [...clones.map((c) => ({ ...c, dest: c.id, ask: null as string | null })), ...asks.map((a) => ({ ...a, ask: a.id }))]) {
-            const actor = this.actorForSession(x.sid), said = actor ? answerOf(this.db, x.dest, x) : null
+            const actor = this.actorForSession(x.sid)
+            const goesOn = actor ? lastAfterRefusal(this.db, x) : null
+            if (goesOn !== null && (goesOn > until || this.presence(x.sid) !== 'idle')) continue
+            const said = actor ? answerOf(this.db, x.dest, goesOn === null ? x : { ...x, until: goesOn }) : null
             if (!actor || !said) continue
             try { await this.deliver(actor, { requestId: `unsaid:${x.round}`, text: `${UNSAID_MARK}\n\n${said.text}`, ...(x.ask ? { answerTo: x.ask } : {}) }) } catch (e) { console.warn(`[lines] ${x.id} answered and was not handed in: ${e instanceof Error ? e.message : e}`) }
         }
-    }
-
-    /** A clone that an employee sent out, whose result was taken an hour ago and that nobody spoke to since: it is over. */
-    private async closeTaken(now: number): Promise<void> {
-        const done = this.db.query<{ id: string }, [string, number]>(
-            `SELECT w.id FROM work_lines w WHERE w.namespace = ? AND w.kind = 'clone' AND w.upstream = 'line' AND w.status = 'delivered' AND w.updated_at <= ?
-               AND NOT EXISTS (SELECT 1 FROM line_queue q WHERE (q.work_line_id = w.id OR q.destination_line_id = w.id) AND (q.status IN ('pending','enqueued','running') OR q.updated_at > ?2))
-               AND NOT EXISTS (SELECT 1 FROM line_rounds r WHERE r.destination_line_id = w.id AND r.status IN ('claimed','sent','running'))
-               -- A clone with clones (or asks) of its own still open is not over: a close would take them down too.
-               AND NOT EXISTS (SELECT 1 FROM work_lines k WHERE k.parent_id = w.id AND k.status IN ('opening','running','blocked','delivered'))`).all(this.kernel.namespace, now - TAKEN_CLOSE_MS)
-        for (const { id } of done) await this.update({ kind: 'system', component: 'lines' }, { requestId: `taken:${id}:${this.store.line(id)?.status_version}`, lineId: id, action: 'close', force: true, reason: 'its result was taken' })
     }
 
     async tick(): Promise<TickReport> {
@@ -2878,15 +3262,13 @@ export class LineScheduler {
         }
 
         await this.handInUnsaid(now)
-        await this.closeTaken(now)
 
         // 5. Lines with pending work: revive offline sessions, dispatch idle ones.
         for (const lineId of this.store.linesWithPending()) {
             const line = this.store.line(lineId)
             if (!isActive(line) || this.isPaused(lineId, now)) continue
             // An offline session keeps its queue (plan flow 7); reviving is a rule action (outbox line.revive).
-            const presence = line.current_session_id ? this.presence(line.current_session_id) : 'offline'
-            if (presence !== 'idle') continue
+            if (!line.current_session_id || !this.takesWords(lineId, line.current_session_id)) continue
             await this.track(this.dispatch(lineId))
             report.dispatched++
         }
@@ -3080,13 +3462,13 @@ export class LineScheduler {
         return true
     }
 
-    private async revive(line: LineRow, opts: { rebind?: boolean } = {}): Promise<boolean> {
+    private async revive(line: LineRow, opts: { rebind?: boolean; /** The user pressed for it: no waiting after a failed try. */ byUser?: boolean } = {}): Promise<boolean> {
         const now = this.now()
         return this.write((tx) => {
             const fresh = this.store.line(line.id)
             if (!isActive(fresh) || this.store.activeSpawn(line.id)) return false
             if (this.isPaused(line.id, now)) return false // a paused line starts no session (AD-17)
-            if (!this.autoSpawnAllowed(fresh) || this.inSpawnBackoff(line.id, now)) return false
+            if (!this.autoSpawnAllowed(fresh) || (!opts.byUser && this.inSpawnBackoff(line.id, now))) return false
             const spec = this.store.spec(line.id)
             if (!spec || (spec.revive_lease_until && spec.revive_lease_until > now)) return false
             const placement = PlacementSchema.parse(JSON.parse(spec.placement))
@@ -3185,6 +3567,25 @@ export class LineScheduler {
             if (this.db.query<{ n: number }, [string, string]>('SELECT COUNT(*) AS n FROM line_queue WHERE command_id = ? AND destination_line_id = ?').get(commandId, line.id)!.n > 0) return
             this.enqueueInTx(tx, { commandId, work: line, destination: line, control: line, sender: null, kind: 'notice', text, thread: null, scope: `private:${line.id}`, replyTarget: null, senderLabel: 'Matemind' })
         })
+    }
+
+    /**
+     * The whole of line.revive (monitor patrol.queue_wait). A line without a session gets one; a session that only says it is
+     * busy gets the words; one on a long turn gets a reminder. The rule writes ok when it hands this over, before anything
+     * was done: when the words still wait afterwards, that is written down as a repair that did not work.
+     */
+    async wakeLine(lineId: string, why: string, key: string): Promise<boolean> {
+        if (await this.reviveLine(lineId)) return true
+        await this.dispatch(lineId)
+        if (this.store.pendingFor(lineId, 1).length === 0) return true
+        await this.remind(lineId, `[Matemind] ${why} Finish this turn to take them.`, `revive:${key}`)
+        await this.write(() => {
+            this.kernel.events.append({
+                type: 'heal', lineId: lineId as never, actor: 'system:lines', dedupeKey: `revive_failed:${key}`,
+                data: { ruleKey: 'patrol.queue_wait', action: 'revive_line', target: `line:${lineId}`, ok: false },
+            })
+        })
+        return false
     }
 
     /** line.revive: start a new session for a line whose session is gone (single flight). */

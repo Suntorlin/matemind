@@ -8,6 +8,7 @@ export type { LivenessPort }
 import { LineScheduler, type SchedulerOptions } from './scheduler'
 import { LineUsages } from './usages'
 import type { Sleeper } from './sleep'
+import { Standings } from './standing'
 
 /**
  * Presence fed by the session layer: online/offline from the socket, busy/idle from turns.
@@ -15,6 +16,13 @@ import type { Sleeper } from './sleep'
  */
 export class PresenceTracker implements LivenessPort {
     private readonly state = new Map<string, SessionPresence>()
+    private readonly busyFrom = new Map<string, number>()
+
+    constructor(private readonly now: () => number = Date.now) {}
+
+    busySince(sessionId: string): number | null {
+        return this.busyFrom.get(sessionId) ?? null
+    }
 
     presence(sessionId: string): SessionPresence {
         return this.state.get(sessionId) ?? 'offline'
@@ -22,10 +30,13 @@ export class PresenceTracker implements LivenessPort {
 
     set(sessionId: string, presence: SessionPresence): void {
         this.state.set(sessionId, presence)
+        if (presence !== 'busy') this.busyFrom.delete(sessionId)
+        else if (!this.busyFrom.has(sessionId)) this.busyFrom.set(sessionId, this.now())
     }
 
     forget(sessionId: string): void {
         this.state.delete(sessionId)
+        this.busyFrom.delete(sessionId)
     }
 }
 
@@ -33,6 +44,8 @@ export interface LinesRuntime {
     scheduler: LineScheduler
     usages: LineUsages
     presence: PresenceTracker
+    /** Where items stand (standing.ts), as of now. One for all items of a request. */
+    standings(): Standings
     /** 休眠 (sleep.ts); the session layer sets it (connectV1). null = no session is put to sleep. */
     sleeper: Sleeper | null
     /** Session layer hooks. Each returns after the scheduler settled the event. */
@@ -47,7 +60,7 @@ export interface LinesRuntime {
     employeeSource: (() => { id: string; createdAt: number }[]) | null
     /** CLI roundAck and ready, from the socket. ready also marks the session idle. */
     roundAck(sessionId: string, roundId: string, bindingVersion: number, state: 'received' | 'running' | 'done'): Promise<void>
-    roundReady(e: { sessionId: string; roundId: string | null; bindingVersion: number; outcome: 'success' | 'failed' | 'aborted'; turnMessageId: string; executedTools?: boolean }): Promise<void>
+    roundReady(e: { sessionId: string; roundId: string | null; bindingVersion: number; outcome: 'success' | 'failed' | 'aborted'; turnMessageId: string; executedTools?: boolean; quota?: { resetsAt: number | null } }): Promise<void>
 }
 
 const runtimes = new WeakMap<V2Kernel, LinesRuntime>()
@@ -57,13 +70,14 @@ const runtimes = new WeakMap<V2Kernel, LinesRuntime>()
  * module provides this tracker as the default, and the drill module (installed last) replaces it.
  */
 export function createLinesRuntime(kernel: V2Kernel, options: Partial<SchedulerOptions> = {}): LinesRuntime {
-    const presence = new PresenceTracker()
+    const presence = new PresenceTracker(() => kernel.clock.now())
     const scheduler = new LineScheduler(kernel, options)
     const usages = new LineUsages(scheduler)
     const rt: LinesRuntime = {
         scheduler,
         usages,
         presence,
+        standings: () => new Standings(kernel, scheduler),
         sleeper: null,
         async sessionOnline(sessionId, busy = false) {
             const back = presence.presence(sessionId) === 'offline'

@@ -27,7 +27,7 @@ export function seedV1(db: Database, now = FIXTURE_NOW) {
     const mem = db.query(`INSERT INTO memories (id, text, level, scope, status, source, said, support, replaces, version, created_at, updated_at, employee_id, pinned)
         VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, 1, ?, ?, ?, ?)`)
     mem.run('m-dec', '情境：要不要提交；选项：本地提交一次/只改文件；你选了：本地提交一次', 'experience', 'sandbox', 'active', 'decision', 1, null, t, t, null, 0)
-    mem.run('m-emp', '部署用 anchor 重启', 'fact', '', 'active', 'employee_curator', 0, null, t, t, 'e1', 1)
+    mem.run('m-emp', '页面看过真机再交付', 'fact', '', 'active', 'employee_curator', 0, null, t, t, 'e1', 1)
     mem.run('m-said', '标题不用感叹号', 'principle', 'acme', 'pending', 'user_message', 1, null, t, t, null, 0)
     mem.run('m-cand-old', '旧候选', 'experience', 'web-app-wt-motion', 'candidate', 'propose', 0, null, NOW - 40 * DAY, t, null, 0)
     mem.run('m-cand', '新候选', 'experience', '', 'candidate', 'propose', 0, null, t, t, null, 0)

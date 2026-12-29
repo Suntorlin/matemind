@@ -5,6 +5,7 @@
  */
 import type { LineId, MachineId, RoundId, SessionId } from './core'
 import type { InjectRound, Placement, RoundLedgerState } from './line'
+import type { LinePluginsMeta } from './plugins'
 
 export interface SpawnRequest {
     /** Idempotency key handed to the runner. Same id twice = same session. */
@@ -48,8 +49,11 @@ export interface AliveSession {
 export interface ExecutorPort {
     spawn(req: SpawnRequest): Promise<SpawnResult>
     listAlive(machineId: MachineId): Promise<AliveSession[]>
-    /** opts.systemPrompt: identity and rules for a session that has not had them (it did not start through spawn). */
-    inject(sessionId: SessionId, round: InjectRound, opts?: { systemPrompt?: string }): Promise<void>
+    /**
+     * opts.systemPrompt: identity and rules for a session that has not had them (it did not start through spawn), or whose
+     * plugins changed since. opts.plugins: what the plugins of the line ask of the session, with every round.
+     */
+    inject(sessionId: SessionId, round: InjectRound, opts?: { systemPrompt?: string; plugins?: LinePluginsMeta }): Promise<void>
     queryRound(sessionId: SessionId, roundId: RoundId): Promise<RoundLedgerState>
     abortRound(sessionId: SessionId, roundId: RoundId, bindingVersion: number): Promise<void>
     archive(sessionId: SessionId): Promise<void>

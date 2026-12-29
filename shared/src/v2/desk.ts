@@ -34,6 +34,10 @@ export const AskSchema = z.object({
     older: z.array(z.object({ id: z.string(), reportId: z.string(), title: z.string() })).optional(),
     /** The user answered the same question in another report of this item. Only said: this one is still open. */
     said: SaidBeforeSchema.optional(),
+    /** The user said something in its item after it was asked, and it is still open. Only said. */
+    replied: z.object({ at: z.number().int() }).optional(),
+    /** Its employee read an answer in those words: this option is picked beforehand, one press decides. quote: the words, as the user wrote them. */
+    guess: z.object({ optionId: z.string(), quote: z.string(), at: z.number().int() }).optional(),
     snoozedUntil: z.number().int().optional(), // only in askList.later
 })
 export type Ask = z.infer<typeof AskSchema>
@@ -57,6 +61,7 @@ export const SNOOZE_FOREVER = Date.UTC(9999, 0, 1)
 export const ItemMarkSchema = z.object({
     lineId: z.string(), pinnedAt: z.number().int().nullable(), archivedAt: z.number().int().nullable(),
     snoozedUntil: z.number().int().nullable(), // 挂起: off the list until this time, then back on it by itself. Stays set after that time, so the list can say that it came back
+    seenAt: z.number().int().optional(), // 知道了: what it gave up to this time is read. Something newer brings it back
 })
 export type ItemMark = z.infer<typeof ItemMarkSchema>
 
@@ -132,7 +137,7 @@ export const HandoverSchema = z.object({
     done: z.number().int(),
     unfinished: z.number().int(),
     costUsd: z.number().nullable(), // null = not measured; never an estimate
-    items: z.array(z.object({ lineId: z.string().nullable(), reportId: z.string().nullable(), title: z.string(), note: z.string(), employeeId: z.string().nullable(), state: z.enum(['done', 'stuck', 'wait']) })),
+    items: z.array(z.object({ lineId: z.string().nullable(), reportId: z.string().nullable(), title: z.string(), note: z.string(), employeeId: z.string().nullable(), state: z.enum(['done', 'stuck', 'wait']), /** So many runs of one schedule in one line, when more than one. */ runs: z.number().int().optional() })),
     held: z.array(HeldAskSchema),
     redone: z.array(z.object({ employeeId: z.string().nullable(), text: z.string() })),
 })
@@ -150,10 +155,11 @@ export type MemoryStages = z.infer<typeof MemoryStagesSchema>
 /**
  * 任务总览: how the whole team stands, read in one call. Every number is a count of rows, none is an estimate.
  *   asks       things to decide, as on 收件箱: a report with several questions is one
- *   running    items not finished and free to move. An item is what 事项 lists; a main line is not one
+ *   running    items in 在做 (ItemStandingSchema). An item is what 事项 lists; a main line is not one
  *   held       items handed over and not finished that a hold stops, their own or one above them
  *   noted      items only written down or moved over: nobody was given them yet. 事项 calls them 先记下
- *   stuck      open faults about work, one a line. 遗留问题 are not in it
+ *   stuck      items in 卡住了, and open alerts (HANG_RULES) of dialogues of employees and of items that never started. An item that also asks is in asks only
+ *   given      items in 交给你看的. Absent = none
  *   delivered  things handed over (deliveries, status ok) in the 7 days, by the time they were handed over
  *   added      items by the day they were opened
  * Up to movedAt the rows come from the old system. Its deliveries all came over; of its items only the
@@ -165,7 +171,7 @@ export const OverviewSchema = z.object({
     oldest: z.object({ id: z.string(), question: z.string(), employeeId: z.string().nullable(), createdAt: z.number().int() }).nullable(), // the ask that waits longest
     days: z.array(z.object({ start: z.number().int(), added: z.number().int(), delivered: z.number().int() })), // 7 local days, today last
     // Only who has something to count. null = nobody was named
-    employees: z.array(z.object({ employeeId: z.string().nullable(), asks: z.number().int(), running: z.number().int(), held: z.number().int(), noted: z.number().int(), stuck: z.number().int(), delivered: z.number().int(), memories: z.number().int(), lastAt: z.number().int().nullable() })),
+    employees: z.array(z.object({ employeeId: z.string().nullable(), asks: z.number().int(), running: z.number().int(), held: z.number().int(), noted: z.number().int(), stuck: z.number().int(), given: z.number().int().optional(), delivered: z.number().int(), memories: z.number().int(), lastAt: z.number().int().nullable() })),
 })
 export type Overview = z.infer<typeof OverviewSchema>
 
@@ -180,7 +186,7 @@ export const DESK_ROUTES = {
     askOfItem: { method: 'GET', path: '/items/:lineId/asks', query: z.object({ reports: z.string().max(4000).optional() }), response: z.object({ items: z.array(ItemAskSchema) }) },
     itemMarks: { method: 'GET', path: '/item-marks', response: z.object({ items: z.array(ItemMarkSchema) }) },
     // pinned: a time = pinned since then. 撤回 of 取消置顶 sends the old time, so the thing comes back to its old place.
-    itemMark: { method: 'POST', path: '/item-marks', body: z.object({ lineIds: z.array(z.string().min(1)).min(1).max(500), pinned: z.union([z.boolean(), z.number().int().positive()]).optional(), archived: z.boolean().optional(), snoozedUntil: z.number().int().positive().nullable().optional() }), response: z.object({ items: z.array(ItemMarkSchema) }) },
+    itemMark: { method: 'POST', path: '/item-marks', body: z.object({ lineIds: z.array(z.string().min(1)).min(1).max(500), pinned: z.union([z.boolean(), z.number().int().positive()]).optional(), archived: z.boolean().optional(), snoozedUntil: z.number().int().positive().nullable().optional(), /** 知道了, up to this time (standing.resultAt). null = not read. */ seen: z.number().int().nonnegative().nullable().optional() }), response: z.object({ items: z.array(ItemMarkSchema) }) },
     // optionId, or a note in the user's own words, or both. The answer goes to the line that asked
     askAnswer: { method: 'POST', path: '/asks/:id/answer', body: z.object({ optionId: z.string().optional(), /** at most ANSWER_NOTE_MAX characters; the whole of it goes to the employee. */ note: z.string().max(ANSWER_NOTE_MAX).optional(), requestId: z.string().min(1) }), response: z.object({
         ok: z.literal(true),

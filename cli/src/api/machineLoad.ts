@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { cpus, loadavg, totalmem } from 'node:os'
 import type { MachineLoad } from '@matemind/protocol/schemas'
+import { sessionsGroupBeside } from '@/runner/sessionMemory'
 
 function run(command: string, args: string[]): Promise<string> {
     return new Promise((resolve) => {
@@ -35,13 +36,23 @@ export function roomOf(files: { current: string; high: string; max: string; stat
     return { usedMb: mb(Math.max(0, current - cache)), limitMb: mb(Math.min(...limits)), ...(Number.isFinite(stall) ? { stallPct: stall } : {}) }
 }
 
+/** Of the group of the runner and that of all sessions (runner/sessionMemory.ts), the one that is closer to its limit. */
+export function tighterRoom(rooms: MachineLoad['room'][]): MachineLoad['room'] {
+    const share = (r: NonNullable<MachineLoad['room']>) => r.usedMb / r.limitMb
+    return rooms.reduce((a, b) => (!a || (b && share(b) > share(a)) ? b ?? a : a), undefined)
+}
+
 async function room(): Promise<MachineLoad['room']> {
     if (process.platform !== 'linux') return undefined
     const at = /^0::(\/.*)$/m.exec(await readFile('/proc/self/cgroup', 'utf8').catch(() => ''))?.[1]
     if (!at) return undefined
-    const read = (name: string) => readFile(`/sys/fs/cgroup${at}/memory.${name}`, 'utf8').catch(() => '')
-    const [current, high, max, stat, pressure] = await Promise.all(['current', 'high', 'max', 'stat', 'pressure'].map(read))
-    return current ? roomOf({ current, high: high!, max: max!, stat: stat!, pressure: pressure! }) : undefined
+    const of = async (group: string) => {
+        const read = (name: string) => readFile(`/sys/fs/cgroup${group}/memory.${name}`, 'utf8').catch(() => '')
+        const [current, high, max, stat, pressure] = await Promise.all(['current', 'high', 'max', 'stat', 'pressure'].map(read))
+        return current ? roomOf({ current, high: high!, max: max!, stat: stat!, pressure: pressure! }) : undefined
+    }
+    const sessions = sessionsGroupBeside(at)
+    return tighterRoom(await Promise.all([of(at), ...(sessions ? [of(sessions)] : [])]))
 }
 
 async function battery(): Promise<MachineLoad['battery']> {

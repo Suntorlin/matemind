@@ -138,6 +138,7 @@ Matemind 跑在你自己的机器上。你用手机或浏览器控制它。
 - **终端会话。** `matemind`、`matemind codex`、`matemind cursor`、`matemind gemini`、`matemind opencode` 会启动官方 CLI，并把会话连到 hub。可以在手机上接着做，回到终端连按两次空格切回。员工只用 Claude、Codex 和 Gemini。
 - **手机上当 App 用。** 可以装成 PWA（渐进式 Web 应用），并打开通知。
 - **语音，可选。** 在浏览器里和小哈说话。要自己准备 Gemini API key，见[语音助手](docs/guide/voice-assistant.md)。
+- **备份，可选。** 每天把数据加密后存到你自己的 S3 存储，例如 Cloudflare R2。报告正文还可以放进你的私有 GitHub 仓库，见[备份](docs/guide/backup.md)。
 - **Telegram，可选。** 在 Telegram 里收通知、处理权限请求。
 
 </details>
@@ -209,6 +210,7 @@ Matemind 还没有发到 npm，先从源码构建。需要 [Bun](https://bun.sh)
 - [App (PWA)](docs/guide/pwa.md)
 - [Cursor Agent](docs/guide/cursor.md)
 - [Voice Assistant](docs/guide/voice-assistant.md)
+- [Backup](docs/guide/backup.md)
 - [Why Matemind](docs/guide/why-matemind.md)
 - [FAQ](docs/guide/faq.md)
 

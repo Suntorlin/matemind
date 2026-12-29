@@ -85,7 +85,6 @@ describe('the four at once are the four at work', () => {
         h.runner.session(sid).presence = 'idle'
         await h.s.onReady({ sessionId: sid as never, roundId: r.roundId, bindingVersion: r.bindingVersion, outcome: 'success', turnMessageId: 'x' } as never); await h.s.drain()
         await h.u.spawnClone(E, { requestId: 'y', task: 'y' })
-        // Its result was taken: an hour later it is over by itself.
         expect(h.s.line(ids[0]!)!.status).toBe('delivered')
     })
 })

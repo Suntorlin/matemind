@@ -35,6 +35,9 @@ export async function runNightly(service: MemoryService, options: { since?: numb
         payload: { digest: 'morning', reportId, stats: report.counts }
     })
     service.postDecisions()
+    // After a last look at the ones of today: only what cannot stand side by side, and on one card.
+    await service.checkConflicts()
+    service.postConflicts()
     return { steps, report }
 }
 
@@ -132,8 +135,8 @@ export function rerankStep(service: MemoryService, options: { fixedChangeIds?: b
 export type MorningReport = { title: string; markdown: string; undoChangeIds: string[]; counts: Record<string, number> }
 
 const TELL_ACTIONS: Record<string, string> = {
-    create: '新增', supersede: '取代', merge_promote: '转正', promote_used: '转正（被用上）', nightly_merge: '合并',
-    nightly_expire: '过期', nightly_lower: '降为按需', nightly_raise: '升为常驻', edit: '改字', widen: '范围放大'
+    create: '新增', supersede: '取代', merge_promote: '转正', not_adopted: '你没同意，没采用', promote_used: '转正（被用上）', nightly_merge: '合并',
+    nightly_expire: '过期', nightly_lower: '降为按需', nightly_raise: '升为常驻', edit: '改字', widen: '范围放大', conflict_stands: '说法不同，两条都留', user_newer: '按你新说的，换掉旧的', agent_newer: '员工记的新说法，换掉旧的'
 }
 
 /** One inbox item: "告诉你" (each line undoable) and "要你定" (the open decisions). */
@@ -151,7 +154,6 @@ export function morningReport(service: MemoryService, since: number, steps: Nigh
     const decisions = service.decisions()
     const decide = [
         decisions.conflicts.length ? `- 冲突 ${decisions.conflicts.length} 组` : '',
-        decisions.promote.length ? `- 可升原则 ${decisions.promote.length} 条` : '',
         decisions.facetValues.length ? `- 试用中的分面值 ${decisions.facetValues.length} 个` : '',
         decisions.newLayers.length ? `- 试用中的地址层 ${decisions.newLayers.length} 个` : ''
     ].filter(Boolean)
@@ -161,6 +163,7 @@ export function morningReport(service: MemoryService, since: number, steps: Nigh
         `昨晚记忆：${summary}。${decide.length ? `要你定 ${decide.length} 类。` : ''}${failed.length ? `整理失败 ${failed.length} 步：${failed.map((step) => step.step).join('、')}。` : ''}`,
         '', '## 告诉你', ...(lines.length ? lines : ['- 没有变化']),
         ...(events.length > lines.length ? [`- 还有 ${events.length - lines.length} 条，去记忆页看`] : []),
+        ...(decisions.promote.length ? [`- 有 ${decisions.promote.length} 条经验常被用上。想让员工每次开工都带上，在记忆页点「置顶」；不点也照常用`] : []),
         '', '## 要你定', ...(decide.length ? decide : ['- 没有'])
     ].join('\n')
     return { title: `记忆晨报：${summary}`, markdown, undoChangeIds: events.map((event) => event.id), counts }

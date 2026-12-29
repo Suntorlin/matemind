@@ -53,8 +53,8 @@ export function replaceProjectOfflineDirectories(
         )
     `)
 
+    db.exec('BEGIN IMMEDIATE')
     try {
-        db.exec('BEGIN')
         db.prepare(`
             DELETE FROM project_offline_preferences
             WHERE namespace = ? AND user_id = ?

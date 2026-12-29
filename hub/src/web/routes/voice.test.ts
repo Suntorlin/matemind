@@ -1,14 +1,16 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { Hono } from 'hono'
+// Loaded before the address below is set, as when another test file loads it first: that made all three fail once.
+import { createVoiceRoutes } from './voice'
 
 type Received = { path: string; authorization: string | null; contentType: string | null; bytes: number }
 
 let asr: ReturnType<typeof Bun.serve>
 let received: Received[] = []
-let createVoiceRoutes: typeof import('./voice').createVoiceRoutes
 
-beforeAll(async () => {
+beforeAll(() => {
     asr = Bun.serve({
+        hostname: '127.0.0.1',
         port: 0,
         async fetch(req) {
             const url = new URL(req.url)
@@ -26,7 +28,6 @@ beforeAll(async () => {
         }
     })
     process.env.MATEMIND_ASR_URL = `http://127.0.0.1:${asr.port}`
-    ;({ createVoiceRoutes } = await import('./voice'))
 })
 
 afterAll(() => {

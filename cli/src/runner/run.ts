@@ -22,6 +22,7 @@ import { normalizeClaudeModelValue } from '@matemind/protocol';
 import { startRunnerControlServer } from './controlServer';
 import { allowedWorkdirRoots, checkWorkdirAllowed } from './allowedWorkdirs';
 import { createWorktree, removeWorktree, type WorktreeInfo } from './worktree';
+import { giveOwnMemoryGroup } from './sessionMemory';
 import { join } from 'path';
 import { homedir } from 'os';
 import { resolveVaultRoot } from '@/modules/employees/employeeFsHandlers';
@@ -546,6 +547,7 @@ export async function startRunner(): Promise<void> {
 
         const pid = happyProcess.pid;
         logger.debug(`[RUNNER RUN] Spawned process with PID ${pid}`);
+        void giveOwnMemoryGroup(pid);
         let observedExitCode: number | null = null;
         let observedExitSignal: NodeJS.Signals | null = null;
         const buildWebhookFailureMessage = (reason: 'timeout' | 'exit-before-webhook' | 'process-error-before-webhook'): string => {

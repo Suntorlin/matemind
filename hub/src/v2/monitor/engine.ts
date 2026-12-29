@@ -20,7 +20,10 @@ import { dayOf } from '../events/day'
 import { readCursor, writeCursor } from '../events/fold'
 import { loadRules } from './rules'
 import { enqueue } from './heals'
+import { STUCK_GROUP } from './stuck'
+import { RUN_WATCHDOG, TOLD } from './runs'
 import { newId } from '../kernel/ids'
+import { tellInbox } from '../kernel/sqlPorts'
 
 export const GUARD_CONSUMER = 'monitor.guard'
 
@@ -35,6 +38,8 @@ export function inboxGroup(rule: Rule): string {
 export function inboxKey(rule: Rule, target: string): string {
     return `rule:${inboxGroup(rule)}:${target}`
 }
+/** The card of a hit. A hit may name something wider than its target (evidence.card): the runs of one schedule share one card. */
+const cardOf = (rule: Rule, hit: RuleHit): string => inboxKey(rule, typeof hit.evidence?.card === 'string' ? hit.evidence.card : hit.target)
 /** How long an acted-on episode is remembered. A silent stretch longer than this gets one more reminder. */
 export const EPISODE_TTL_MS = 7 * 86_400_000
 const COOLDOWN_SWEEP_MS = 3_600_000
@@ -43,6 +48,8 @@ export type HitOutcome = 'skipped_paused' | 'skipped_cooldown' | 'acted' | 'heal
 
 export class RuleEngine {
     private readonly lastClockRun = new Map<string, number>()
+    /** The open targets each clock rule saw last: rules that share a card close it only when none of them sees it. */
+    private readonly lastSeen = new Map<string, Set<string>>()
     private lastCooldownSweep = 0
 
     constructor(private readonly kernel: V2Kernel) {}
@@ -100,7 +107,8 @@ export class RuleEngine {
             const outcome = await this.applyHit(rule, hit, now)
             if (outcome !== 'skipped_paused' && outcome !== 'skipped_cooldown') acted++
         }
-        if (rule.trigger === 'clock' && rule.params.autoResolve !== false) this.resolveGone(rule, hits, now)
+        if (rule.trigger === 'clock') this.lastSeen.set(rule.key, new Set(hits.map((h) => cardOf(rule, h))))
+        if (rule.trigger === 'clock' && rule.params.autoResolve !== false) { this.resolveGone(rule, now); this.followStuck(rule, hits); this.followRuns(rule, hits, now) }
         return acted
     }
 
@@ -109,18 +117,52 @@ export class RuleEngine {
      * marked done (e.g. a machine back online after a runner restart). Event rules never auto-resolve.
      * Opt out per rule with params.autoResolve = false.
      */
-    private resolveGone(rule: Rule, hits: RuleHit[], now: number): number {
-        const live = new Set(hits.map((h) => inboxKey(rule, h.target)))
+    private resolveGone(rule: Rule, now: number): number {
+        const seen = this.rules().filter((r) => r.trigger === 'clock' && inboxGroup(r) === inboxGroup(rule)).map((r) => this.lastSeen.get(r.key))
+        // After a start one of them has not looked yet: wait for it.
+        if (seen.some((x) => !x)) return 0
+        const live = new Set(seen.flatMap((x) => [...x!]))
         const open = this.kernel.db
-            .query("SELECT id, dedupe_key FROM inbox_items WHERE namespace = ? AND kind = 'fault' AND status IN ('open','seen') AND dedupe_key LIKE ?")
-            .all(this.kernel.namespace, `rule:${inboxGroup(rule)}:%`) as { id: string; dedupe_key: string }[]
+            .query("SELECT id, dedupe_key, json_extract(payload, '$.target') AS target FROM inbox_items WHERE namespace = ? AND kind = 'fault' AND status IN ('open','seen') AND (dedupe_key LIKE ? OR dedupe_key LIKE ?)")
+            // The second: cards from before this rule shared one. No rule sees them any more, so they close.
+            .all(this.kernel.namespace, `rule:${inboxGroup(rule)}:%`, `rule:${rule.key}:%`) as { id: string; dedupe_key: string; target: string }[]
         const gone = open.filter((r) => !live.has(r.dedupe_key))
         if (gone.length === 0) return 0
         const done = this.kernel.db.query("UPDATE inbox_items SET status = 'done', updated_at = ? WHERE id = ?")
+        const forget = this.kernel.db.query('DELETE FROM monitor_cooldowns WHERE rule_key = ? AND target IN (?, ?)')
         this.kernel.db.transaction(() => {
-            for (const r of gone) done.run(now, r.id)
+            for (const r of gone) {
+                done.run(now, r.id)
+                tellInbox(this.kernel.events, r.id)
+                // Closed by itself, not by the user: a run that came up late and then runs too long is told again.
+                if (rule.predicate === RUN_WATCHDOG) forget.run(rule.key, r.target, `${r.target}@${TOLD}`)
+            }
         })()
         return gone.length
+    }
+
+    /** The card says how long it is by now, not how long it was when it came. Not a new hit: no count, no new time,
+     *  and no event: it is another number every minute for every hung line, and the pages read such a card once a minute anyway. */
+    private followStuck(rule: Rule, hits: RuleHit[]): void {
+        if (inboxGroup(rule) !== STUCK_GROUP) return
+        // It goes on again: when it hangs once more, that is told at once and not after the 6 hours. The same hang stays told once (its episode).
+        this.kernel.db.query("DELETE FROM monitor_cooldowns WHERE rule_key = ? AND instr(target, '@') = 0 AND target NOT IN (SELECT value FROM json_each(?))").run(rule.key, JSON.stringify(hits.map((h) => h.target)))
+        const set = this.kernel.db.query("UPDATE inbox_items SET title = ?1 WHERE namespace = ?2 AND dedupe_key = ?3 AND status IN ('open','seen') AND title <> ?1")
+        for (const h of hits) set.run(h.summary.slice(0, 120), this.kernel.namespace, inboxKey(rule, h.target))
+    }
+
+    /** The card of a schedule speaks of its newest bad run, and opens that one. Not a new hit: no count, no new time. */
+    private followRuns(rule: Rule, hits: RuleHit[], now: number): void {
+        if (rule.predicate !== RUN_WATCHDOG) return
+        const set = this.kernel.db.query(`UPDATE inbox_items SET title = ?1, line_id = ?2, employee_id = COALESCE(?3, employee_id), payload = json_set(payload, '$.target', ?4, '$.detail', ?5)
+            WHERE namespace = ?6 AND dedupe_key = ?7 AND status IN ('open','seen') AND (title <> ?1 OR line_id IS NOT ?2 OR json_extract(payload, '$.target') <> ?4) RETURNING id`)
+        // A run the user put away stays away for as long as it is the newest bad one, also past the TTL (a monthly schedule).
+        const keep = this.kernel.db.query('UPDATE monitor_cooldowns SET until_at = ? WHERE rule_key = ? AND target = ? AND until_at < ?')
+        for (const h of hits) {
+            const changed = set.all(h.summary.slice(0, 120), h.lineId, this.employeeOfHit(h), h.target, (typeof h.evidence?.help === 'string' ? h.evidence.help : h.summary).slice(0, 1000), this.kernel.namespace, cardOf(rule, h)) as { id: string }[]
+            for (const { id } of changed) tellInbox(this.kernel.events, id)
+            keep.run(now + EPISODE_TTL_MS, rule.key, `${h.target}@${TOLD}`, now + EPISODE_TTL_MS / 2)
+        }
     }
 
     async applyHit(rule: Rule, hit: RuleHit, now: number): Promise<HitOutcome> {
@@ -142,7 +184,7 @@ export class RuleEngine {
                 db.query('INSERT OR REPLACE INTO monitor_cooldowns (rule_key, target, until_at) VALUES (?, ?, ?)').run(rule.key, `${episodeKey}#unresolved`, now + EPISODE_TTL_MS)
                 this.kernel.events.append({ type: 'rule_hit', lineId: hit.lineId, data: { ruleKey: rule.key, target: hit.target.slice(0, 120), outlet: 'inbox' }, actor: `rule:${rule.key}`, at: now })
                 this.bumpDaily(rule.key, dayOf(now), { hits: 1, alerts: 1 }, now)
-                this.fault(rule, hit, `自愈（${rule.heal}）做过一次，问题还在，不再重试：${hit.summary}`)
+                this.fault(rule, hit, `系统试过一次，没解决：${hit.summary}`)
             })()
             return 'escalated'
         }
@@ -161,7 +203,7 @@ export class RuleEngine {
             if (episodeKey) setCooldown(episodeKey, now + EPISODE_TTL_MS)
             switch (action) {
                 case 'remind':
-                    if (hit.lineId) enqueue(this.kernel.outbox, { topic: 'line.remind', payload: { lineId: hit.lineId, ruleKey: rule.key, text: hit.summary } })
+                    if (hit.lineId) enqueue(this.kernel.outbox, { topic: 'line.remind', payload: { lineId: hit.lineId, ruleKey: rule.key, text: typeof hit.evidence?.toAgent === 'string' ? hit.evidence.toAgent : hit.summary } })
                     break
                 case 'alert':
                     if (rule.outlet === 'inbox') this.fault(rule, hit, hit.summary)
@@ -182,10 +224,10 @@ export class RuleEngine {
                     if ((row?.heals ?? 0) >= HEAL_ESCALATE_PER_DAY) {
                         if (!row?.escalated_at) {
                             db.query('UPDATE monitor_heal_counts SET escalated_at = ? WHERE namespace = ? AND day = ? AND rule_key = ? AND target = ?').run(now, this.kernel.namespace, day, rule.key, hit.target)
-                            this.openIssue(rule, hit, now, `一天自愈超过 ${HEAL_ESCALATE_PER_DAY} 次：${hit.summary}`)
+                            this.openIssue(rule, hit, now, `系统今天试了 ${HEAL_ESCALATE_PER_DAY} 次还没好：${hit.summary}`)
                             this.bumpDaily(rule.key, day, { escalations: 1 }, now)
                         }
-                        this.fault(rule, hit, `今天已自愈 ${row?.heals} 次仍复发，停止自愈：${hit.summary}`)
+                        this.fault(rule, hit, `系统今天试了 ${row?.heals} 次还没好，先不试了：${hit.summary}`)
                         this.bumpDaily(rule.key, day, { alerts: 1 }, now)
                     } else {
                         healDue = true
@@ -227,7 +269,7 @@ export class RuleEngine {
             ).run(this.kernel.namespace, day, rule.key, hit.target)
             this.bumpDaily(rule.key, day, ok ? { heals: 1 } : { heal_failed: 1 }, now)
             if (!ok) {
-                this.fault(rule, hit, `自愈失败（${rule.heal}）：${hit.summary}${note ? `；${note}` : ''}`)
+                this.fault(rule, hit, `系统想修，没修成：${hit.summary}${note ? `；${note}` : ''}`)
                 this.bumpDaily(rule.key, day, { alerts: 1 }, now)
             }
         })()
@@ -236,6 +278,10 @@ export class RuleEngine {
 
     private isPaused(lineId: string): boolean {
         return !!this.kernel.db.query('SELECT 1 FROM line_pause_holds WHERE line_id = ? AND released_at IS NULL LIMIT 1').get(lineId)
+    }
+
+    private isOver(lineId: string): boolean {
+        return !!this.kernel.db.query("SELECT 1 FROM work_lines WHERE id = ? AND status IN ('closed','failed')").get(lineId)
     }
 
     private bumpDaily(ruleKey: string, day: string, inc: Partial<Record<'hits' | 'heals' | 'heal_failed' | 'alerts' | 'escalations', number>>, now: number): void {
@@ -254,11 +300,17 @@ export class RuleEngine {
             kind: 'fault',
             title: hit.summary.slice(0, 120),
             lineId: hit.lineId,
-            // The hit may know its employee without a line (an issue of an employee); else the line's employee.
-            employeeId: (typeof hit.evidence?.employeeId === 'string' && hit.evidence.employeeId) || this.employeeOf(hit.lineId),
-            dedupeKey: inboxKey(rule, hit.target),
-            payload: { ruleKey: rule.key, target: hit.target, detail: detail.slice(0, 1000) },
+            employeeId: this.employeeOfHit(hit),
+            dedupeKey: cardOf(rule, hit),
+            payload: { ruleKey: rule.key, target: hit.target, detail: (typeof hit.evidence?.help === 'string' ? hit.evidence.help : detail).slice(0, 1000) },
         })
+        // Events are read a moment after they happen: what a line did just before it was closed is kept, but leaves no open card on a closed thing.
+        if (/^(?:event|approval):/.test(hit.target) && hit.lineId && this.isOver(hit.lineId)) this.kernel.inbox.settle?.(cardOf(rule, hit))
+    }
+
+    /** The hit may know its employee without a line (an issue of an employee); else the line's employee. */
+    private employeeOfHit(hit: RuleHit): string | null {
+        return (typeof hit.evidence?.employeeId === 'string' && hit.evidence.employeeId) || this.employeeOf(hit.lineId)
     }
 
     private employeeOf(lineId: string | null): string | null {

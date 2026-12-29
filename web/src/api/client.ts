@@ -1,3 +1,4 @@
+import { READ_MS, answered } from '@/lib/silence'
 import type { CompanionContext, CompanionDecision, CompanionReply } from '@matemind/protocol'
 import type { ClaudeAccountSelection, ClaudeAccountPoolView } from '@matemind/protocol/schemas'
 import type {
@@ -67,7 +68,10 @@ import type {
     SessionResponse,
     SessionsResponse,
     TeamControlRequest,
-    TeamControlResponse
+    TeamControlResponse,
+    BackupPatch,
+    BackupView,
+    CleanupView
 } from '@/types/api'
 
 type ApiClientOptions = {
@@ -196,11 +200,14 @@ export class ApiClient {
     }
 
     async authenticate(auth: { initData: string } | { accessToken: string }): Promise<AuthResponse> {
-        const res = await fetch(this.buildUrl('/api/auth'), {
+        // Everything waits for this one: the page to open, and every 15 minutes each read, for a new token. Asked twice it gives two
+        // tokens and both are good, so it is asked again like a read.
+        const res = await answered((signal) => fetch(this.buildUrl('/api/auth'), {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(auth)
-        })
+            body: JSON.stringify(auth),
+            signal
+        }), READ_MS)
 
         if (!res.ok) {
             const body = await res.text().catch(() => '')
@@ -602,6 +609,51 @@ export class ApiClient {
             method: 'PATCH',
             body: JSON.stringify(payload)
         })
+    }
+
+    async getBackup(): Promise<{ backup: BackupView }> {
+        return await this.request<{ backup: BackupView }>('/api/settings/backup')
+    }
+
+    async updateBackup(patch: BackupPatch): Promise<{ backup: BackupView }> {
+        return await this.request<{ backup: BackupView }>('/api/settings/backup', { method: 'PATCH', body: JSON.stringify(patch) })
+    }
+
+    /** Writes, reads and deletes one small file in the storage. */
+    async testBackup(): Promise<{ ok: true }> {
+        return await this.request<{ ok: true }>('/api/settings/backup/test', { method: 'POST', body: '{}' })
+    }
+
+    async runBackup(): Promise<{ backup: BackupView }> {
+        return await this.request<{ backup: BackupView }>('/api/settings/backup/run', { method: 'POST', body: '{}' })
+    }
+
+    /** Pushes the text of the reports now, not waiting for the time of the day. */
+    async pushReportTexts(): Promise<{ backup: BackupView }> {
+        return await this.request<{ backup: BackupView }>('/api/settings/backup/github/run', { method: 'POST', body: '{}' })
+    }
+
+    /** The encryption key in full: made the first time, later only when the user confirmed. Do not keep the answer. */
+    async getBackupKey(confirmed: boolean): Promise<{ key: string; created: boolean; backup: BackupView }> {
+        return await this.request<{ key: string; created: boolean; backup: BackupView }>('/api/settings/backup/key', { method: 'POST', body: JSON.stringify({ confirmed }) })
+    }
+
+    async getCleanup(): Promise<{ cleanup: CleanupView }> {
+        return await this.request<{ cleanup: CleanupView }>('/api/settings/cleanup')
+    }
+
+    async updateCleanup(patch: { on?: boolean; days?: number }): Promise<{ cleanup: CleanupView }> {
+        return await this.request<{ cleanup: CleanupView }>('/api/settings/cleanup', { method: 'PATCH', body: JSON.stringify(patch) })
+    }
+
+    /** The list anew. Moves nothing. */
+    async listCleanup(): Promise<{ cleanup: CleanupView }> {
+        return await this.request<{ cleanup: CleanupView }>('/api/settings/cleanup/list', { method: 'POST', body: '{}' })
+    }
+
+    /** Files come back from the trash, and are not cleaned again. */
+    async restoreCleaned(which: { all: true } | { reports: string[] }): Promise<{ files: number; cleanup: CleanupView }> {
+        return await this.request<{ files: number; cleanup: CleanupView }>('/api/settings/cleanup/restore', { method: 'POST', body: JSON.stringify(which) })
     }
 
     async getProjectOfflineSettings(): Promise<ProjectOfflineSettingsResponse> {

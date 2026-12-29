@@ -7,6 +7,7 @@
  * - heals: heal events (ok or not)
  * The result for yesterday goes into the inbox as one digest item each morning.
  */
+import { RECORD_RULES } from '@matemind/protocol/v2'
 import type { Database } from 'bun:sqlite'
 import type { V2Kernel } from '../kernel/ports'
 import { dayBounds, dayOf, lastDays, minuteOfDay, previousDay } from '../events/day'
@@ -24,7 +25,9 @@ function p95(values: number[]): number | null {
 export function healthOf(db: Database, namespace: string, day: string): HealthDay {
     const { start, end } = dayBounds(day)
     const one = (sql: string, ...args: (string | number)[]) => ((db.query(sql).get(...args) as { n: number | null } | null)?.n ?? 0)
-    const interruptions = one(`SELECT COUNT(*) AS n FROM inbox_items WHERE namespace = ? AND kind <> 'digest' AND created_at >= ? AND created_at < ?`, namespace, start, end)
+    // What is only kept as a record interrupts nobody.
+    const interruptions = one(`SELECT COUNT(*) AS n FROM inbox_items WHERE namespace = ? AND kind <> 'digest' AND created_at >= ? AND created_at < ?
+        AND NOT (kind = 'fault' AND coalesce(json_extract(payload, '$.ruleKey'), '') IN (SELECT value FROM json_each(?)))`, namespace, start, end, JSON.stringify(RECORD_RULES))
     const reworks = one(
         `SELECT COUNT(*) AS n FROM line_events WHERE namespace = ? AND type = 'line_status' AND json_extract(data, '$.transition') = 'rework' AND at >= ? AND at < ?`,
         namespace,

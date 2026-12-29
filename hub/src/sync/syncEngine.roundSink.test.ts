@@ -1,5 +1,5 @@
 /** v2 round protocol on the v1 sync engine: what the engine forwards to the lines runtime. */
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it, spyOn } from 'bun:test'
 import type { Server } from 'socket.io'
 import { Store } from '../store'
 import { RpcRegistry } from '../socket/rpcRegistry'
@@ -53,6 +53,23 @@ describe('SyncEngine → lines runtime (RoundProtocolSink)', () => {
             ['ready', { sessionId: h.session.id, roundId: 'r1', bindingVersion: 2, outcome: 'aborted', turnMessageId: 'm2' }],
             ['ready', { sessionId: h.session.id, roundId: null, bindingVersion: 0, outcome: 'success', turnMessageId: 'm3' }],
         ])
+    })
+
+    it('a turn no account had quota for: failed, with when the quota is back (null = not known); a success never carries it', async () => {
+        const h = harness()
+        const say = (data: Record<string, unknown>, id: string) => h.engine.handleRealtimeEvent({ type: 'message-received', sessionId: h.session.id, message: h.agentEvent({ type: 'ready', roundId: 'r1', bindingVersion: 2, ...data }, id) } as never)
+        say({ outcome: 'failed', quota: { resetsAt: 1800000000000 } }, 'q1')
+        say({ outcome: 'failed', quota: { resetsAt: null } }, 'q2')
+        say({ outcome: 'success', quota: { resetsAt: 5 } }, 'q3')
+        await new Promise((r) => setTimeout(r, 5))
+        expect(h.calls.map((c) => (c[1] as { quota?: unknown }).quota)).toEqual([{ resetsAt: 1800000000000 }, { resetsAt: null }, undefined])
+    })
+
+    it('the refusal in an answer becomes a fact with the time it names', () => {
+        const h = harness(), facts: unknown[][] = []
+        h.engine.setV2FactSink({ toolCall: () => {}, approvalWait: () => {}, machineState: () => {}, accountState: (...a) => void facts.push(a) })
+        h.engine.handleRealtimeEvent({ type: 'message-received', sessionId: h.session.id, message: { id: 'm9', seq: 1, localId: null, createdAt: Date.parse('2026-12-08T22:00:00+09:00'), content: { role: 'agent', content: { type: 'output', data: { type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: "You've hit your weekly limit · resets Dec 11 at 11am (Asia/Tokyo)" }] } } } } } } as never)
+        expect(facts).toEqual([[h.session.id, 'unknown', 'quota', 'm9', Date.parse('2026-12-11T11:00:00+09:00')]])
     })
 
     it('a session that stops sending keep-alives (kill -9, no session-end) is reported offline once', () => {
@@ -111,6 +128,12 @@ describe('SyncEngine → lines runtime (RoundProtocolSink)', () => {
         expect(sent[0]).toEqual({ round: { roundId: 'r' } })
         expect(sent[1]).toEqual({ source: 'status-pack', appendSystemPrompt: '你是测试员' })
         expect(sent[2]).toEqual({ appendSystemPrompt: '你是测试员' })
+        // The rules of the plugins take tools away: a message can neither bring its own nor lift them.
+        const plugins = { key: 'dispatch:1:strict', limits: [], remind: [], readOnly: true }
+        await h.engine.sendMessage(h.session.id, { text: 'free', meta: { linePlugins: { key: '', limits: [], remind: [], readOnly: false } } })
+        await h.engine.sendMessage(h.session.id, { text: 'round', meta: { linePlugins: null } }, { linePlugins: plugins })
+        expect(sent[3]).toEqual({})
+        expect(sent[4]).toEqual({ linePlugins: plugins })
     })
 
     it('forwards session alive (with thinking) and session end', () => {
@@ -144,5 +167,30 @@ describe('SyncEngine → v2 facts (V2FactSink)', () => {
         const out = (id: string, message: unknown) => ({ id, seq: 1, localId: null, createdAt: Date.now(), content: { role: 'agent', content: { type: 'output', data: { type: 'assistant', message } } } })
         h.engine.handleRealtimeEvent({ type: 'message-received', sessionId: h.session.id, message: out('m1', { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'git push origin main' } }] }) } as never)
         expect(facts).toEqual([['tool', h.session.id, 'Bash', 'git push origin main', 'm1:0']])
+    })
+
+    it('a tool call fact that cannot be written is logged; the other facts and the message go on', () => {
+        const h = harness()
+        const facts: unknown[][] = []
+        h.engine.setV2FactSink({
+            toolCall: (...a) => {
+                if (a[2] === 'bad') throw new Error('event data over 512 bytes: tool_call')
+                facts.push(a)
+            },
+            approvalWait() {}, accountState() {}, machineState() {},
+        })
+        const seen: string[] = []
+        h.engine.subscribe((e) => void seen.push(e.type))
+        const logged = spyOn(console, 'error').mockImplementation(() => {})
+        try {
+            const content = ['bad', 'ls'].map((command) => ({ type: 'tool_use', name: 'Bash', input: { command } }))
+            const message = { id: 'm2', seq: 1, localId: null, createdAt: Date.now(), content: { role: 'agent', content: { type: 'output', data: { type: 'assistant', message: { content } } } } }
+            expect(() => h.engine.handleRealtimeEvent({ type: 'message-received', sessionId: h.session.id, message } as never)).not.toThrow()
+            expect(logged).toHaveBeenCalledTimes(1)
+        } finally {
+            logged.mockRestore()
+        }
+        expect(facts).toEqual([[h.session.id, 'Bash', 'ls', 'm2:1']])
+        expect(seen).toContain('message-received')
     })
 })

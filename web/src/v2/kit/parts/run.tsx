@@ -7,7 +7,7 @@ import { Menu, Sheet } from '../Overlays'
 import { Segments } from './me'
 
 /** 模型和思考: an icon, or its words once something is set. Opens the models with what each is good for, by who makes them, and how long to think. */
-export function RunMenu(props: { words: string; look?: 'val' | 'pill'; model: string; models: Choice[]; onModel: (v: string) => void; effort: string; efforts: Choice[]; onEffort: (v: string) => void; onClose?: () => void; /** By tab: where those can be used. */ where?: Record<string, string>; /** Whose quota it uses, on the tab these belong to. The first one is the usual one. */ accounts?: { tab: string; list: Choice[]; value: string; onPick: (v: string) => void } }) {
+export function RunMenu(props: { words: string; look?: 'val' | 'pill'; model: string; models: Choice[]; onModel: (v: string) => void; effort: string; efforts: Choice[]; onEffort: (v: string) => void; onOpen?: () => void; onClose?: () => void; /** By tab: where those can be used. */ where?: Record<string, string>; /** Whose quota it uses, on the tab these belong to. The first one is the usual one. */ accounts?: { tab: string; list: Choice[]; value: string; onPick: (v: string) => void } }) {
     const phone = usePhone(), [open, setOpen] = useState(false), btn = useRef<HTMLSpanElement>(null), [all, setAll] = useState(false), [who, setWho] = useState(false)
     const tabs = [...new Set(props.models.flatMap((m) => (m.tab ? [m.tab] : [])))], [picked, setPicked] = useState(''), tab = picked || props.models.find((m) => m.value === props.model)?.tab || tabs[0] || ''
     const here = tabs.length > 1 ? props.models.filter((m) => m.tab === tab) : props.models, older = (m: Choice) => m.group === '更早的版本'
@@ -35,8 +35,8 @@ export function RunMenu(props: { words: string; look?: 'val' | 'pill'; model: st
     )
     return (
         <span ref={btn} className="m-runpick">
-            {props.words ? <button type="button" className={props.look === 'val' ? 'm-val' : 'm-pill'} aria-haspopup="dialog" aria-expanded={open} aria-label={`模型和思考：${props.words}`} onClick={() => (open ? close() : setOpen(true))}><span className="m-clamp1">{props.words}</span><IconDown className="m-chev" /></button>
-                : <IconButton label="模型和思考" onClick={() => (open ? close() : setOpen(true))}><IconBrain /></IconButton>}
+            {props.words ? <button type="button" className={props.look === 'val' ? 'm-val' : 'm-pill'} aria-haspopup="dialog" aria-expanded={open} aria-label={`模型和思考：${props.words}`} onClick={() => { if (open) close(); else { props.onOpen?.(); setOpen(true) } }}><span className="m-clamp1">{props.words}</span><IconDown className="m-chev" /></button>
+                : <IconButton label="模型和思考" onClick={() => { if (open) close(); else { props.onOpen?.(); setOpen(true) } }}><IconBrain /></IconButton>}
             {!open ? null : phone ? <Sheet title="模型和思考" onClose={close} foot={<Button kind="primary" onClick={close}>好了</Button>}><div className="m-runpick__s">{inside}</div></Sheet>
                 : <Menu trigger={btn} label="模型和思考" onClose={close}>{inside}</Menu>}
         </span>

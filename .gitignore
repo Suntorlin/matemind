@@ -6,6 +6,7 @@
 **/dist-demo/
 **/.vitepress/cache/
 **/dist-exe/
+cli/.bundle/
 **/*.tsbuildinfo
 hub/src/web/embeddedAssets.generated.ts
 

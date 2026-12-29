@@ -4,7 +4,12 @@
  * employee card aggregates line, memory and issue state into one view, so it reads those
  * tables but never writes them.
  */
+import { blobsOf } from '../../blobs/blobStore'
+import { restorePage } from '../../blobs/pageMedia'
+import { dutyText } from '../plan/duty'
+import { areaRows, readAreas, telling, withMoved, type Person } from '../plan/areas'
 import { isAsleep } from '../lines/sleep'
+import { changesOf } from '../kernel/changes'
 import { allowedWorkdirRoots, workdirRefusal } from '../kernel/workdirs'
 import type { Database } from 'bun:sqlite'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -101,18 +106,19 @@ export function rowToMemory(r: Record<string, unknown>): MemoryEntry {
     }
 }
 
+/** A page with a picture missing is looked at again after this. */
+const GAP_MS = 5_000
+
 /** A machine with no machine_state event yet counts as online if its row was touched this recently. */
 export const MACHINE_FRESH_MS = 2 * 60_000
 
 export class IdentityQueries {
     constructor(private readonly db: Database, private readonly ns: string, private readonly files: IdentityFiles, private readonly now: () => number = () => Date.now()) {}
 
-    private there: { at: number; map: Map<string, boolean> } | null = null
-    /** For the cards of a whole list: read once a second at most. An instance without the machines table has none. */
+    /** For the cards of a whole list. An instance without the machines table has none. */
     private isThere(machineId: string | null): boolean {
-        const at = this.now()
-        if (!this.there || Math.abs(at - this.there.at) > 1000) { try { this.there = { at, map: this.machineOnline() } } catch { this.there = { at, map: new Map() } } }
-        return !!machineId && this.there.map.get(machineId) === true
+        if (!machineId) return false
+        try { return changesOf(this.db).cached('machinesOnline', this.now(), () => this.machineOnline()).get(machineId) === true } catch { return false }
     }
 
     /**
@@ -125,7 +131,9 @@ export class IdentityQueries {
         const out = new Map<string, boolean>()
         const now = this.now()
         for (const m of this.db.query('SELECT id, active, active_at FROM machines WHERE namespace = ?').all(this.ns) as { id: string; active: number | null; active_at: number | null }[]) {
-            out.set(m.id, m.active === 1 && m.active_at != null && now - m.active_at <= MACHINE_FRESH_MS)
+            const fresh = m.active === 1 && m.active_at != null && now - m.active_at <= MACHINE_FRESH_MS
+            if (fresh) changesOf(this.db).until(m.active_at! + MACHINE_FRESH_MS + 1)
+            out.set(m.id, fresh)
         }
         const events = this.db.query(`SELECT json_extract(e.data, '$.machineId') AS machine_id, json_extract(e.data, '$.online') AS online
             FROM line_events e JOIN (SELECT json_extract(data, '$.machineId') AS mid, MAX(id) AS last FROM line_events WHERE namespace = ? AND type = 'machine_state' GROUP BY mid) t ON e.id = t.last`)
@@ -170,7 +178,7 @@ export class IdentityQueries {
         const latest = this.db.query(`SELECT m.text FROM memory_entries m JOIN memory_entry_tags t ON t.memory_id = m.id AND t.kind = 'coord' AND t.key = 'employee' AND t.value = ?
             WHERE m.status = 'active' ORDER BY m.updated_at DESC, m.id LIMIT 1`).get(e.id) as { text: string } | null
         const open = this.db.query(`SELECT count(*) AS n FROM work_lines w JOIN line_specs s ON s.line_id = w.id
-            WHERE s.employee_id = ? AND w.kind NOT IN ('main','key') AND w.status IN ${ACTIVE}`).get(e.id) as { n: number }
+            WHERE s.employee_id = ? AND w.kind NOT IN ('main','key') AND w.status IN ${ACTIVE} AND NOT (w.status = 'delivered' AND w.upstream = 'line')`).get(e.id) as { n: number }
         return {
             id: e.id, name: e.name, avatar: e.emoji, role: roleLine(this.files.read(e.home_path, 'SOUL.md')), machineId: e.machine_id, mainLineId: main?.id ?? null,
             state: state as 'idle' | 'working' | 'waiting_user' | 'offline' | 'paused', domains, residentUsed: resident.n, residentLimit: limit,
@@ -214,6 +222,35 @@ export class IdentityQueries {
             card: this.card(e),
             identity: { soul: this.files.read(e.home_path, 'SOUL.md') ?? '', agents: this.files.read(e.home_path, 'AGENTS.md') ?? '' },
             items, recentMemories: recent, issues,
+        }
+    }
+
+    /** Everybody with what they answer for, for the one table (plan/areas.ts). */
+    people(): Person[] {
+        return this.employees().map((e) => ({
+            id: e.id, name: e.name, position: positionOf(this.db, this.ns, e.id),
+            duty: dutyText(this.files.read(e.home_path, 'SOUL.md') ?? ''), areas: readAreas(this.files.read(e.home_path, 'AGENTS.md') ?? ''),
+        }))
+    }
+
+    /**
+     * The user gave a thing with these words to somebody else: what it is about goes to the one who has it now, and away from the one
+     * who had it. In the file of the employee, so it can be read and deleted there. Only for a move the user made.
+     */
+    moved(words: string, from: string | null, to: string): void {
+        if (!this.files.write || from === to) return
+        const people = this.people(), said = (p: Person) => `${p.name} ${p.areas.list.map((a) => [a.area, a.example, ...a.words].join(' ')).join(' ')}`.toLowerCase()
+        if (people.find((p) => p.id === to)?.position !== 'staff') return
+        // A word that others are given things with, or that names what somebody answers for, tells nobody apart.
+        const given = this.db.query(`SELECT count(DISTINCT coalesce(s.employee_id, p.final_employee_id)) AS n FROM plan_parts p LEFT JOIN line_specs s ON s.line_id = p.final_line_id
+            WHERE p.namespace = ? AND p.run_at IS NOT NULL AND instr(lower(p.words), lower(?)) > 0 AND coalesce(s.employee_id, p.final_employee_id) NOT IN (?, ?)`)
+        const add = telling(words, (w) => people.some((p) => said(p).includes(w.toLowerCase())) || (given.get(this.ns, w, to, from ?? '') as { n: number }).n >= 2)
+        if (!add.length) return
+        for (const [id, change] of [[to, { add }], [from, { drop: add }]] as const) {
+            const home = this.employees().find((e) => e.id === id)?.home_path
+            const agents = home ? this.files.read(home, 'AGENTS.md') : null
+            const next = home && agents !== null ? withMoved(agents, change) : null
+            if (home && next !== null) this.files.write(home, 'AGENTS.md', next)
         }
     }
 
@@ -282,7 +319,7 @@ export class IdentityQueries {
                     WHERE w.namespace = ? AND coalesce(s.title, '') LIKE ? ORDER BY w.status IN ${ACTIVE} DESC, w.updated_at DESC LIMIT ?`).all(this.ns, like, limit) as Row[]
                 break
             case 'employee':
-                rows = this.employees().filter((e) => e.name.includes(query ?? '')).slice(0, limit).map((e) => ({ id: e.id, title: e.name, state: this.card(e).state }))
+                rows = areaRows(this.people(), query).slice(0, limit).map(({ id, row }) => ({ id, title: row, state: this.card(this.employee(id)!).state }))
                 break
             case 'machine': {
                 const online = this.machineOnline()
@@ -371,7 +408,8 @@ export class IdentityQueries {
 
     reportList(q: { cursor?: string; limit: number; q?: string; employeeId?: string; lineId?: string; kind?: 'delivery' | 'material' | 'all'; refs?: string }) {
         if (q.refs !== undefined) return { items: this.reportsAt(q.refs.split(',').filter(Boolean).slice(0, 200)), nextCursor: null }
-        const where: string[] = ['r.namespace = ?']
+        // +: for one line its few reports are looked up, not every report in the order of the list.
+        const where: string[] = [q.lineId ? '+r.namespace = ?' : 'r.namespace = ?']
         const args: (string | number)[] = [this.ns]
         // q: a title fragment, or exactly a share token (revoked ones too) of the report.
         if (q.q) { where.push('(r.title LIKE ? OR r.id IN (SELECT report_id FROM report_shares WHERE token = ?))'); args.push(`%${q.q}%`, q.q) }
@@ -380,6 +418,10 @@ export class IdentityQueries {
         if (q.lineId) {
             // The line and its whole subtree: a report delivered on any of them, or written by a session bound to one.
             const tree = 'WITH RECURSIVE tree(id) AS (SELECT ? UNION SELECT w.id FROM work_lines w JOIN tree ON w.parent_id = tree.id)'
+            // First the few reports this can be about, through indexes: the rule itself looks at every report there is.
+            where.push(`r.id IN (${tree} SELECT d3.report_id FROM deliveries d3 WHERE d3.line_id IN (SELECT id FROM tree) AND d3.report_id IS NOT NULL
+                UNION SELECT r3.id FROM reports r3 WHERE r3.session_id IN (SELECT b3.session_id FROM line_bindings b3 WHERE b3.line_id IN (SELECT id FROM tree)))`)
+            args.push(q.lineId)
             where.push(`(r.id IN (${tree} SELECT d3.report_id FROM deliveries d3 WHERE d3.line_id IN (SELECT id FROM tree) AND d3.report_id IS NOT NULL)
                 OR b.line_id IN (${tree} SELECT id FROM tree))`)
             args.push(q.lineId, q.lineId)
@@ -420,7 +462,10 @@ export class IdentityQueries {
         const id = r.id
         const md = this.db.query('SELECT markdown FROM reports WHERE id = ?').get(id) as { markdown: string }
         const page = this.db.query('SELECT html FROM report_pages WHERE report_id = ?').get(id) as { html: string } | null
-        return { summary: this.reportSummary(r), markdown: md.markdown, html: page?.html ?? null }
+        const html = page ? restorePage(page.html, blobsOf(this.db)) : null
+        // The file of a picture is not there. It may come back (a backup, the trash), and no table says so.
+        if (html?.includes(';matemind-blob,sha256:')) changesOf(this.db).until(this.now() + GAP_MS)
+        return { summary: this.reportSummary(r), markdown: md.markdown, html }
     }
 }
 

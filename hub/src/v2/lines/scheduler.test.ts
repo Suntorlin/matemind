@@ -337,6 +337,74 @@ describe('spawn operations', () => {
         expect(h.db.query<{ reason: string }, [string]>('SELECT reason FROM line_bindings WHERE line_id = ? AND unbound_at IS NULL').get(clone.lineId)!.reason).toBe('wake')
     })
 
+    describe('a session that says it is busy with no round on it', () => {
+        const MIN = 60_000
+        const failedWakes = (h: Awaited<ReturnType<typeof linesHarness>>) => h.db.query<{ data: string }, []>("SELECT data FROM line_events WHERE type = 'heal'").all().map((r) => JSON.parse(r.data) as unknown)
+        async function falseBusy() {
+            const x = await withClone()
+            await x.h.turn(x.cs)
+            x.h.runner.session(x.cs).presence = 'busy'
+            x.h.runner.busyFrom.set(x.cs, x.h.clock.now())
+            const before = x.h.runner.lastRound(x.cs).roundId
+            const post = (id: string) => x.h.s.post(x.M, { requestId: id, to: [x.clone.lineId], kind: 'message', text: id, workLineId: x.clone.lineId })
+            return { ...x, before, post }
+        }
+
+        test('gets words at once when it said so for 35 minutes and did nothing', async () => {
+            const { h, cs, before, post } = await falseBusy()
+            h.clock.advance(8 * 60 * MIN)
+            await post('brief')
+            await h.s.tick()
+            expect(h.runner.lastRound(cs).roundId).not.toBe(before)
+            expect(h.runner.lastRound(cs).items[0]!.text).toContain('brief')
+            expect(h.runner.spawns).toHaveLength(1) // the same session, no second one beside it
+        })
+
+        test('is left alone while it may work on a turn of its own; a wake that changed nothing is written down as failed, once', async () => {
+            const { h, clone, cs, before, post } = await falseBusy()
+            await post('brief')
+            h.clock.advance(11 * MIN)
+            await h.s.tick()
+            expect(await h.s.wakeLine(clone.lineId, 'waiting', 'ob1')).toBe(false)
+            expect(await h.s.wakeLine(clone.lineId, 'waiting', 'ob1')).toBe(false)
+            expect(h.runner.lastRound(cs).roundId).toBe(before)
+            expect(failedWakes(h)).toEqual([{ ruleKey: 'patrol.queue_wait', action: 'revive_line', target: `line:${clone.lineId}`, ok: false }])
+            // A tool call is a sign of work: the 35 minutes begin again.
+            h.kernel.events.append({ type: 'tool_call', lineId: clone.lineId as never, data: { sessionId: cs, tool: 'Bash', command: '' }, actor: 'system:v1' })
+            h.clock.advance(30 * MIN)
+            await h.s.tick()
+            expect(h.runner.lastRound(cs).roundId).toBe(before)
+            h.clock.advance(6 * MIN)
+            expect(await h.s.wakeLine(clone.lineId, 'waiting', 'ob2')).toBe(true)
+            expect(h.runner.lastRound(cs).roundId).not.toBe(before)
+            expect(failedWakes(h)).toHaveLength(1)
+        })
+
+        test('only just busy, after hours of nothing: it is believed', async () => {
+            const { h, cs, before, post } = await falseBusy()
+            h.clock.advance(8 * 60 * MIN)
+            h.runner.busyFrom.set(cs, h.clock.now())
+            await post('brief')
+            await h.s.tick()
+            expect(h.runner.lastRound(cs).roundId).toBe(before)
+        })
+
+        test('a round that runs is never doubled, however long it takes', async () => {
+            const { h, clone, cs, before, post } = await falseBusy()
+            h.runner.session(cs).presence = 'idle'
+            await post('long work')
+            const running = h.runner.lastRound(cs).roundId
+            expect(running).not.toBe(before)
+            await h.s.onRoundAck(cs, running, h.runner.lastRound(cs).bindingVersion, 'running')
+            h.runner.session(cs).presence = 'busy'
+            await post('more')
+            h.clock.advance(5 * 60 * MIN)
+            await h.s.tick()
+            expect(await h.s.wakeLine(clone.lineId, 'waiting', 'ob1')).toBe(false)
+            expect(h.runner.lastRound(cs).roundId).toBe(running)
+        })
+    })
+
 })
 
 describe('restart recovery', () => {

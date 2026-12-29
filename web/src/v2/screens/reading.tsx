@@ -1,6 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import type { Ask as AskItem } from '../api/desk'
-import type { AgentState, Decision } from '../api/model'
+import type { AgentState } from '../api/model'
 import { useReport } from '../api/hooks'
 import { Avatar, Contents, Fail, Headline, Load, NewTab, P, ReportView, useEmployeeName } from '../kit'
 
@@ -9,8 +8,7 @@ import { Avatar, Contents, Fail, Headline, Load, NewTab, P, ReportView, useEmplo
 /** Words that ask instead of deciding. When in doubt it is a question: a question never closes the decision. */
 export const isQuestion = (t: string) => /[？?]\s*$/.test(t.trim()) || /^(?:what|why|how|which|who|when|where|is|are|do|does|did|can|could|should|would|will)\b/i.test(t.trim()) || /(吗|呢|什么|多少)/.test(t.replace(/没什么|什么都/g, ''))
 
-/** An open ask as the side shows it. */
-export const askDecision = (a: AskItem): Decision => ({ id: a.id, question: a.question, options: a.options.map((o) => ({ id: o.id, label: o.label, primary: o.recommended })) })
+export { askDecision } from './askDecision'
 
 export function By(props: { who: string | null; state?: AgentState; children?: ReactNode; end?: ReactNode }) {
     const name = useEmployeeName(props.who)
@@ -39,10 +37,10 @@ export const cameFromReport = (report?: string) => !!report && left.report === r
 const Titled = (props: { children: ReactNode; end: ReactNode }) => (props.end ? <div className="m-titled">{props.children}{props.end}</div> : <>{props.children}</>)
 
 /** One report as an article: who, when, the title, the whole text. bare: who and when already stand above it. seek: comes to the top when it is there. */
-export function ReportArticle(props: { id: string; beside?: string[]; who?: string | null; bare?: boolean; seek?: boolean; /** With a way to its own page in a new tab. */ tab?: boolean; /** 返回 and a way on, in one line with the title. */ back?: ReactNode; on?: ReactNode; /** Nobody to send 批注 to. */ noNotes?: boolean }) {
+export function ReportArticle(props: { id: string; beside?: string[]; who?: string | null; bare?: boolean; seek?: boolean; /** With a way to its own page in a new tab. */ tab?: boolean; /** 返回 and a way on, in one line with the title. */ back?: ReactNode; on?: ReactNode; /** Between the title and the text. */ under?: ReactNode; /** Nobody to send 批注 to. */ noNotes?: boolean }) {
     const q = useReport(props.id), top = useRef<HTMLDivElement>(null), there = q.data !== undefined
     useEffect(() => { if (props.seek && there) top.current?.scrollIntoView?.({ block: 'start' }) }, [props.seek, there])
-    const bar = (title: ReactNode, toc?: ReactNode) => (props.back ? <div className="m-work__head m-work__head--title">{props.back}{title}{toc}{props.on}</div> : <>{title}{toc}</>)
+    const bar = (title: ReactNode, toc?: ReactNode) => (props.back ? <div className="m-work__head m-work__head--title">{props.back}{title}{toc}{props.on}</div> : <>{title}{toc ? props.under : null}{toc}</>)
     const tab = (id: string) => (props.tab ? <NewTab to={P.report(id)} label="在新标签页打开这份报告" /> : null)
     return (
         <>
@@ -53,6 +51,7 @@ export function ReportArticle(props: { id: string; beside?: string[]; who?: stri
                 {r.html && !props.bare && !props.back ? <By who={r.employeeId ?? props.who ?? null} state="done">{r.date}</By> : null}
                 {/* A web page has its own title on it. */}
                 {bar(r.html && !props.back ? <h1 className="m-sr">{r.title}</h1> : <Titled end={tab(r.id)}><Title title={r.title} who={props.bare ? null : r.employeeId ?? props.who ?? null} when={props.bare ? '' : r.date} /></Titled>, <Contents report={r} beside={props.beside} bar={!!props.back} />)}
+                    {props.back ? props.under : null}
                 <ReportView report={r} beside={props.beside} notes={props.noNotes ? undefined : props.id} end={tab(r.id)} />
             </>
         )}</Get>

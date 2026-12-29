@@ -329,7 +329,7 @@ describe('T12: state writes go through the contract tables', () => {
         await h.s.drain()
         expect(h.s.line(clone.lineId)!.status).toBe('closed')
         expect(h.db.query<{ status: string }, []>(`SELECT status FROM line_queue WHERE text = 'long job'`).get()!.status).toBe('uncertain')
-        expect(h.runner.session(main.id).rounds.flatMap((x) => x.items).some((i) => i.kind === 'notice' && i.text.includes('closed while your message was running'))).toBe(true)
+        expect(h.runner.session(main.id).rounds.flatMap((x) => x.items).some((i) => i.kind === 'notice' && i.text.includes('你关了《') && i.text.includes('当时正在做，可能做了一半'))).toBe(true)
     })
 
     test('a spawn move outside SPAWN_STATE_MACHINE is refused', async () => {

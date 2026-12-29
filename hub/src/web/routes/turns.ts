@@ -3,7 +3,7 @@ import { z } from 'zod'
 
 import type { SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
-import { omitInlineMedia } from '../inlineMedia'
+import { messagesForWeb } from '../messageMedia'
 import { requireSessionFromParam, requireSyncEngine } from './guards'
 
 const turnsQuerySchema = z.object({
@@ -60,7 +60,7 @@ export function createTurnsRoutes(getSyncEngine: () => SyncEngine | null): Hono<
             return c.json({ error: 'Turn not found' }, 404)
         }
 
-        return c.json(omitInlineMedia(result))
+        return c.json({ ...result, messages: messagesForWeb(sessionId, result.messages) })
     })
 
     return app

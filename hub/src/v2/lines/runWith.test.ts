@@ -83,8 +83,8 @@ describe('MATEMIND_LINES_AUTOSPAWN_DISABLED and colleagues', () => {
 describe('modelList', () => {
     test('what sessions really ran on: a new one joins the list, and 默认 is what work without a choice is started with', async () => {
         const t = await app(), plain = await t.open(), picked = await t.open({ model: 'haiku' })
-        t.h.db.exec('UPDATE employees SET model = NULL; CREATE TABLE messages (id TEXT, session_id TEXT, content TEXT, created_at INTEGER)')
-        const ran = (l: string, model: string) => t.h.db.query('INSERT INTO messages VALUES (?, ?, ?, 1)').run(l, t.h.s.line(l)!.current_session_id, JSON.stringify({ role: 'agent', content: { data: { type: 'assistant', message: { model, content: [] } } } }))
+        t.h.db.exec('UPDATE employees SET model = NULL; CREATE TABLE messages (id TEXT, session_id TEXT, content TEXT, created_at INTEGER, seq INTEGER)')
+        const ran = (l: string, model: string) => t.h.db.query('INSERT INTO messages VALUES (?, ?, ?, 1, 1)').run(l, t.h.s.line(l)!.current_session_id, JSON.stringify({ role: 'agent', content: { data: { type: 'assistant', message: { model, content: [] } } } }))
         ran(plain, 'claude-opus-5-5'); ran(picked, 'claude-haiku-6-0')
         const list = modelList(t.h.s, t.h.clock.now())
         expect(list.default).toBe('claude-opus-5-6')

@@ -3,12 +3,14 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useAskStates } from '../api/hooks'
 import type { Ask as AskItem, AskFate, Lost } from '../api/desk'
 import { useSay } from '../api/outbox'
-import { Button, Options, TextButton, draftIn, plain, toast, useEmployeeName, why } from '../kit'
-import { KEPT } from './answering'
-import { askDecision } from './reading'
+import { Button, Options, P, TextButton, draftIn, plain, toast, useEmployeeName, useGo, why } from '../kit'
+import { KEPT, WENT } from './answering'
+import { askDecision } from './askDecision'
 
 /** pick: what the user chose before the page knew that the question is gone. It was not recorded, and must not be lost. */
 export type LostAsk = Lost & { ask: AskItem; pick?: string }
+/** The cursor of the user is in its box, also when nothing is written yet. */
+const atIt = (a: AskItem) => document.activeElement?.closest('[data-ask]')?.getAttribute('data-ask') === a.id && !!document.activeElement?.closest('.m-sayown')
 
 /** The error of an answer to a question that is not there: what became of it. */
 export const lostOf = (e: unknown): Lost | null => { const x = e as { code?: string; lost?: Lost } | null; return x?.code === 'not_found' ? x.lost ?? { why: why(e) } : null }
@@ -37,7 +39,10 @@ export function useLost(shown: AskItem[], live: AskItem[] | undefined) {
     const [lost, setLost] = useState<Map<string, LostAsk>>(new Map()), [picks, setPicks] = useState<Map<string, string>>(new Map()), [closed, setClosed] = useState<string[]>([])
     const has = (id: string) => !!live?.some((a) => a.id === id)
     const missing = live ? shown.filter((a) => !has(a.id) && !lost.has(a.id) && !closed.includes(a.id)) : []
-    useFates(missing, (fates) => { const gone = fates.flatMap((f) => { const ask = missing.find((a) => a.id === f.id); return ask && f.state === 'gone' ? [{ ...(f.lost ?? { why: '报告里没有这道题了' }), ask }] : [] }); if (gone.length) setLost((m) => new Map([...m, ...gone.map((l) => [l.ask.id, l] as const)])) })
+    useFates(missing, (fates) => { const gone = fates.flatMap((f) => { const ask = missing.find((a) => a.id === f.id); if (!ask) return []
+        // It went by itself: without a word, the reason stands in 概览. Not from under their hand: words they are writing stay where they are.
+        if (f.state === 'closed' && f.lost && (begun(ask) || atIt(ask))) return [{ ...f.lost, ask }]
+        return f.state === 'gone' ? [{ ...(f.lost ?? { why: '报告里没有这道题了' }), ask }] : [] }); if (gone.length) setLost((m) => new Map([...m, ...gone.map((l) => [l.ask.id, l] as const)])) })
     return {
         /** Without those that are asked again. */
         list: [...lost.values()].filter((l) => !has(l.ask.id) && !closed.includes(l.ask.id)).map((l): LostAsk => ({ ...l, pick: picks.get(l.ask.id) })),
@@ -49,11 +54,12 @@ export function useLost(shown: AskItem[], live: AskItem[] | undefined) {
 
 /** Sends one sentence to the item the question belongs to. */
 export function useTell() {
-    const { say, busy } = useSay()
+    const { say, busy } = useSay(), go = useGo()
     /** True = it is on its way, or waits here for the network. */
     const tell = async (a: AskItem, name: string, said: { pick: string } | { words: string }, line = a.lineId): Promise<boolean> => {
         if (!line) { toast('这题没有对应的事项，发不出去。字还在'); return false }
-        try { toast((await say({ line, text: asMessage(a, said), files: [], draft: `own:${a.id}` })) === 'kept' ? KEPT : `发给${name}了`); return true } catch (e) { toast(`没发出去：${why(e)}。你选的还在这里`); return false }
+        let went = ''
+        try { const r = await say({ line, text: asMessage(a, said), files: [], draft: `own:${a.id}` }, { went: (id) => { went = id } }); if (went) toast(WENT, { label: '去看', run: () => go(P.item(went)) }); else toast(r === 'kept' ? KEPT : `发给${name}了`); return true } catch (e) { toast(`没发出去：${why(e)}。你选的还在这里`); return false }
     }
     return { tell, busy }
 }

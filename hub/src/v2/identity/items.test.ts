@@ -64,6 +64,10 @@ describe('find kind=item, get line', () => {
         await t.s.post(t.user, { requestId: 'more', to: [b], kind: 'message', text: '收到了吗', workLineId: b }); await t.s.drain()
         await t.answers(b, '好')
         expect(conclusionOf(t.db, b)!.text).toBe('松树、柳树、杨树')
+        // It said whom it waits for: a colleague who asks hears that, not 「等用户看」.
+        await t.s.post(t.user, { requestId: 'go', to: [b], kind: 'message', text: '那就上线', workLineId: b }); await t.s.drain()
+        await t.call('waiting_on', t.as(b), { who: 'Matemind', what: '上线', request_id: 'w' }); await t.answers(b, '好，交给 Matemind 上线了')
+        expect((await t.call('get', t.as(a), { ref: `line/${b}` })).detail.card.state).toBe('在等Matemind：上线')
     })
     test('mine by default, a colleague by id or all; over for some days = gone', async () => {
         const t = await app(), a = await t.give('A', '甲的事'), b = await t.give('B', '乙的事')
@@ -84,8 +88,21 @@ describe('find kind=item, get line', () => {
         const { detail } = await t.call('get', t.as(a), { ref: `line/${a}` })
         expect(detail.card).toMatchObject({ state: '交了，等用户看', conclusion: '用户选了「文艺」，问的是要什么感觉' })
         expect(detail.lastDelivery.text).toBe('三个名字写好了。')
-        expect(detail.decisions).toMatchObject([{ question: '要什么感觉？', choice: '文艺' }])
+        expect(detail.decisions).toMatchObject([{ question: '要什么感觉？', choice: '文艺' }, { said: '起三个店名' }])
         expect(detail.brief).toBe('起三个店名')
+    })
+    test('its own employee gets the timeline with their words; a colleague gets the decisions as before, and no words', async () => {
+        const t = await app(), a = await t.give('A', '起三个店名'), b = await t.give('B', '记账')
+        t.db.query(`INSERT INTO inbox_items (id, namespace, kind, title, line_id, status, payload, created_at, updated_at) VALUES ('i1', 'default', 'decision', 'x', ?, 'done', ?, 1, ?)`).run(a, JSON.stringify({ question: '要什么感觉？', options: [{ id: 'b', label: '文艺' }], source: 's', answer: 'b' }), t.clock.now())
+        t.clock.advance(60_000); await t.s.post(t.user, { requestId: 'say', to: [a], kind: 'message', text: '名字不要超过四个字', workLineId: a }); await t.s.drain()
+        const own = (await t.call('get', t.as(a), { ref: `line/${a}` })).detail, other = (await t.call('get', t.as(b), { ref: `line/${a}` })).detail
+        expect(own.decisionsNote).toContain('线索，不算同意')
+        expect(own.decisions).toMatchObject([{ said: '名字不要超过四个字', from: '对话' }, { question: '要什么感觉？', choice: '文艺', from: '提问卡' }, { said: '起三个店名' }])
+        expect(other.decisions).toEqual([{ question: '要什么感觉？', choice: '文艺', at: expect.any(Number) }])
+        expect(other.decisionsNote).toBeUndefined(); expect(JSON.stringify(other)).not.toContain('四个字')
+        // A helper is no item of the list; what was decided about its thing is there for it.
+        const { lineId: helper } = await t.s.open(t.as(a), { kind: 'clone', requestId: 'h', parentId: a, title: '查重名', brief: '查重名', message: { text: '查重名' } } as never); await t.s.drain()
+        expect((await t.call('get', t.as(helper), { ref: `line/${helper}` })).detail.decisions).toMatchObject([{ said: '名字不要超过四个字' }, { choice: '文艺' }, { said: '起三个店名' }])
     })
     test('a delivery of a thing that is over leaves the inbox', async () => {
         const t = await app(), a = await t.give('A', '列三种树')

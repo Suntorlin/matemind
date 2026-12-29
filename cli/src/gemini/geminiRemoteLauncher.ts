@@ -1,5 +1,6 @@
 import { hubStart } from '@/agent/utils/hubStart';
 import React from 'react';
+import { linePolicy } from '@/v2/plugins/linePolicy';
 import { isEmployeeMainSession } from '@/agent/utils/mainSessionDispatch';
 import { logger } from '@/ui/logger';
 import { buildMatemindMcpBridge } from '@/codex/utils/buildMatemindMcpBridge';
@@ -88,7 +89,7 @@ class GeminiRemoteLauncher extends RemoteLauncherBase {
             session.client,
             backend,
             () => session.getPermissionMode() as PermissionMode | undefined,
-            isEmployeeMainSession()
+            () => isEmployeeMainSession() || linePolicy.readOnly
         );
         this.applyDisplayMode(session.getPermissionMode() as PermissionMode, runtimeConfig.model);
 

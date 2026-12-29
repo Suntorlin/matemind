@@ -50,6 +50,23 @@ describe('过一遍', () => {
         click(screen.getByRole('button', { name: '看依据：为什么推荐画人的' }))
         expect(document.querySelector('.m-hit')?.textContent).toContain('48 张橱窗海报')
     })
+    it('on a phone the questions fold when the user reads on, a tap opens them, and the next question comes open', async () => {
+        open('/review', { answerAsk: async () => {} })
+        await head('冬季橱窗用哪张海报？')
+        const line = () => screen.getByRole('button', { name: /个要你定$/ }), text = document.querySelector('.m-work__main')!
+        const read = (from: number) => { fireEvent.touchMove(text); for (const top of [from, from + 40]) { text.scrollTop = top; fireEvent.scroll(text) } }
+        expect(line()).toHaveAttribute('aria-expanded', 'true')
+        read(10)
+        expect(line()).toHaveAttribute('aria-expanded', 'false')
+        expect(line()).toHaveTextContent('冬季橱窗用哪张海报？')
+        click(line())
+        expect(line()).toHaveAttribute('aria-expanded', 'true')
+        click(line())
+        expect(line()).toHaveAttribute('aria-expanded', 'false')
+        press({ key: '2' })
+        await screen.findByText('第 2 件，共 5 件')
+        expect(line()).toHaveAttribute('aria-expanded', 'true')
+    })
     it('a number key picks and moves on; the toast takes it back', async () => {
         const answerAsk = vi.fn(async () => {}), reopenAsk = vi.fn(async () => {})
         open('/review', { answerAsk, reopenAsk })
@@ -171,6 +188,46 @@ describe('过一遍', () => {
         await screen.findByText('第 2 件，共 5 件')
         expect(answerAsk).toHaveBeenCalledWith('report:cover:0', { note: '用 B，字再大一点' }, expect.any(String))
     })
+    /** On a phone the user picks a photo with the clip button; the input behind it is hidden. */
+    const attach = async (name: string) => {
+        fireEvent.change(document.querySelector('.m-dock input[type="file"]')!, { target: { files: [new File(['x'], name, { type: 'text/plain' })] } })
+        await waitFor(() => { expect(screen.getByText(name)).toBeInTheDocument(); expect(screen.getByRole('button', { name: '发送' })).toBeInTheDocument() })
+    }
+    it('words with a file go to the employee and decide nothing; a failure keeps both, and one press decides with the words', async () => {
+        let down = true
+        const reply = vi.fn(async (..._: unknown[]) => { if (down) throw new SourceError('服务器没响应') }), answerAsk = vi.fn(async (..._: unknown[]) => {})
+        open('/review', { reply, answerAsk })
+        await head('冬季橱窗用哪张海报？')
+        await attach('封面.txt')
+        say('问一句，或者说怎么改', '照这张改')
+        await screen.findByText(/字和附件都还在框里/)
+        // The words come back a moment after the toast, when the box can send again.
+        await waitFor(() => expect(screen.getByLabelText('问一句，或者说怎么改')).toHaveValue('照这张改'))
+        await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled())
+        expect(document.querySelector('.m-dock')).toHaveTextContent('封面.txt')
+        down = false
+        say('问一句，或者说怎么改', '照这张改')
+        await screen.findByText(/发过去了，答复会出现在这里。这题还等你定/)
+        expect(reply).toHaveBeenLastCalledWith('i-x', expect.stringMatching(/^《.+》「冬季橱窗用哪张海报？」：照这张改$/), [expect.objectContaining({ name: '封面.txt' })], expect.any(String))
+        expect(answerAsk).not.toHaveBeenCalled()
+        expect(screen.getByText('第 1 件，共 5 件')).toBeInTheDocument()
+        expect(document.querySelector('.m-dock')).not.toHaveTextContent('封面.txt')
+        expect(screen.queryByText(/没发出去/)).toBeNull()
+        expect(within(screen.getByRole('list', { name: '带的附件' })).getByText('封面.txt')).toBeInTheDocument()
+        click(screen.getByRole('button', { name: '不等答复，就按这句定' }))
+        await screen.findByText('第 2 件，共 5 件')
+        expect(answerAsk).toHaveBeenCalledWith('report:cover:0', { note: '照这张改' }, expect.any(String))
+    })
+    it('a question with a file goes with its file, and its answer stands below', async () => {
+        const reply = vi.fn(), answerAsk = vi.fn(async (..._: unknown[]) => {}), base = createMockSource({ latency: 0 })
+        open('/review', { ...base, reply: async (...a) => { reply(...a); return base.reply(...a) }, answerAsk })
+        await head('冬季橱窗用哪张海报？')
+        await attach('封面.txt')
+        say('问一句，或者说怎么改', '这张能用吗？')
+        await screen.findByText(/好，我照这个改/, {}, { timeout: 5000 })
+        expect(reply.mock.calls[0]![2]).toEqual([expect.objectContaining({ name: '封面.txt' })])
+        expect(answerAsk).not.toHaveBeenCalled()
+    })
     it('the words stay in the box when sending fails', async () => {
         open('/review', { answerAsk: async () => { throw new SourceError('服务器没响应') } })
         await head('冬季橱窗用哪张海报？')
@@ -183,14 +240,14 @@ describe('过一遍', () => {
         await head('给 Cloudy 上线权限吗？')
         expect(screen.queryByText(/以后别问我/)).toBeNull()
     })
-    it('S puts one aside; the end lists what was decided by report, each with 撤回', async () => {
+    it('S puts one aside; the end lists what was decided by item, each with 撤回', async () => {
         open('/review?a=inbox%3Aads')
         await head('给云朵再投 200 美元吗？')
         press({ key: 's' })
         await screen.findByText(/第 1 件/)
         for (const key of ['2', '1', '1', '1', '1', '1']) press({ key })
         await head('过完了')
-        const home = screen.getByRole('list', { name: '云朵首页新版：看懂的人变多，城市列表变难找' })
+        const home = screen.getByRole('list', { name: '云朵桌面版上线' })
         expect(within(home).getAllByRole('button', { name: /撤回/ })).toHaveLength(3)
         expect(within(screen.getByRole('list', { name: '你定的' })).getAllByRole('button', { name: /撤回/ })).toHaveLength(3)
         click(within(screen.getByRole('list', { name: '先放着的' })).getByRole('button'))
@@ -596,6 +653,28 @@ describe('事项对话', () => {
         expect(stopWork).toHaveBeenCalledTimes(1)
         expect(pauseItem).not.toHaveBeenCalled()
         expect(screen.queryByRole('button', { name: '停下' })).toBeNull()
+    })
+    it('停下 that does not reach him: the page says so, takes no second press, and 放开它 lets him go', async () => {
+        const base = createMockSource({ latency: 0 }), releaseWork = vi.fn(async (_: string) => { gone = true })
+        let stopping: { since: number; stuck: boolean } | undefined, gone = false
+        const stopWork = vi.fn(async (_: string) => { stopping = { since: Date.now() - 20_000, stuck: true } })
+        open('/items/i-x', { stopWork, releaseWork, conversation: async (id) => { const c = await base.conversation(id); return { ...c, ...(gone ? { stopped: true } : { busy: true, ...(stopping ? { stopping } : {}) }), turns: [...c.turns, { id: 'q9', role: 'me' as const, text: '数到一百' }, ...(gone ? [] : [{ id: 'thinking', role: 'agent' as const, employeeId: c.employeeId, when: '', text: '', blocks: [], memories: 0, thinking: true }])] } } })
+        click(await screen.findByRole('button', { name: '停下' }))
+        expect(await screen.findByText(/停不下来/)).toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: '停下' })).toBeNull()
+        expect(screen.queryByText('停下了')).toBeNull()
+        click(screen.getByRole('button', { name: '放开它' }))
+        await waitFor(() => expect(releaseWork).toHaveBeenCalledTimes(1))
+        expect(releaseWork.mock.calls[0]).toEqual(stopWork.mock.calls[0])
+        expect(await screen.findByText(/停下了，没做完/)).toBeInTheDocument()
+    })
+    it('it does not stop, and words wait behind it: the page of those words says so too, and 撤回 stays', async () => {
+        const base = createMockSource({ latency: 0 }), releaseWork = vi.fn(async (_: string) => {})
+        open('/items/i-x', { releaseWork, conversation: async (id) => { const c = await base.conversation(id); return { ...c, busy: true, stopping: { since: Date.now() - 20_000, stuck: true }, turns: [...c.turns, { id: 'q8', role: 'me' as const, text: '数到一百' }, { id: 'thinking', role: 'agent' as const, employeeId: c.employeeId, when: '', text: '', blocks: [], memories: 0, thinking: true }, { id: 'q9', role: 'me' as const, text: '再写手册', waiting: true }] } } })
+        expect(await screen.findByText(/上一句停不下来/)).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: '撤回' })).toBeInTheDocument()
+        click(screen.getByRole('button', { name: '放开它' }))
+        await waitFor(() => expect(releaseWork).toHaveBeenCalledTimes(1))
     })
     it('概览 pauses the item', async () => {
         const pauseItem = vi.fn(async () => {})

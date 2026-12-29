@@ -313,6 +313,53 @@ describe('Claude Session running agent state', () => {
         session.stopKeepAlive()
     })
 
+    const compactHook = (session: ReturnType<typeof createSession>['session'], phase: 'PreCompact' | 'PostCompact') => session.applyClaudeHookEvent(
+        phase === 'PreCompact'
+            ? { hook_event_name: 'PreCompact', session_id: 'claude-session-1', trigger: 'auto', custom_instructions: null }
+            : { hook_event_name: 'PostCompact', session_id: 'claude-session-1', trigger: 'auto', compact_summary: 'summary' }
+    )
+
+    it('is idle again when the account refused a compaction: no PostCompact comes, only StopFailure', () => {
+        const { session, client } = createSession()
+        session.onThinkingChange(true)
+        compactHook(session, 'PreCompact')
+        session.applyClaudeHookEvent({
+            hook_event_name: 'StopFailure',
+            session_id: 'claude-session-1',
+            error: 'rate_limit',
+            last_assistant_message: 'limit reached'
+        })
+        session.onThinkingChange(false)
+        expect(session.thinking).toBe(false)
+        expect(client.keepAlive).toHaveBeenLastCalledWith(false, 'local', undefined)
+        session.stopKeepAlive()
+    })
+
+    it('is idle after the result of a turn, also when a compaction in it never said it was over', () => {
+        const { session } = createSession()
+        session.onThinkingChange(true)
+        compactHook(session, 'PreCompact')
+        session.onThinkingChange(false)
+        expect(session.thinking).toBe(true)
+        session.notifySdkMessage({ type: 'result', subtype: 'success' })
+        expect(session.thinking).toBe(false)
+        session.stopKeepAlive()
+    })
+
+    it('does not end the turn when Claude compacted by itself in it', () => {
+        const { session, client } = createSession()
+        session.onThinkingChange(true)
+        compactHook(session, 'PreCompact')
+        client.sendSessionEvent.mockClear()
+        compactHook(session, 'PostCompact')
+        expect(client.sendSessionEvent).not.toHaveBeenCalled()
+        expect(session.thinking).toBe(true)
+        session.applyClaudeHookEvent({ hook_event_name: 'Stop', session_id: 'claude-session-1' })
+        expect(client.sendSessionEvent).toHaveBeenCalledTimes(1)
+        expect(client.sendSessionEvent).toHaveBeenLastCalledWith({ type: 'ready' })
+        session.stopKeepAlive()
+    })
+
     it('answers SessionStart with the context provider text as additionalContext', () => {
         const { session } = createSession()
         const start = (source: 'startup' | 'compact') => session.applyClaudeHookEvent({

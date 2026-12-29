@@ -21,6 +21,14 @@ function base64UrlToUint8Array(base64Url: string): Uint8Array {
     return output
 }
 
+/** Made with this key? A subscription of an older server at the same address stays in the browser, and pushes to it are refused. */
+export function madeWith(subscription: PushSubscription, key: Uint8Array): boolean {
+    const own = subscription.options?.applicationServerKey
+    if (!own) return true
+    const bytes = new Uint8Array(own)
+    return bytes.length === key.length && bytes.every((b, i) => b === key[i])
+}
+
 export function usePushNotifications(api: ApiClient | null) {
     const [isSupported, setIsSupported] = useState(false)
     const [permission, setPermission] = useState<NotificationPermission>('default')
@@ -75,9 +83,14 @@ export function usePushNotifications(api: ApiClient | null) {
 
         try {
             const registration = await navigator.serviceWorker.ready
-            const existing = await registration.pushManager.getSubscription()
+            let existing = await registration.pushManager.getSubscription()
             const { publicKey } = await api.getPushVapidPublicKey()
-            const applicationServerKey = base64UrlToUint8Array(publicKey).buffer as ArrayBuffer
+            const key = base64UrlToUint8Array(publicKey)
+            const applicationServerKey = key.buffer as ArrayBuffer
+            if (existing && !madeWith(existing, key)) {
+                await existing.unsubscribe()
+                existing = null
+            }
             const subscription = existing ?? await registration.pushManager.subscribe({
                 userVisibleOnly: true,
                 applicationServerKey

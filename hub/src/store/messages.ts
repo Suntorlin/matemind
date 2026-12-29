@@ -1,6 +1,9 @@
 import type { Database } from 'bun:sqlite'
+import { rewritten, tellChange } from '../v2/kernel/changes'
 import { randomUUID } from 'node:crypto'
 
+import { blobsOf } from '../blobs/blobStore'
+import { storeMedia } from '../blobs/messageMedia'
 import type { StoredMessage } from './types'
 import { safeJsonParse } from './json'
 import { appendMessageToConversationTurns, rebuildSessionConversationTurns } from './turns'
@@ -42,8 +45,12 @@ export function addMessage(
         }
     }
 
+    // Before the transaction: the files are there when the row that names them is.
+    const blobs = blobsOf(db)
+    const json = JSON.stringify(blobs ? storeMedia(content, blobs) : content)
+
+    db.exec('BEGIN IMMEDIATE')
     try {
-        db.exec('BEGIN')
 
         const msgSeqRow = db.prepare(
             'SELECT COALESCE(MAX(seq), 0) + 1 AS nextSeq FROM messages WHERE session_id = ?'
@@ -51,7 +58,6 @@ export function addMessage(
         const msgSeq = msgSeqRow.nextSeq
 
         const id = randomUUID()
-        const json = JSON.stringify(content)
 
         db.prepare(`
             INSERT INTO messages (
@@ -84,6 +90,11 @@ export function addMessage(
     }
 }
 
+export function getMessage(db: Database, sessionId: string, id: string): StoredMessage | null {
+    const row = db.prepare('SELECT * FROM messages WHERE id = ? AND session_id = ?').get(id, sessionId) as DbMessageRow | null
+    return row ? toStoredMessage(row) : null
+}
+
 export function getMessages(
     db: Database,
     sessionId: string,
@@ -101,6 +112,19 @@ export function getMessages(
         ).all(sessionId, safeLimit) as DbMessageRow[]
 
     return rows.reverse().map(toStoredMessage)
+}
+
+/**
+ * The start context of a session (meta.source status-pack), for a message at `seq`: null when there is none, or when somebody spoke in
+ * between. The same round sent before does not count.
+ */
+export function getStartContext(db: Database, sessionId: string, seq: number, roundId: string | null): StoredMessage | null {
+    const first = db.prepare("SELECT * FROM messages WHERE session_id = ? AND seq < ? AND json_extract(content, '$.role') = 'user' ORDER BY seq LIMIT 1").get(sessionId, seq) as DbMessageRow | null
+    if (!first) return null
+    const start = toStoredMessage(first)
+    if ((start.content as { meta?: { source?: unknown } } | null)?.meta?.source !== 'status-pack') return null
+    const spoke = db.prepare("SELECT 1 FROM messages WHERE session_id = ? AND seq > ? AND seq < ? AND json_extract(content, '$.role') = 'user' AND (? IS NULL OR json_extract(content, '$.meta.round.roundId') IS NOT ?) LIMIT 1").get(sessionId, first.seq, seq, roundId, roundId)
+    return spoke ? null : start
 }
 
 export function getMessagesAfter(
@@ -138,8 +162,8 @@ export function mergeSessionMessages(
     const oldMaxSeq = getMaxSeq(db, fromSessionId)
     const newMaxSeq = getMaxSeq(db, toSessionId)
 
+    db.exec('BEGIN IMMEDIATE')
     try {
-        db.exec('BEGIN')
 
         if (newMaxSeq > 0 && oldMaxSeq > 0) {
             db.prepare(
@@ -194,8 +218,8 @@ export function copySessionMessages(
         return { copied: 0, oldMaxSeq, newMaxSeq }
     }
 
+    db.exec('BEGIN IMMEDIATE')
     try {
-        db.exec('BEGIN')
 
         if (newMaxSeq > 0) {
             db.prepare(
@@ -219,6 +243,8 @@ export function copySessionMessages(
             to_session_id: toSessionId,
             from_session_id: fromSessionId
         })
+        // New rows, but with old times: they can lie in a round that is over.
+        tellChange(db, rewritten('messages'))
 
         rebuildSessionConversationTurns(db, toSessionId)
 

@@ -1,6 +1,8 @@
+import type { EmployeePlugin } from '@matemind/protocol/v2'
 import { fromHub, hubInEnglish, inTwo, tell } from '@/i18n/runtime'
+import { READ_MS, Silent, WRITE_MS, answered } from '@/lib/silence'
 import type { Work } from './steps'
-import { API_V2_BASE, V2_ROUTES, cannotRun, modelName, type GoneAsk, type SaidBefore, type V2Body, type V2Response, type V2RouteName } from '@matemind/protocol/v2'
+import { API_V2_BASE, DANGER_RULE, HANG_RULES, REOPENS, V2_ROUTES, cannotRun, modelName, type GoneAsk, type ItemStanding, type SaidBefore, type V2Body, type V2Response, type V2RouteName } from '@matemind/protocol/v2'
 import type {
     AgentState,
     Attachment,
@@ -35,13 +37,16 @@ import type {
     Turn,
 } from './model'
 import { goneStaff } from './gone'
-import { TEXTURES_ORDER, counted, isSystemIssue, isUnstarted, pauseLine, pauseText } from './model'
-import { SourceError, noSuch, tooLong, type DataSource } from './source'
+import { TEXTURES_ORDER, counted, isSystemIssue, isYours, isUnstarted, pauseLine, pauseText } from './model'
+import { NoAnswer, SourceError, noSuch, tooLong, type DataSource } from './source'
 import { cutBackground, withGroups } from './together'
 import type { ItemGroup, Lost } from './desk'
 import { draftFromSentence } from './draft'
+import { spaced } from '../kit/words'
+import { Reads, hintsOf, touch, type Hint } from './reads'
 import { localZone, momentWords, nextWords, scheduleWhen, ONCE } from './scheduleTime'
-import { EVENT_LABEL, type EventNames } from './events'
+import { RUNS_MAX } from './scheduleRuns'
+import { EVENT_LABEL, ONLY_HINTS, type EventNames } from './events'
 
 type Resp<N extends V2RouteName> = V2Response<N>
 type InboxItemV2 = Resp<'inboxList'>['items'][number]
@@ -87,7 +92,11 @@ export function goneWords(g: Omit<GoneAsk, 'id'>, who?: string): string {
     return who ? `${who} ${minuteOf(g.updatedAt)} 更新了报告，里面没有这道题了` : `报告 ${minuteOf(g.updatedAt)} 更新过，里面没有这道题了`
 }
 /** What the user answered to the same question in another report. */
+/** A question that went by itself: the hub says why, beside the contract. */
+const wentBy = (x: { state: string }) => { const { why } = x as { why?: string }; return x.state === 'closed' && why ? { lost: { why: fromHub(why) } } : {} }
 export const saidWords = (s: SaidBefore) => { const at = minuteOf(s.at), title = cleanTitle(s.title), said = s.answer.length > 40 ? `${s.answer.slice(0, 40)}…` : s.answer; return s.picked ? `你 ${at} 在《${title}》里选了「${said}」` : `你 ${at} 在《${title}》里说了「${said}」` }
+/** What the user should know before they choose: only what they answered to the same question in another report. What they wrote in the dialogue leaves no mark on a card. */
+export const hintOf = (a: { said?: SaidBefore }) => (a.said ? saidWords(a.said) : undefined)
 /** What that means for what the user just did. */
 const NOT_KEPT: Partial<Record<V2RouteName, string>> = { askAnswer: '你的选择没记下', askMute: '规矩没有立', askReopen: '什么都没有撤' }
 /** The hub answers in English that it does not have it: the thing by its name. The first that fits. */
@@ -136,6 +145,7 @@ export function wholeRole(role: string | null, soul: string): string | null {
 
 const CARD_STATE: Record<EmployeeCardV2['state'], AgentState> = { idle: 'done', working: 'busy', waiting_user: 'wait', offline: 'off', paused: 'off' }
 
+/** A helper, or the dialogue of an employee. They are no items, so they stand in none of the four. */
 function lineState(status: string, paused: boolean): AgentState {
     if (paused && status !== 'closed' && status !== 'failed') return 'off'
     switch (status) {
@@ -151,33 +161,36 @@ function lineState(status: string, paused: boolean): AgentState {
 const isQuick = (s: { pauseReason?: string | null }) => s.pauseReason === 'quick'
 const isHeld = (s: { paused: boolean; pauseReason?: string | null }) => s.paused && !isQuick(s)
 
-/** Handed over, but there are no words for its employee and no session: nothing will start it but the user. */
-const standsStill = (s: ItemSummaryV2) => s.line.status === 'opening' && s.busy === false && !s.paused && !!s.employeeId && !s.line.currentSessionId
-/** Its answer is there and nothing runs or waits: the user has the next word. No session is needed for that: one that is quiet
- *  for long is ended, and the next words start another. */
-const answered = (s: ItemSummaryV2) => s.line.status === 'running' && s.busy === false && !s.paused && s.activeChildCount === 0 && s.line.kind !== 'main' && s.line.kind !== 'key'
+/** Where it stands, as the hub says (hub lines/standing.ts). An older hub does not say it: then it is only over or not. */
+const standing = (s: ItemSummaryV2): ItemStanding => s.standing ?? (s.line.status === 'closed' || s.line.status === 'failed' ? { place: 'none', out: 'over' } : { place: 'doing' })
+const STUCK_WORDS = { unopened: () => '交出去了，还没人开工', start: () => '会话起不来', quiet: (since: number) => `卡住 ${waited(since)}了` } as const
+export const hangWords = (h: { why: keyof typeof STUCK_WORDS; since: number }) => STUCK_WORDS[h.why](h.since)
+
+const waitWords = (w: NonNullable<ItemStanding['waits']>, late: boolean) => (late ? `还没等到${w.who}：${w.what}` : `在等${w.who}：${w.what}`)
 
 export function lineStatusLine(s: ItemSummaryV2): string {
-    // A noted item belongs to its owner (主管 when nobody was picked, AD-35) and has not started.
-    // Over is over, also with a hold left on it. Then paused, with its reason, the same line 运行情况 shows.
+    // Over is over, also with a hold left on it.
     if (s.line.status === 'closed') return '做完了'
     if (s.line.status === 'failed') return '没做成'
-    if (isQuick(s)) return s.line.status !== 'delivered' ? '等小哈回答' : s.lastDelivery ? `小哈答的：${firstLine(s.lastDelivery.text, 24)}` : '小哈答了'
+    const at = standing(s), delivered = s.line.status === 'delivered'
+    if (at.place === 'ask') return at.stuck ? `等你定，也${hangWords(at.stuck)}` : '等你定'
+    if (at.place === 'stuck') return hangWords(at.stuck!)
+    if (at.waits) return waitWords(at.waits, at.place === 'given')
+    if (isQuick(s)) return !delivered ? '等小哈回答' : s.lastDelivery ? `小哈答的：${firstLine(s.lastDelivery.text, 24)}` : '小哈答了'
+    // Then paused, with its reason, the same line 运行情况 shows.
     if (s.paused) return pauseLine((s as { pauseReason?: string | null }).pauseReason)
-    if (!s.employeeId && s.line.status === 'opening') return `先记下，归${s.employeeName ?? '主管'}，还没开工`
-    switch (s.line.status) {
-        case 'opening': return standsStill(s) ? '还没开工，说一句他就开始' : s.employeeId ? '正在开工' : '先记下，归主管，还没开工'
-        case 'running':
-            // Running with no session: the session quit and the hub is starting it again,
-            // or will mark the line failed after a few tries. Resident lines may sit without a session.
-            // Opened again, and nothing said yet: nothing is broken.
-            if (answered(s)) return '答完了，等你说'
-            if (!s.line.currentSessionId && s.line.kind !== 'main' && s.line.kind !== 'key') return '断了，正在重新接上'
-            return s.activeChildCount > 0 ? `在做，开着 ${s.activeChildCount} 个帮手` : '在做'
-        case 'blocked': return '在等你'
-        case 'delivered': return s.busy ? '在接着做' : s.lastDelivery ? `交了：${firstLine(s.lastDelivery.text, 24)}，等你看` : '交了，等你看'
-        default: return ''
-    }
+    // A noted item belongs to its owner (主管 when nobody was picked, AD-35) and has not started.
+    if (at.out === 'noted') return `先记下，归${s.employeeName ?? '主管'}，还没开工`
+    if (at.place === 'given') return !delivered ? s.line.status === 'blocked' ? '在等你' : '答完了，等你说' : s.lastDelivery ? `交了：${firstLine(s.lastDelivery.text, 24)}，等你看` : '交了，等你看'
+    if (at.out === 'seen') return '看过了'
+    if (at.out === 'passed') return '交给派它的员工了'
+    if (at.place === 'none') return delivered ? '交了，等你看' : '' // 挂起, and nothing of it had to be stopped
+    if (s.line.status === 'opening') return '正在开工'
+    if (delivered) return '在接着做'
+    // Running with no session: the session quit and the hub is starting it again, or will mark the line failed
+    // after a few tries. Resident lines may sit without a session.
+    if (!s.line.currentSessionId && s.line.kind !== 'main' && s.line.kind !== 'key') return '断了，正在重新接上'
+    return s.activeChildCount > 0 ? `在做，开着 ${s.activeChildCount} 个帮手` : '在做'
 }
 
 const firstLine = (t: string, n = 60) => {
@@ -202,41 +215,47 @@ export function cleanTitle(title: string): string {
 }
 
 function itemSide(s: ItemSummaryV2): Item['side'] {
-    if (s.line.status === 'closed' || s.line.status === 'failed') return 'done'
-    if (isQuick(s)) return s.line.status === 'delivered' ? 'you' : 'team'
-    // 记一件事 = a task line held by a draft pause (AD-17) that never started; since AD-35 its owner is 主管.
-    if (!s.employeeId && (s.paused || s.line.status === 'opening')) return 'note'
-    // A draft hold on a line that had started = the user took it back.
-    if (s.paused && (s.line.status === 'opening' || (isUnstarted(s.pauseReason) && s.line.status === 'running'))) return 'note'
-    // It works on what the user said after the hand-over.
-    if (s.line.status === 'delivered' && s.busy) return 'team'
-    if (s.line.status === 'blocked' || s.line.status === 'delivered' || answered(s) || standsStill(s)) return 'you'
-    return 'team'
+    const { place, out } = standing(s)
+    if (place === 'doing') return 'team'
+    if (place !== 'none') return place
+    if (out === 'over') return 'done'
+    if (out === 'seen' || out === 'passed') return 'seen'
+    // 挂起 and 暂停 take it off the four (screens: isSnoozed, isPaused). What it is under that says what can be done with it.
+    return out === 'noted' || s.line.status === 'opening' ? 'note' : s.paused ? 'team' : 'given'
 }
+const STATE_OF: Record<Item['side'], AgentState> = { ask: 'wait', stuck: 'stuck', given: 'wait', team: 'busy', note: 'done', done: 'done', seen: 'done' }
 
 /** 归档 is no more. What was put away with it and never closed reads as closed; 重启 lets the mark go. */
 const putAway = (i: Item, archived: boolean): Item => (archived && i.side !== 'done' ? { ...i, side: 'done', state: 'done', status: '关了' } : i)
 
 /** mains: employee id → its main line. */
 function toItem(s: ItemSummaryV2, mains?: Map<string, string>): Item {
-    const main = mains?.get(s.employeeId ?? '')
+    const main = mains?.get(s.employeeId ?? ''), side = itemSide(s), at = standing(s)
+    // A run that is over was over when it handed in. The system closes it later, and that is no news.
+    const last = s.schedule && s.lastDelivery && side !== 'team' ? s.lastDelivery.createdAt : s.lastActivityAt
     return {
         id: s.line.id,
         title: isMachineTitle(s.title) ? untitledLine(s.line.kind, s.employeeName ?? '') : cleanTitle(cutBackground(s.title).text),
         status: lineStatusLine(s),
         employeeId: s.employeeId,
-        state: standsStill(s) || answered(s) ? 'wait' : lineState(s.line.status, isHeld(s)),
-        side: itemSide(s),
-        notedAt: itemSide(s) === 'note' ? when(s.line.createdAt) : undefined,
+        state: s.line.status === 'failed' ? 'stuck' : isHeld(s) && side !== 'done' ? 'off' : STATE_OF[side],
+        side,
+        ...(at.stuck ? { hangs: { line: at.stuck.lineId, why: at.stuck.why, since: at.stuck.since } } : {}),
+        ...(at.waits ? { waits: true } : {}),
+        ...(s.busy && side !== 'done' ? { running: true } : {}),
+        ...(at.resultAt === undefined ? {} : { resultAt: at.resultAt }),
+        notedAt: side === 'note' ? when(s.line.createdAt) : undefined,
         paused: isHeld(s),
         ...(isQuick(s) ? { quick: true } : { pauseReason: s.pauseReason ?? undefined }),
-        updatedAt: s.lastActivityAt,
-        when: when(s.lastActivityAt),
+        updatedAt: last,
+        when: when(last),
         createdAt: s.line.createdAt,
-        reopens: s.line.status !== 'failed' && (s.line.kind === 'clone' || s.line.kind === 'task'),
-        handedIn: s.line.status === 'closed' || (s.line.status === 'delivered' && !s.busy) || undefined,
+        reopens: s.line.status !== 'failed' && REOPENS.includes(s.line.kind),
+        handedIn: s.line.status === 'closed' || (s.line.status === 'delivered' && (at.place === 'given' || at.out === 'seen' || at.out === 'passed')) || undefined,
         ...(s.asleep ? { asleep: true } : {}),
-        last: s.conclusion ?? (s.lastDelivery ? cleanTitle(firstLine(s.lastDelivery.text, 80)) : undefined),
+        // The time is over and nothing came: that is why it is here, not what it said before.
+        last: at.waits && at.place === 'given' ? waitWords(at.waits, true) : s.conclusion ?? (s.lastDelivery ? cleanTitle(firstLine(s.lastDelivery.text, 80)) : undefined),
+        ...(s.schedule ? { schedule: s.schedule } : {}),
         migrated: (s as { legacyRef?: string | null }).legacyRef ? true : undefined,
         // A parent that is not the owner's main line = handed over. The hub moves the parent with the owner now (T9), so the same
         // parent says nothing: isHanded then reads the owner. Moved work on a draft hold cannot be told until the hub says it.
@@ -277,6 +296,7 @@ const GROUP_OF: Record<InboxItemV2['kind'], InboxGroup> = { decision: 'reply', v
 /** Who asked, in words: a raw source (memory:promote:<id>, line:<id>) never shows (no raw values). */
 export function sourceLine(source: string): string {
     if (source.startsWith('memory:conflict:')) return '两条记忆说法冲突，要你定留哪条'
+    if (source.startsWith('memory:conflicts:')) return '几组记忆说法冲突，要你定怎么留'
     if (source.startsWith('memory:promote:')) return '一条经验要不要升为原则'
     if (source.startsWith('memory:facet_value:')) return '记忆里出现了新的分面值'
     if (source.startsWith('memory:layer:')) return '记忆里出现了新的一层'
@@ -285,7 +305,13 @@ export function sourceLine(source: string): string {
     return ''
 }
 
-export function toInbox(i: InboxItemV2): InboxEntry {
+/** The cards of a schedule: the one of its bad runs (hub monitor/runs.ts), and the hand-ins (hub lines/runReports.ts). */
+const SCHEDULE_CARD = /^(?:rule:watch\.run_watchdog|delivery):schedule:([^:]+)/
+
+/** itemOf: the item a line belongs to that is none itself. */
+export function toInbox(i: InboxItemV2, itemOf: Record<string, string> = {}): InboxEntry {
+    const hang = i.kind === 'fault' && HANG_RULES.includes(i.payload.ruleKey)
+    const schedule = SCHEDULE_CARD.exec(i.dedupeKey ?? '')?.[1]
     const ctx = (() => {
         switch (i.kind) {
             case 'decision': return i.payload.question === i.title ? sourceLine(i.payload.source) : i.payload.question
@@ -307,6 +333,10 @@ export function toInbox(i: InboxItemV2): InboxEntry {
         const line = i.lineId ?? named
         if (line) return { kind: 'item' as const, id: line, ...(pinned ? { report: pinned } : {}) }
         if (report) return { kind: 'report' as const, id: report }
+        // A run that never came up has no item: the schedule lists its runs.
+        if (schedule) return { kind: 'schedule' as const, id: schedule }
+        // The user puts it right in 设置 (hub/src/index.ts writes this one).
+        if (i.kind === 'fault' && (i.payload.ruleKey === 'backup' || i.payload.ruleKey === 'cleanup')) return { kind: 'url' as const, url: `/me/settings?g=${i.payload.ruleKey === 'cleanup' ? 'data' : 'backup'}` }
         return null
     })()
     // Some hub items repeat the title at the start of the detail; then the second line says nothing new.
@@ -321,11 +351,15 @@ export function toInbox(i: InboxItemV2): InboxEntry {
     ].map((x) => x.trim()).filter(Boolean)
     return {
         detail,
+        ...(hang ? { hang } : {}), ...(schedule ? { schedule } : {}), ...(i.kind === 'delivery' ? { handIn: true } : {}), ...(i.lineId ? { item: itemOf[i.lineId] ?? i.lineId } : {}),
+        // One that could not start is over or held: there is no session to let go.
+        ...(hang && i.lineId && i.kind === 'fault' && i.payload.ruleKey !== 'spawn_failed' ? { release: i.lineId } : {}),
         id: i.id,
         group: GROUP_OF[i.kind],
         employeeId: i.employeeId,
         state: i.kind === 'fault' ? 'stuck' : i.kind === 'decision' || i.kind === 'violation' ? 'wait' : 'done',
-        say: i.count > 1 ? `${i.title}（${i.count} 次）` : i.title,
+        // Its title says 连续 N 次 itself; the count is how often it was told.
+        say: i.count > 1 && !(schedule && i.kind === 'fault') ? `${i.title}（${i.count} 次）` : i.title,
         ctx: ctxLine,
         when: when(i.updatedAt),
         brief: i.kind === 'digest',
@@ -498,19 +532,61 @@ export const needsAnother = (raw: string) => cannotRun(raw) !== null || (whose(r
 const FROM = /^\[(ask|tell|message|result|deliver|notice|trigger)\]\s+from ([^\n]*?)\s+line\/[\w-]+(?=\s|$)/
 const whoIs = (from: string, names?: Map<string, string>) => (from === 'Matemind' ? '系统' : names?.get(/employee\/([\w-]+)/.exec(from)?.[1] ?? '') ?? '另一位员工')
 
+/** The words with which an item changed hands (hub: scheduler.tellNewOwnerInTx), as a part of a round. */
+const HANDED = /^(?:\[notice\][^\n]*\n)?\[Matemind 换人\] employee\/(\S+) -> employee\/(\S+) by=(user|employee)\n([\s\S]*)$/
+const handed = (m: { role: string; text: string }) => { const h = m.role === 'agent' ? null : HANDED.exec(m.text); return h && { from: h[1]!, to: h[2]!, byEmployee: h[3] === 'employee', note: h[4]!.split(/(?:^|\n)---\n/)[0]!.trim() } }
+/**
+ * One round can carry it together with words of the user: each stands for itself. The last words of the one who gave it away come
+ * a second or two after it: they belong to what the user said before, so they stand in front of it.
+ */
+function apartFromHanded<T extends { id: string; role: string; text: string; sessionId?: string | null }>(items: T[]): T[] {
+    const each = items.flatMap((m) => {
+        if (m.role === 'agent' || !m.text.includes('[Matemind 换人]')) return [m]
+        const parts = m.text.split(/\n\n---\n\n/), moves = parts.filter((text) => handed({ role: m.role, text })), rest = parts.filter((p) => !moves.includes(p))
+        return moves.length ? [...moves.map((text, i) => ({ ...m, id: i ? `${m.id}-m${i}` : m.id, role: 'system', text })), ...(rest.length ? [{ ...m, id: `${m.id}-w`, text: rest.join('\n\n---\n\n') }] : [])] : [m]
+    })
+    const out: T[] = [], sessions = new Set<string>()
+    let at = -1, gone = new Set<string>()
+    for (const m of each) {
+        const sid = m.sessionId
+        if (handed(m)) { if (at < 0 || !handed(out.at(-1)!)) at = out.length; gone = new Set([...sessions].filter((x) => x !== sid)) }
+        else if (at >= 0 && m.role === 'agent' && sid && gone.has(sid)) { out.splice(at++, 0, m); continue }
+        if (sid) sessions.add(sid)
+        out.push(m)
+    }
+    return out
+}
 /** names: employee id → name, for what another employee sent. */
-export function toTurns(items: Array<{ id: string; role: string; text: string; from?: string | null; fromEmployeeId?: string | null; createdAt: number; attachments: Array<{ name: string; size: number }>; waiting?: boolean; job?: boolean; failed?: boolean; colleague?: boolean }>, employeeId: string, optionLabels?: Map<string, string>, names?: Map<string, string>, reports: { id: string; title: string; at: number[] }[] = [], given: { id: string; text: string; at: number; /** 小哈 answered: its id. */ by?: string }[] = []): Turn[] {
+export function toTurns(all: Array<{ id: string; role: string; text: string; sessionId?: string | null; from?: string | null; fromEmployeeId?: string | null; createdAt: number; attachments: Array<{ name: string; size: number }>; waiting?: boolean; job?: boolean; failed?: boolean; colleague?: boolean }>, employeeId: string, optionLabels?: Map<string, string>, names?: Map<string, string>, reports: { id: string; title: string; at: number[] }[] = [], given: { id: string; text: string; at: number; /** 小哈 answered: its id. */ by?: string }[] = [], /** When this one asked the user something, on a card. */ asked: number[] = []): Turn[] {
     const turns: Turn[] = [], times: number[] = []
     // Whom this one talks to now, when it is not the user.
     let peer: string | null = null
+    // The round was started by a hand-in or a notice, not by the user.
+    let late = false
     let carried = 0, before = 0
-    for (const m of items) {
+    // Who had the item then: before the words that handed it over, the one named there. A session belongs to one employee, the one it was started for.
+    const items = apartFromHanded(all), had: string[] = [], whoseSession = new Map<string, string>()
+    let holder = employeeId
+    for (let i = items.length - 1; i >= 0; i--) {
+        const h = handed(items[i]!), sid = items[i]!.sessionId
+        had[i] = holder
+        if (h) { if (sid && !whoseSession.has(sid)) whoseSession.set(sid, h.to); holder = h.from }
+    }
+    items.forEach((m, i) => { if (m.sessionId) { if (!whoseSession.has(m.sessionId)) whoseSession.set(m.sessionId, had[i]!); had[i] = whoseSession.get(m.sessionId)! } })
+    for (const [n, m] of items.entries()) {
         while (times.length < turns.length) times.push(before)
         before = m.createdAt
         // A decision that waits stands at its question on the right, with 撤回. As a page of its own it would hide the last report.
         if (m.waiting && /^《[^\n]*?》我定了：/.test(m.text)) continue
         const mem = MEMORY_BLOCK.exec(m.text)
         if (m.role !== 'agent' && mem) { carried += Number(mem[1]); continue }
+        const move = handed(m)
+        if (move) {
+            const name = (id: string) => names?.get(id) ?? inTwo('员工', 'the employee')
+            peer = null
+            turns.push({ id: m.id, role: 'me', text: spaced(move.byEmployee ? `${name(move.from)}把这件交给${name(move.to)}了` : `你把这件交给${name(move.to)}了`) + (move.note ? `：${move.note}` : ''), files: [], moved: move.from, ...(m.waiting ? { waiting: true } : {}) })
+            continue
+        }
         // The files stand at the end of the text, as a list with their places on the disk: that list is for the employee.
         const [said, listed] = splitFiles(m.text), files = [...m.attachments.map((a) => ({ name: a.name, size: `${Math.round(a.size / 1024)} KB` })), ...listed]
         // Between employees: a step on the page of what the user asked. One round can carry words of the user too, so part by part.
@@ -530,6 +606,7 @@ export function toTurns(items: Array<{ id: string; role: string; text: string; f
             // What this one says then is a step too when it answers the other one. When the other one only hands in, or the user spoke
             // as well, the words are for the user: the answer to what they asked is most often there.
             peer = mine || gave ? null : who
+            late = gave && !mine
             continue
         }
         // compose / 交给员工 arrive as role=line with no sender: the user said them.
@@ -537,6 +614,7 @@ export function toTurns(items: Array<{ id: string; role: string; text: string; f
         if (m.role === 'user' || (m.role === 'system' && /^(?:\[user\]\s*)?\[decision\]/.test(m.text)) || (m.role === 'line' && (!m.from || TRIGGER.test(m.text)))) {
             const parts = unwrapEnvelope(said, optionLabels)
             peer = null
+            late = false
             parts.forEach((part, i) => {
                 // The list of files may also stand between the words and what was put under them.
                 const { text: own, background } = cutBackground(part), [text, more] = background ? splitFiles(own) : [own, []]
@@ -546,9 +624,9 @@ export function toTurns(items: Array<{ id: string; role: string; text: string; f
         }
         if (peer && m.role === 'agent' && !m.failed && !noAnswer(m.text)) { turns.push({ id: m.id, role: 'peer', who: peer, way: 'told', text: m.text }); continue }
         // Another employee, or the system: a question to this one, so it opens a page like the user's own, and says who asks.
-        if (m.role === 'line') { turns.push({ id: m.id, role: 'me', ...cutBackground(unwrapEnvelope(said, optionLabels).join('\n\n')), files, from: (m.fromEmployeeId && names?.get(m.fromEmployeeId)) || '另一位员工' }); continue }
+        if (m.role === 'line') { late = false; turns.push({ id: m.id, role: 'me', ...cutBackground(unwrapEnvelope(said, optionLabels).join('\n\n')), files, from: (m.fromEmployeeId && names?.get(m.fromEmployeeId)) || '另一位员工' }); continue }
         const why = m.role === 'agent' ? noAnswer(m.text, m.failed) : null
-        turns.push({ id: m.id, role: 'agent', employeeId: m.from ?? employeeId, when: when(m.createdAt), text: why ? '' : m.text, blocks: [], memories: carried, state: why ? 'stuck' : 'done', ...(why ? { error: why, raw: m.text } : {}) })
+        turns.push({ id: m.id, role: 'agent', employeeId: m.from ?? had[n]!, when: when(m.createdAt), text: why ? '' : m.text, blocks: [], memories: carried, state: why ? 'stuck' : 'done', ...(why ? { error: why, raw: m.text } : {}), ...(late ? { late: 'more' as const } : {}) })
         carried = 0
     }
     while (times.length < turns.length) times.push(before)
@@ -564,10 +642,21 @@ export function toTurns(items: Array<{ id: string; role: string; text: string; f
         // 小哈 answered the first question. An employee hears that question only when the user says more, so then it is newer than its answer.
         const first = g.by && !turns.slice(0, Math.max(next, 0)).some((t) => t.role === 'me') ? turns.findIndex((t) => t.role === 'me') : -1
         const end = first >= 0 ? first + 1 : next < 0 ? turns.length : next, start = turns.slice(0, end).findLastIndex(opens) + 1
-        if (saysIt(turns.slice(start, end).map((t) => t.text).join('\n'), g.text)) continue
-        turns.splice(end, 0, { id: `given:${g.id}`, role: 'agent', employeeId: g.by ?? employeeId, when: when(g.at), text: g.text, blocks: [], memories: 0, state: 'done' })
+        if (saysIt(turns.slice(start, end).map((t) => t.text).join('\n'), g.text)) {
+            const by = turns.slice(start, end).findLast((t) => t.role === 'agent' && t.late && saysIt(t.text, g.text))
+            if (by?.role === 'agent') by.late = 'news'
+            continue
+        }
+        turns.splice(end, 0, { id: `given:${g.id}`, role: 'agent', employeeId: g.by ?? had[items.findLastIndex((m) => m.createdAt <= g.at)] ?? employeeId, when: when(g.at), text: g.text, blocks: [], memories: 0, state: 'done' })
         times.splice(end, 0, g.at)
     }
+    const seen = new Set<string>()
+    turns.forEach((t, i) => {
+        const links = [...t.text.matchAll(/\/share\/r\/([A-Za-z0-9_-]{16,})/g)].map((m) => m[1]!), fresh = links.some((l) => !seen.has(l))
+        for (const l of links) seen.add(l)
+        if (t.role !== 'agent' || !t.late) return
+        if (t.error || fresh || t.blocks.length || asked.some((at) => at > (times[i - 1] ?? 0) && at <= times[i]! + 60_000)) t.late = 'news'
+    })
     // The employee who goes on is given the answer of 小哈 too: it stands on the page already.
     return turns.filter((t) => t.role !== 'peer' || !given.some((g) => g.by && g.text.trim() === t.text.trim()))
 }
@@ -681,6 +770,8 @@ function toSchedule(s: ScheduleV2, now = Date.now()): Schedule {
         filesText: files.length ? s.prompt.trimStart().slice(prompt.length) : '',
         targetLineId: s.targetLineId,
         lastLineId: s.lastRun?.lineId ?? null,
+        reports: s.reports,
+        reportsChosen: s.reportsBy === 'user',
     }
 }
 
@@ -690,9 +781,10 @@ function toRun(r: Resp<'scheduleRuns'>['items'][number], inMain: boolean, now = 
         id: r.id,
         state: r.status === 'running' ? 'busy' : r.status === 'failed' ? 'stuck' : r.status,
         when: momentWords(r.at, localZone(), now),
-        words: runWords(r),
+        words: r.late ? '做完了，但超时了' : runWords(r),
         summary: r.summary ? firstLine(r.summary.replace(/[*_`#]+/g, ''), 120) : undefined,
         byHand: r.byHand,
+        fine: r.status === 'done' && !r.late && !/^[*#\s]*要用户处理/.test(r.summary ?? ''),
         // In the main dialogue there is no item of its own: the report, or that dialogue.
         to: inMain && report ? { kind: 'report', id: report } : r.lineId ? { kind: 'item', id: r.lineId, report } : null,
     }
@@ -771,7 +863,8 @@ export function plainEvent(e: Resp<'opsEvents'>['items'][number], names: EventNa
         case 'memory_written': return word('memory', d.action, '记忆有变动')
         case 'memory_recalled': return `${e.lineId ? `${line}：` : ''}带上了 ${Number(d.count) || '几'} 条记忆`
         case 'inbox_item': return word('inbox', d.kind, '收件箱多了一项')
-        case 'job_run': return `${word('job', d.job, '后台整理')}${d.ok ? '做完了' : '没做成'}`
+        case 'job_run': if (String(d.job).startsWith('memory.left_out:')) { const [, n, ...who] = String(d.job).split(':'); return `${who.join(':')}开工时有 ${n} 条记忆没带上` }
+            return `${word('job', d.job, '后台整理')}${d.ok ? '做完了' : '没做成'}`
         case 'account_state': return `${accountName(String(d.accountId ?? ''))}：${word('account', d.state, '状态变了')}`
         case 'machine_state': return `${machine(String(d.machineId ?? '')).replace(/[!-~]$/, '$& ')}${d.online ? '连上了' : '断开了'}`
         case 'tool_call': return `${line}：用了一次工具`
@@ -805,8 +898,59 @@ export interface HubLink {
 const HELPER = new Set<string>(['clone', 'subtask', 'review'])
 const itemOf = (l: { id: string; kind: string; parentId: string | null }, mains: Map<string, string>) => (HELPER.has(l.kind) && l.parentId && ![...mains.values()].includes(l.parentId) ? l.parentId : l.id)
 
-export function createHubSource(link: HubLink): DataSource {
-    async function call<N extends V2RouteName>(name: N, opts: { params?: Record<string, string>; query?: Record<string, string | number | undefined>; body?: V2Body<N> | FormData } = {}): Promise<Resp<N>> {
+/** How the event stream (live.tsx) keeps the source up to date. */
+export interface Follow {
+    /** Something changed there: what it touches is read again the next time a view needs it. */
+    hint(h: Hint): void
+    /** Up: what is here is the newest until a hint says otherwise. */
+    up(on: boolean): void
+    /** Nothing here is sure any more. mine: only what a write of the user in another tab can change. */
+    all(mine?: boolean): void
+    /** When the first thing on the lists changes by time alone, in ms from now; null = nothing known. */
+    dueIn(): number | null
+    /** That time is over: what it changed is read again the next time a view needs it. */
+    due(): void
+    /** No page has this report any more, so its text goes. */
+    left(reportId: string): void
+    /** Events after this one, as hints. null = too many, or not to be had. since: only those of this time (this device's clock). */
+    missed(after: number, since?: number): Promise<Hint[] | null>
+}
+
+type CallOptions<N extends V2RouteName> = { params?: Record<string, string>; query?: Record<string, string | number | undefined>; body?: V2Body<N> | FormData }
+/** They are asked with POST and change nothing. */
+const ONLY_ASKS = new Set<V2RouteName>(['composePlan', 'uploadAttachment'])
+
+/** The clocks of the hub and of this device are equal to about this. Read a moment too early, the answer would be the old one. */
+const CLOCKS_MS = 1_500
+/** More than this and it is quicker to read the page again. */
+export const MISSED = 500
+
+type ReportSummary = Resp<'reportGet'>['summary']
+/** refs says only by which names it was asked for. */
+const sameReport = (a: ReportSummary, b: ReportSummary) => (Object.keys({ ...a, ...b }) as (keyof ReportSummary)[]).every((k) => k === 'refs' || a[k] === b[k])
+
+export function createHubSource(link: HubLink): DataSource & { follow: Follow } {
+    const reads = new Reads()
+    function call<N extends V2RouteName>(name: N, opts: CallOptions<N> = {}): Promise<Resp<N>> {
+        if (reads.keeps(name)) return reads.get(name, opts.params ?? {}, opts.query ?? {}, () => (name === 'reportGet' ? (sendReport(opts as CallOptions<'reportGet'>) as Promise<Resp<N>>) : send(name, opts)))
+        if (V2_ROUTES[name].method === 'GET' || ONLY_ASKS.has(name)) return send(name, opts)
+        // Also when it failed: it may have reached the hub.
+        return send(name, opts).finally(() => { reads.markAll(); const id = opts.params?.lineId; if (id && isItem(id)) again.add(id) })
+    }
+    /**
+     * A report can be a page of nine megabytes, and most of what makes it doubtful (a delivery elsewhere, a write of the
+     * user, a break of the stream) did not touch it. So first its summary: when that is the same, the text is too.
+     */
+    async function sendReport(opts: CallOptions<'reportGet'>): Promise<Resp<'reportGet'>> {
+        const id = opts.params?.id ?? '', had = reads.had<Resp<'reportGet'>>('reportGet', opts.params ?? {}, opts.query ?? {})
+        // A picture whose file is not there may come back, and then the summary stays as it is (hub identity/queries.ts).
+        if (had && !had.html?.includes(';matemind-blob,sha256:')) {
+            const now = await send('reportList', { query: { refs: id } }).then((r) => r.items[0], () => undefined)
+            if (now && sameReport(now, had.summary)) return had
+        }
+        return send('reportGet', opts)
+    }
+    async function send<N extends V2RouteName>(name: N, opts: CallOptions<N>): Promise<Resp<N>> {
         const def = V2_ROUTES[name]
         let path = def.path.replace(/:(\w+)/g, (_, k: string) => encodeURIComponent(opts.params?.[k] ?? ''))
         const q = Object.entries(opts.query ?? {}).filter(([, v]) => v !== undefined && v !== '')
@@ -816,15 +960,18 @@ export function createHubSource(link: HubLink): DataSource {
         if (token) headers.set('authorization', `Bearer ${token}`)
         const isForm = opts.body instanceof FormData
         if (opts.body !== undefined && !isForm) headers.set('content-type', 'application/json')
+        const ask = (signal?: AbortSignal) => fetch(link.url(`${API_V2_BASE}${path}`), {
+            method: def.method,
+            headers,
+            body: opts.body === undefined ? undefined : isForm ? (opts.body as FormData) : JSON.stringify(opts.body),
+            signal,
+        })
         let res: Response
         try {
-            res = await fetch(link.url(`${API_V2_BASE}${path}`), {
-                method: def.method,
-                headers,
-                body: opts.body === undefined ? undefined : isForm ? (opts.body as FormData) : JSON.stringify(opts.body),
-            })
-        } catch {
-            throw new SourceError('服务器没响应', 'unavailable')
+            // A file on its way up is silent too, for as long as it takes.
+            res = isForm ? await ask() : await answered(ask, def.method === 'GET' ? READ_MS : WRITE_MS)
+        } catch (e) {
+            throw e instanceof Silent ? new NoAnswer('服务器没响应') : new SourceError('服务器没响应', 'unavailable')
         }
         if (!res.ok) {
             // 501 = the hub has the route in the contract but not built yet. Say so; never fill it with demo data.
@@ -852,6 +999,7 @@ export function createHubSource(link: HubLink): DataSource {
         try {
             res = await fetch(link.url(`/api${path}`), { method, headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, body: body === undefined ? undefined : JSON.stringify(body) })
         } catch { throw new SourceError('服务器没响应', 'unavailable') }
+        if (method !== 'GET') reads.markAll()
         const data = await res.json().catch(() => null) as (T & { error?: string }) | null
         if (!res.ok || !data) throw new SourceError(data?.error ? tell(fromHub(data.error)) : '服务器没有回应', res.status === 404 ? 'not_found' : res.status === 401 ? 'forbidden' : 'unavailable')
         return data
@@ -868,9 +1016,9 @@ export function createHubSource(link: HubLink): DataSource {
 
     const lostWords = async (g: GoneAsk): Promise<Lost> => ({ why: await becameOf(g), ...(g.said ? { said: saidWords(g.said) } : {}) })
 
-    let mainsCache: Promise<Map<string, string>> | null = null
+    let mainsCache: Promise<Map<string, string>> | null = null, mainIds = new Set<string>()
     const overseer = () => call('employeeList').then((r) => r.items.find((e) => e.position === 'overseer')?.id).catch(() => undefined)
-    const mainLines = () => (mainsCache ??= call('employeeList').then((r) => new Map(r.items.flatMap((e) => (e.mainLineId ? [[e.id, e.mainLineId] as const] : [])))).catch(() => { mainsCache = null; return new Map() }))
+    const mainLines = () => (mainsCache ??= call('employeeList').then((r) => { const m = new Map(r.items.flatMap((e) => (e.mainLineId ? [[e.id, e.mainLineId] as const] : []))); mainIds = new Set(m.values()); return m }).catch(() => { mainsCache = null; return new Map() }))
 
     const toEmployee = (c: EmployeeCardV2, i: number): Employee => ({
         id: c.id,
@@ -881,7 +1029,7 @@ export function createHubSource(link: HubLink): DataSource {
         state: CARD_STATE[c.state],
         // One set of employee states: 在做 / 空闲 / 暂停 (a trial hold too); 离线 apart.
         now: c.state === 'waiting_user' ? '在做 · 等你回复' : c.state === 'working' ? `在做 · ${c.openItems} 件事` : c.state === 'paused' ? pauseText((c as { pauseReason?: string }).pauseReason) : c.state === 'offline' ? '离线' : c.asleep ? '休眠' : '空闲',
-        // employees() fills it from the reports; latestMemory is a memory, not a delivery.
+        // No page shows it, so the 200 newest reports are not read for it. latestMemory is a memory, not a delivery.
         lastDelivery: null,
         often: i < 5 && (c.position ?? 'staff') === 'staff',
         machine: c.machineId ?? undefined,
@@ -894,19 +1042,6 @@ export function createHubSource(link: HubLink): DataSource {
         ...(c.gone ? { gone: true } : {}),
     })
 
-    // The card has no last delivery: read it from the newest reports, at most once a minute (every page lists employees).
-    let reportsRead: { at: number; map: Promise<Map<string, string>> } | null = null
-    const lastReports = () => {
-        if (!reportsRead || Date.now() - reportsRead.at > 60_000) {
-            reportsRead = { at: Date.now(), map: call('reportList', { query: { kind: 'delivery', limit: 200 } }).then((r) => {
-                const m = new Map<string, string>()
-                for (const x of [...r.items].sort((a, b) => b.updatedAt - a.updatedAt)) if (x.employeeId && !m.has(x.employeeId)) m.set(x.employeeId, cleanTitle(x.title))
-                return m
-            }).catch(() => { reportsRead = null; return new Map<string, string>() }) }
-        }
-        return reportsRead.map
-    }
-
     const allItems = async (status: 'active' | 'done' | 'all' = 'all') => {
         const out: ItemSummaryV2[] = []
         let cursor: string | undefined
@@ -917,6 +1052,50 @@ export function createHubSource(link: HubLink): DataSource {
             cursor = r.nextCursor
         }
         return out
+    }
+
+    /** Every item read so far, by line. What is over does not change by itself, so after the first time only the open ones are read. */
+    let whole: { at: number; by: Map<string, ItemSummaryV2> } | null = null
+    const WHOLE_MS = 10 * 60_000
+    /** Over, and something happened there all the same (a new name): read once more. */
+    const again = new Set<string>()
+    const over = (i: ItemSummaryV2) => i.line.status === 'closed' || i.line.status === 'failed'
+    const isItem = (id: string) => !!whole?.by.has(id)
+    const everyItem = async (): Promise<ItemSummaryV2[]> => {
+        if (reads.live && whole && Date.now() - whole.at < WHOLE_MS) {
+            const { by } = whole, open = await allItems('active'), here = new Set<string>(open.map((i) => i.line.id))
+            const ask = [...new Set([...[...by.values()].filter((i) => !over(i) && !here.has(i.line.id)).map((i) => i.line.id), ...[...again].filter((id) => !here.has(id))])]
+            if (ask.length <= 8) {
+                // It left the open ones: over, or gone (a note that was taken back).
+                { const gone = new Set<string>(ask); reads.mark((e) => e.name === 'itemGet' && gone.has(e.params.lineId!)) }
+                const left = await Promise.all(ask.map((id) => call('itemGet', { params: { lineId: id } }).then((r) => r.item, (e: SourceError) => { if (e.code === 'not_found') return null; throw e })))
+                for (const i of open) by.set(i.line.id, i)
+                ask.forEach((id, n) => { again.delete(id); const i = left[n]; if (i) by.set(id, i); else by.delete(id) })
+                return [...by.values()].sort((a, b) => b.line.createdAt - a.line.createdAt)
+            }
+        }
+        // The whole list stops after 1000, newest first. What is still open must not fall off it: 收件箱 reads this list too.
+        const at = Date.now(), [open, all] = await Promise.all([allItems('active'), allItems('all')]), has = new Set(all.map((i) => i.line.id))
+        const list = [...all, ...open.filter((i) => !has.has(i.line.id))]
+        whole = { at, by: new Map(list.map((i) => [i.line.id, i])) }
+        again.clear()
+        return list
+    }
+    /** The items as the pages show them: with the marks of the user, and the bunch they are in. */
+    const dressed = async (read: Promise<ItemSummaryV2[]>) => {
+        const [all, mains, groups, marks] = await Promise.all([read, mainLines(), source.groups().then((g) => (groupsKnown = g), () => groupsKnown), call('itemMarks').then((r) => new Map(r.items.map((m) => [m.lineId, m]))).catch(() => new Map<string, never>())])
+        return withGroups(all.map((i): Item => { const m = marks.get(i.line.id) as { pinnedAt: number | null; archivedAt: number | null; snoozedUntil: number | null } | undefined; return { ...putAway(toItem(i, mains), !!m?.archivedAt), pinned: m?.pinnedAt ?? undefined, snoozedUntil: m?.snoozedUntil ?? undefined } }), groups)
+    }
+    const itemTitle = async (id: string): Promise<string | null> => {
+        const read = whole?.by.get(id) ?? (await reads.peek<Resp<'itemList'>>('itemList', {}, { status: 'active', limit: 200 })?.catch(() => null))?.items.find((i) => i.line.id === id)
+        return read ? read.title : call('itemGet', { params: { lineId: id } }).then((x) => x.item.title).catch(() => null)
+    }
+
+    /** The newest questions, answered or not. A new one makes only the list of open ones old (reads.ts), so both are read. */
+    const decisions = async (): Promise<InboxItemV2[]> => {
+        const [all, open] = await Promise.all([call('inboxList', { query: { status: 'all', kind: 'decision', limit: 100 } }), call('inboxList', { query: { status: 'open', limit: 200, per: 'kind' } }).catch(() => ({ items: [] as InboxItemV2[] }))])
+        const has = new Set(all.items.map((i) => i.id))
+        return [...open.items.filter((i) => i.kind === 'decision' && !has.has(i.id)), ...all.items]
     }
 
     const nowFromDecision = (i: InboxItemV2): NowBlock | null => {
@@ -946,6 +1125,7 @@ export function createHubSource(link: HubLink): DataSource {
                 last: `最近：${when(c.line.updatedAt)}`,
                 time: c.line.closedAt ? '结束了' : when(c.line.createdAt),
                 error: c.line.status === 'failed' ? '没做成' : undefined,
+                ...(c.line.status === 'closed' || c.line.status === 'failed' ? { over: true } : {}),
                 sessionId: c.line.currentSessionId,
                 paused: c.paused,
             })
@@ -980,22 +1160,57 @@ export function createHubSource(link: HubLink): DataSource {
     type Msg = Resp<'conversation'>['items'][number]
     /** The steps of rounds, by line and round: a part read before keeps its own. */
     const worked = new Map<string, Map<string, Work>>()
-    const keepWork = (id: string, list?: ({ roundId: string } & Work)[]): Work[] => { const m = worked.get(id) ?? new Map<string, Work>(); worked.set(id, m); for (const { roundId, ...w } of list ?? []) m.set(roundId, w); return [...m.values()].sort((a, b) => a.since - b.since) }
+    const keepWork = (id: string, list?: ({ roundId: string } & Work)[]): Work[] => { const m = worked.get(id) ?? new Map<string, Work>(); if (talks.has(id)) worked.set(id, m); for (const { roundId, ...w } of list ?? []) m.set(roundId, w); return [...m.values()].sort((a, b) => a.since - b.since) }
     const talks = new Map<string, { items: Msg[]; before: string | null }>()
-    const PART = 200
+    /** Only of the dialogues read last. One from before that is read from its newest part again, like after a reload. */
+    const keepTalk = (id: string, talk: { items: Msg[]; before: string | null }) => { talks.delete(id); talks.set(id, talk); for (const k of talks.keys()) { if (talks.size <= TALKS) break; talks.delete(k); worked.delete(k) } }
+    const PART = 200, TALKS = 20
 
     // One failed read must not take every bunch of the list apart.
     let groupsKnown: ItemGroup[] | null = null
 
-    const source: DataSource = {
+    const follow: Follow = {
+        hint(h) {
+            touch(reads, h, (id) => isItem(id) || mainIds.has(id))
+            if ((h.type === 'line' || h.type === 'message' || h.type === 'delivery') && whole?.by.has(h.lineId) && over(whole.by.get(h.lineId)!)) again.add(h.lineId)
+            // Somebody new has a main line; a new name comes with the list of employees.
+            if (h.type === 'employee') void namesCache?.then((n) => { if (!n.has(h.employeeId)) namesCache = mainsCache = null })
+        },
+        up(on) { reads.live = on },
+        all(mine) { reads.markAll(); if (!mine) whole = namesCache = mainsCache = null },
+        dueIn() { const at = reads.nextDue(); return at === null ? null : Math.max(0, at + CLOCKS_MS - reads.skew - Date.now()) },
+        left(id) { reads.drop('reportGet', { id }, {}) },
+        due() {
+            const now = Date.now() + reads.skew
+            // The end of a 挂起 stands on the marks, and moves the item too.
+            if ((reads.nextDue() ?? Infinity) <= now) { reads.passed(now); reads.mark((e) => e.name === 'itemList' && e.query.status === 'active') }
+        },
+        async missed(after, since) {
+            const token = link.token(), asked = Date.now()
+            try {
+                const res = await fetch(link.url(`${API_V2_BASE}/ops/events?after=${after}&limit=${MISSED}`), { headers: token ? { authorization: `Bearer ${token}` } : {} })
+                if (!res.ok) return null
+                const { items } = (await res.json()) as Resp<'opsEvents'>
+                if (items.length >= MISSED) return null
+                // The clock of this device may be wrong by minutes. The header has whole seconds.
+                const there = Date.parse(res.headers.get('date') ?? '')
+                if (!Number.isNaN(there)) reads.skew = Math.abs(there - asked) < 2_000 ? 0 : there - asked
+                const from = since === undefined ? 0 : since - 2_000 + (Number.isNaN(there) ? 0 : there - asked)
+                return items.filter((e) => e.at >= from).flatMap(hintsOf)
+            } catch { return null }
+        },
+    }
+
+    const source: DataSource & { follow: Follow } = {
         kind: 'hub',
+        follow,
         async asks() { return (await call('askList')).items },
         async asksOfItem(itemId, reports) { return (await call('askOfItem', { params: { lineId: itemId }, query: reports.length ? { reports: reports.join() } : {} })).items },
         async markItems(lineIds, mark) { await call('itemMark', { body: { lineIds, ...mark } }) },
         async answerAsk(id, answer, requestId = rid()) { return call('askAnswer', { params: { id }, body: { ...answer, requestId } }) },
         async askStates(ids) {
-            try { return await Promise.all((await call('askStates', { query: { ids: ids.join() } })).items.map(async (x) => ({ id: x.id, state: x.state, answer: x.answer, ...(x.gone ? { lost: await lostWords(x.gone) } : {}) }))) }
-            // A hub from before 12-25 cannot say it. Then the page leaves them as they are.
+            try { const { items } = await call('askStates', { query: { ids: ids.join() } }); if (items.some((x) => x.state === 'gone')) reads.mark((e) => e.name === 'reportGet'); return await Promise.all(items.map(async (x) => ({ id: x.id, state: x.state, answer: x.answer, ...(x.gone ? { lost: await lostWords(x.gone) } : {}), ...wentBy(x) }))) }
+            // An older hub cannot say it. Then the page leaves them as they are.
             catch (e) { if (e instanceof SourceError && e.code === 'not_found') return []; throw e }
         },
         async asksLater() { return (await call('askList')).later ?? [] },
@@ -1004,7 +1219,7 @@ export function createHubSource(link: HubLink): DataSource {
                 const r = await call('askMark', { body: { ids, ...mark, requestId } })
                 return { gone: await Promise.all((r.gone ?? []).map(async (g) => ({ id: g.id, why: await becameOf(g) }))), decided: r.decided ?? [] }
             } catch (e) {
-                // A hub from before 12-25 refuses when none of them waits any more. There is nothing left to put away, so that is no failure.
+                // An older hub refuses when none of them waits any more. There is nothing left to put away, so that is no failure.
                 const code = e instanceof SourceError && !/HTTP/.test(e.message) ? e.code : ''
                 if (code === 'not_found') return { gone: ids.map((id) => ({ id, why: '' })), decided: [] }
                 if (code === 'invalid_transition' && mark.op !== 'open') return { gone: [], decided: ids }
@@ -1028,16 +1243,16 @@ export function createHubSource(link: HubLink): DataSource {
         },
         async home(): Promise<HomeData> {
             const [inbox, items, recent] = await Promise.all([
-                call('inboxList', { query: { status: 'open', limit: 100 } }),
+                call('inboxList', { query: { status: 'open', limit: 200, per: 'kind' } }),
                 allItems('active'),
                 // Decisions answered in the last 10 minutes: they stay as one 「已选…撤销」 line (an open list leaves them out).
                 call('inboxList', { query: { status: 'all', kind: 'decision', limit: 100 } }).catch(() => ({ items: [] as InboxItemV2[] })),
             ])
-            const entries = inbox.items.map(toInbox)
+            const entries = inbox.items.map((i) => toInbox(i, inbox.itemOf))
             const firstDecision = inbox.items.find((i) => i.kind === 'decision' && i.status !== 'done' && i.employeeId)
             const now = firstDecision ? nowFromDecision(firstDecision) : null
             const mapped = items.map((i) => toItem(i))
-            const following = mapped.filter((i) => i.side === 'you' || i.side === 'team')
+            const following = mapped.filter((i) => isYours(i) || i.side === 'team')
             return {
                 decided: recent.items
                     .filter((i): i is Extract<InboxItemV2, { kind: 'decision' }> => i.kind === 'decision' && i.status === 'done' && !!i.payload.answer && Date.now() - i.updatedAt < 10 * 60_000)
@@ -1051,15 +1266,13 @@ export function createHubSource(link: HubLink): DataSource {
                 itemCount: following.length,
             }
         },
+        async openItems() { return dressed(allItems('active')) },
         async items() {
-            const [all, mains, groups, marks] = await Promise.all([allItems('all'), mainLines(), source.groups().then((g) => (groupsKnown = g), () => groupsKnown), call('itemMarks').then((r) => new Map(r.items.map((m) => [m.lineId, m]))).catch(() => new Map<string, never>())])
-            const items = withGroups(all.map((i): Item => { const m = marks.get(i.line.id) as { pinnedAt: number | null; archivedAt: number | null; snoozedUntil: number | null } | undefined; return { ...putAway(toItem(i, mains), !!m?.archivedAt), pinned: m?.pinnedAt ?? undefined, snoozedUntil: m?.snoozedUntil ?? undefined } }), groups)
-            const you = items.filter((i) => i.side === 'you')
-            const team = items.filter((i) => i.side === 'team')
-            const held = team.filter((i) => i.paused).length
+            const items = await dressed(everyItem())
+            const n = (side: Item['side']) => items.filter((i) => i.side === side && !i.paused).length, held = items.filter((i) => i.side === 'team' && i.paused).length
             return {
-                // Paused items are not 在做 (all of them read as 员工在做).
-                summary: `${you.length} 件要你动手 · ${team.length - held} 件在做${held ? ` · ${held} 件暂停` : ''}`,
+                // Paused items are not 在做 (else all of them read as 员工在做).
+                summary: `${n('ask')} 件要你定 · ${n('stuck')} 件卡住 · ${n('given')} 件交给你看 · ${n('team')} 件在做${held ? ` · ${held} 件暂停` : ''}`,
                 items,
                 doneCount: items.filter((i) => i.side === 'done').length,
             }
@@ -1068,7 +1281,7 @@ export function createHubSource(link: HubLink): DataSource {
             const r = await call('itemGet', { params: { lineId: id } })
             const base = toItem(r.item)
             if (base.side !== 'done' && base.paused && r.tree.spec.legacyRef) base.status = pauseLine(base.pauseReason, true)
-            const inbox = await call('inboxList', { query: { status: 'open', limit: 100 } })
+            const inbox = await call('inboxList', { query: { status: 'open', kind: 'decision', limit: 100 } })
             const ask = inbox.items.find((i) => i.lineId === id && i.kind === 'decision')
             const convs = [r.tree, ...r.tree.children].filter((n) => n.line.currentSessionId || n === r.tree)
             return {
@@ -1091,9 +1304,10 @@ export function createHubSource(link: HubLink): DataSource {
             }
         },
         async employees() {
-            const [r, last] = await Promise.all([call('employeeList'), lastReports(), domainLabels()])
+            const [r] = await Promise.all([call('employeeList'), domainLabels()])
+            namesCache = Promise.resolve(new Map([...(r.gone ?? []), ...r.items].map((e) => [e.id, e.name])))
             for (const e of r.gone ?? []) goneStaff.set(e.id, e.name)
-            return r.items.map((c, i) => ({ ...toEmployee(c, i), lastDelivery: last.get(c.id) ?? null }))
+            return r.items.map((c, i) => toEmployee(c, i))
         },
         async employee(id) {
             const [r, n, { items: reports, nextCursor }, own] = await Promise.all([
@@ -1102,7 +1316,7 @@ export function createHubSource(link: HubLink): DataSource {
                 call('memorySearch', { query: { scope: `@user:default,@employee:${id}`, limit: 100 } }).then((x) => x.hits.map((h) => h.entry)).catch(() => null),
             ])
             const base = toEmployee(r.card, 0)
-            const waitingItem = r.items.find((i) => i.line.status === 'blocked')
+            const waitingItem = r.items.find((i) => standing(i).place === 'ask')
             return {
                 ...base,
                 role: wholeRole(r.card.role, r.identity.soul),
@@ -1144,6 +1358,8 @@ export function createHubSource(link: HubLink): DataSource {
                 month: { delivered, more: !!reports.nextCursor && delivered === reports.items.length, corrected: metrics?.corrections.count ?? 0 },
             }
         },
+        async employeePlugins(id) { return (await call('employeePlugins', { params: { id } })).items },
+        async setEmployeePlugin(id, plugin, patch) { return (await call('employeePluginSet', { params: { id, plugin }, body: patch })).items },
         async setEmployeeSetup(id, patch, back) {
             const body = Object.fromEntries(Object.entries(patch).map(([k, v]) => [k, v || null])) as V2Body<'employeePatch'>
             // Is the folder there? Only its machine knows. It does not answer when it is away, and it does not read ~.
@@ -1174,23 +1390,22 @@ export function createHubSource(link: HubLink): DataSource {
             // The newest part again, in front of it what was read before. No overlap = more came in between than one part.
             const said = msgs.items.filter((m) => !m.waiting), known = talks.get(id), joint = known && said[0] ? known.items.findIndex((m) => m.id === said[0]!.id) : -1
             const talk = known && msgs.hasMore && (joint >= 0 || !said.length) ? { items: said.length ? [...known.items.slice(0, joint), ...said] : known.items, before: known.before } : { items: said, before: msgs.hasMore ? msgs.before ?? null : null }
-            talks.set(id, talk)
+            keepTalk(id, talk)
             const employeeId = item?.item.employeeId ?? item?.tree.spec.employeeId ?? ''
-            const inbox = await call('inboxList', { query: { status: 'all', limit: 100 } }).catch(() => ({ items: [] as InboxItemV2[] }))
-            const asks = inbox.items.filter((i) => i.lineId === id && i.kind === 'decision')
+            const asks = (await decisions().catch(() => [] as InboxItemV2[])).filter((i) => i.lineId === id && i.kind === 'decision')
             // 「[decision] a」 in a round names the option by id; read it as the option's words from this line's decisions.
             const optionLabels = new Map(asks.flatMap((a) => (a.kind === 'decision' ? a.payload.options.map((o) => [o.id, o.label] as [string, string]) : [])))
             // 小哈 has the question of the user, so it does not wait for anybody to see it.
             const quick = !!item && isQuick(item.item), xiaoha = item?.deliveries.some((d) => d.sourceRef?.startsWith('quick:overseer')) ? await overseer() : undefined
             const turns = toTurns([...talk.items, ...msgs.items.filter((m) => m.waiting).map((m) => (quick ? { ...m, waiting: false } : m))], employeeId, optionLabels, staff, written.map((r) => ({ id: r.id, title: r.title, at: [r.writtenAt!, r.updatedAt] })),
-                (item?.deliveries ?? []).filter((d) => !d.reportId && d.lineId === id).map((d) => ({ id: d.id, text: d.text, at: d.createdAt, ...(d.sourceRef?.startsWith('quick:overseer') ? { by: xiaoha } : {}) })))
+                (item?.deliveries ?? []).filter((d) => !d.reportId && d.lineId === id).map((d) => ({ id: d.id, text: d.text, at: d.createdAt, ...(d.sourceRef?.startsWith('quick:overseer') ? { by: xiaoha } : {}) })), asks.map((x) => x.createdAt))
             // How each answer came about hangs on the last words of its round.
             const at = new Map([...talk.items.map((m) => [m.id, m.createdAt] as const), ...(item?.deliveries ?? []).map((d) => [`given:${d.id}`, d.createdAt] as const)]), works = keepWork(id, msgs.work)
             for (const w of works) if (w.until !== null) { const t = turns.findLast((x) => x.role === 'agent' && !!at.get(x.id) && at.get(x.id)! >= w.since && at.get(x.id)! <= w.until! + 5_000); if (t?.role === 'agent') t.work = w }
             // Open decisions of this line hang under the last answer.
             const lastAgent = [...turns].reverse().find((t) => t.role === 'agent')
             if (lastAgent && lastAgent.role === 'agent') for (const a of asks) { const d = inboxDecision(a); if (d) lastAgent.blocks.push({ kind: 'ask', decision: d }) }
-            const st = item ? lineState(item.item.line.status, isHeld(item.item)) : 'done'
+            const st = !item ? 'done' : item.item.line.kind === 'main' || item.item.line.kind === 'key' ? lineState(item.item.line.status, isHeld(item.item)) : toItem(item.item).state
             // Busy also after it handed in: then the status of the line stays 「交了」 while it works on what the user said next.
             const last = turns.at(-1), busy = msgs.busy ?? (item?.item.line.status === 'running' && last?.role === 'me')
             // It stands after what it works on, in front of the words that wait their turn. Left out while words waited, the page of the
@@ -1208,7 +1423,7 @@ export function createHubSource(link: HubLink): DataSource {
                 state: st,
                 turns,
                 sessionId: item?.item.line.currentSessionId ?? null,
-                ...(busy ? { busy: true } : {}), ...(msgs.stopped ? { stopped: true } : {}),
+                ...(busy ? { busy: true } : {}), ...(msgs.stopped ? { stopped: true } : {}), ...(msgs.stopping ? { stopping: msgs.stopping } : {}),
                 ...(quick && item.item.line.status !== 'delivered' ? { asksXiaoha: true } : {}),
                 lineKind: item?.item.line.kind,
                 ...(talk.before ? { earlier: true } : {}),
@@ -1219,9 +1434,9 @@ export function createHubSource(link: HubLink): DataSource {
             for (let got = 0; !got; ) {
                 const before = talks.get(id)?.before
                 if (!before) return
-                const r = await call('conversation', { params: { lineId: id }, query: { limit: PART, before } }), now = talks.get(id)!
-                if (now.before !== before) return // the dialogue was read anew on the way
-                talks.set(id, { items: [...r.items, ...now.items], before: r.hasMore ? r.before ?? null : null })
+                const r = await call('conversation', { params: { lineId: id }, query: { limit: PART, before } }), now = talks.get(id)
+                if (now?.before !== before) return // the dialogue was read anew on the way
+                keepTalk(id, { items: [...r.items, ...now.items], before: r.hasMore ? r.before ?? null : null })
                 keepWork(id, r.work)
                 got = r.items.length
             }
@@ -1237,6 +1452,8 @@ export function createHubSource(link: HubLink): DataSource {
             const token = link.token()
             let res: Response
             try { res = await fetch(link.url(url), { headers: token ? { authorization: `Bearer ${token}` } : {} }) } catch { throw new SourceError('服务器没响应', 'unavailable') }
+            // Taken away by the cleanup of old attachments (hub/src/cleanup). The text of the report stays.
+            if (res.status === 410) throw new SourceError('已清理', 'cleaned')
             if (!res.ok) throw new SourceError(res.status === 404 ? '文件不在了' : '文件没取到', res.status === 404 ? 'gone' : res.status === 401 ? 'forbidden' : 'unavailable')
             return res.blob()
         },
@@ -1247,8 +1464,7 @@ export function createHubSource(link: HubLink): DataSource {
             const leadIdx = paras.findIndex((p) => p.trim() && !p.trim().startsWith('#') && !p.trim().startsWith('|') && !p.trim().startsWith('<'))
             const lead = leadIdx >= 0 ? paras[leadIdx].trim() : ''
             const body = paras.filter((_, i) => i !== leadIdx).join('\n\n')
-            let itemTitle: string | null = null
-            if (r.summary.lineId) itemTitle = await call('itemGet', { params: { lineId: r.summary.lineId } }).then((x) => x.item.title).catch(() => null)
+            const title = r.summary.lineId ? await itemTitle(r.summary.lineId) : null
             return {
                 // :id may be a share token; the files of a report need its own id.
                 id: r.summary.id,
@@ -1263,9 +1479,10 @@ export function createHubSource(link: HubLink): DataSource {
                 page: !!r.html,
                 html: r.html ?? undefined,
                 itemId: r.summary.lineId,
-                itemTitle,
+                item: (r as { itemId?: string }).itemId,
+                itemTitle: title,
                 conversationId: r.summary.lineId,
-                conversationTitle: itemTitle,
+                conversationTitle: title,
                 decision: null,
                 shareUrl: r.summary.shareToken ? `${location.origin}/share/r/${r.summary.shareToken}` : null,
             }
@@ -1274,6 +1491,8 @@ export function createHubSource(link: HubLink): DataSource {
             const token = link.token()
             let res: Response
             try { res = await fetch(link.url(`/api/reports/${encodeURIComponent(reportId)}/assets/${encodeURIComponent(assetId)}`), { headers: token ? { authorization: `Bearer ${token}` } : {} }) } catch { throw new SourceError('服务器没响应', 'unavailable') }
+            // Taken away by the cleanup of old attachments (hub/src/cleanup). The text of the report stays.
+            if (res.status === 410) throw new SourceError('已清理', 'cleaned')
             if (!res.ok) throw new SourceError(res.status === 404 ? '文件不在了' : '文件没取到', res.status === 404 ? 'not_found' : res.status === 401 ? 'forbidden' : 'unavailable')
             return res.blob()
         },
@@ -1305,13 +1524,13 @@ export function createHubSource(link: HubLink): DataSource {
             }
         },
         async memory(): Promise<MemoryOverview> {
-            const [book, inbox, n, cards] = await Promise.all([call('memoryBook'), call('inboxList', { query: { status: 'all', kind: 'decision', limit: 100 } }), names(), call('employeeList').then((r) => r.items).catch(() => [] as Resp<'employeeList'>['items'])])
+            const [book, inbox, n, cards] = await Promise.all([call('memoryBook'), decisions().then((items) => ({ items })), names(), call('employeeList').then((r) => r.items).catch(() => [] as Resp<'employeeList'>['items'])])
             const asks: MemoryAsk[] = inbox.items
                 .filter((i): i is Extract<InboxItemV2, { kind: 'decision' }> => i.kind === 'decision' && i.payload.source.startsWith('memory:') && i.status !== 'dismissed')
                 .map((i) => {
                     const d = inboxDecision(i)!
                     // payload.source = 'memory:<conflict|promote|facet_value|layer|domain>:<id>'
-                    const raw = i.payload.source.split(':')[1] ?? 'conflict'
+                    const raw = (i.payload.source.split(':')[1] ?? 'conflict').replace('conflicts', 'conflict')
                     const kind = (raw === 'facet_value' ? 'facet' : raw) as MemoryAsk['kind']
                     return { id: i.id, kind, employeeId: i.employeeId, tag: { conflict: '冲突', promote: '升原则', facet: '新分面值', layer: '新地址层', domain: '领域变动' }[kind] ?? '要你定', ...askTitle(i.title, d.question), options: d.options, answer: d.answer }
                 })
@@ -1403,9 +1622,26 @@ export function createHubSource(link: HubLink): DataSource {
             const n = find(roots)
             return n ? itemOf(n.line, await mainLines()) : null
         },
+        async dangers(itemId) {
+            const r = await call('inboxList', { query: { status: 'all', limit: 100, per: 'kind', rule: DANGER_RULE, under: itemId } })
+            // An older hub does not know the filter and answers with everything.
+            return r.items.filter((i) => i.kind === 'fault' && i.payload.ruleKey === DANGER_RULE).map((i) => ({ id: i.id, what: i.title.replace(/^(?:危险命令：|Dangerous command: )/, ''), employeeId: i.employeeId, item: i.lineId ? r.itemOf?.[i.lineId] ?? i.lineId : null, when: when(i.updatedAt), ...(i.count > 1 ? { times: i.count } : {}) }))
+        },
+        async notAsked(itemId) {
+            const { items } = await call('askHeld', { query: {} })
+            // An older hub does not say itemId, and nothing is shown.
+            return items.filter((h) => (h as { itemId?: string | null }).itemId === itemId).map((h) => ({ id: h.id, question: h.question.split('\n')[0]!, why: fromHub(h.how), when: when(h.at), askId: (h as { askId?: string }).askId }))
+        },
         async recentEvents(limit = 30) {
             // One newest-first read (order=desc): the hub returns the latest `limit` events.
-            const r = await call('opsEvents', { query: { order: 'desc', limit } })
+            // Some of them are no news: then the next older ones take their place, a few times at most.
+            const news: Resp<'opsEvents'>['items'] = []
+            for (let before: number | undefined, n = 0; news.length < limit && n < 4; n++) {
+                const { items } = await call('opsEvents', { query: { order: 'desc', limit, ...(before === undefined ? {} : { before }) } })
+                news.push(...items.filter((e) => !ONLY_HINTS.has(e.type)))
+                if (items.length < limit) break
+                before = Math.min(...items.map((e) => e.id))
+            }
             // Line titles from the line forest (items as a fallback while opsLines is 501); rule names from opsRules.
             const titles = new Map<string, string>()
             const forest = await call('opsLines', { query: { include: 'all' } }).catch(() => null)
@@ -1420,7 +1656,7 @@ export function createHubSource(link: HubLink): DataSource {
                 line: (id) => (id ? titles.get(id) ?? `线 ${id.slice(0, 8)}` : '系统'),
                 rule: (key) => rules.items.find((r) => r.key === key)?.description || key,
             }
-            return [...r.items].sort((a, b) => b.id - a.id).map((e) => ({ id: e.id, at: e.at, when: when(e.at), kind: EVENT_LABEL[e.type] ?? e.type, text: plainEvent(e, words, machine), lineId: e.lineId }))
+            return news.sort((a, b) => b.id - a.id).slice(0, limit).map((e) => ({ id: e.id, at: e.at, when: when(e.at), kind: EVENT_LABEL[e.type] ?? e.type, text: plainEvent(e, words, machine), lineId: e.lineId }))
         },
         async me(): Promise<MeOverview> {
             // A read that fails leaves its line empty: 「0 个」 for something that was not read would be made up.
@@ -1428,7 +1664,7 @@ export function createHubSource(link: HubLink): DataSource {
                 call('me'),
                 call('scheduleList').catch(() => null),
                 call('memoryBook').catch(() => null),
-                call('inboxList', { query: { status: 'open', limit: 100 } }).catch(() => null),
+                call('inboxList', { query: { status: 'open', limit: 200, per: 'kind' } }).catch(() => null),
                 call('opsLines', { query: { include: 'active' } }).catch(() => null),
                 call('opsOverview').catch(() => null),
                 names(),
@@ -1523,7 +1759,8 @@ export function createHubSource(link: HubLink): DataSource {
             return toItem(r.item)
         },
         async reply(lineId, text, attachments, requestId = rid()) {
-            await call('compose', { body: { text, attachmentIds: attachments.map((a) => a.id), to: { kind: 'line', lineId }, requestId } })
+            const r = await call('compose', { body: { text, attachmentIds: attachments.map((a) => a.id), to: { kind: 'line', lineId }, requestId } })
+            return r.lineId === lineId ? undefined : r.lineId
         },
         async upload(files): Promise<Attachment[]> {
             const out: Attachment[] = []
@@ -1552,8 +1789,8 @@ export function createHubSource(link: HubLink): DataSource {
         },
         async reopenItem(itemId, requestId = rid()) {
             await call('lineUpdate', { params: { lineId: itemId }, body: { op: 'reopen', requestId } })
-            // Back in the list, whatever took it off: 挂起, or 归档 of an older version.
-            await call('itemMark', { body: { lineIds: [itemId], archived: false, snoozedUntil: null } })
+            // Back in the list, whatever took it off: 挂起, 知道了, or 归档 of an older version.
+            await call('itemMark', { body: { lineIds: [itemId], archived: false, snoozedUntil: null, seen: null } })
         },
         async discardNote(itemId) {
             // Not there = it went on an earlier try whose answer was lost.
@@ -1576,6 +1813,9 @@ export function createHubSource(link: HubLink): DataSource {
         },
         async stopWork(lineId) {
             await call('lineUpdate', { params: { lineId }, body: { op: 'stop', requestId: rid() } })
+        },
+        async releaseWork(lineId) {
+            await call('lineUpdate', { params: { lineId }, body: { op: 'release', requestId: rid() } })
         },
         async pauseItem(itemId, paused, until) {
             await call('lineUpdate', { params: { lineId: itemId }, body: paused ? { op: 'pause', reason: 'user', ...(until ? { until } : {}), requestId: rid() } : { op: 'resume', requestId: rid() } })
@@ -1635,7 +1875,7 @@ export function createHubSource(link: HubLink): DataSource {
             return toSchedule((await call('scheduleRestore', { params: { id } })).item)
         },
         async scheduleRuns(id) {
-            const [runs, all] = await Promise.all([call('scheduleRuns', { params: { id } }), call('scheduleList')])
+            const [runs, all] = await Promise.all([call('scheduleRuns', { params: { id }, query: { limit: RUNS_MAX } }), call('scheduleList')])
             const inMain = all.items.find((s) => s.id === id)?.mode === 'main'
             return runs.items.map((r) => toRun(r, inMain))
         },
@@ -1654,7 +1894,7 @@ export function createHubSource(link: HubLink): DataSource {
             // New schedules start disabled on the v2 instance (safety switch); the list shows the new one first, with a button to turn it on.
             // The row shows who and when, so the name is only the task (「橱窗编辑：看昨天的数据」 → 「看昨天的数据」).
             const name = firstLine(draft.whoLine.replace(/^[^：:]*[：:]\s*/, ''), 40) || firstLine(draft.text, 40)
-            const r = await call('scheduleCreate', { body: { employeeId: draft.employeeId, name, cron: draft.cron ?? '0 8 * * *', timezone: draft.timezone, prompt: draft.prompt ?? draft.text, attachmentIds: draft.attachments?.map((a) => a.id), mode: 'isolated', enabled: false, requestId } })
+            const r = await call('scheduleCreate', { body: { employeeId: draft.employeeId, name, cron: draft.cron ?? '0 8 * * *', timezone: draft.timezone, prompt: draft.prompt ?? draft.text, attachmentIds: draft.attachments?.map((a) => a.id), mode: 'isolated', enabled: false, ...(draft.reports === undefined ? {} : { reports: draft.reports }), requestId } })
             return toSchedule(r.item)
         },
     }

@@ -35,7 +35,7 @@ export function schedulerPort(rt: LinesRuntime): SchedulerPort & {
         instanceFrozen: () => s.instanceFrozen(),
         onRoundAck: (ack: RoundAck) => ok(rt.roundAck(ack.sessionId, ack.roundId, ack.bindingVersion, ack.state)) as unknown as Promise<void>,
         onReady: (r: RoundReady) =>
-            ok(rt.roundReady({ sessionId: r.sessionId, roundId: r.roundId, bindingVersion: r.bindingVersion, outcome: r.outcome, turnMessageId: r.turnMessageId, executedTools: (r as { executedTools?: boolean }).executedTools })) as unknown as Promise<void>,
+            ok(rt.roundReady({ sessionId: r.sessionId, roundId: r.roundId, bindingVersion: r.bindingVersion, outcome: r.outcome, turnMessageId: r.turnMessageId, executedTools: (r as { executedTools?: boolean }).executedTools, ...(r.quota ? { quota: r.quota } : {}) })) as unknown as Promise<void>,
         onSessionReplaced: (from: SessionId, to: SessionId, reason, meta) =>
             ok(s.onSessionReplaced(from, to, reason, { refusedRoundId: meta?.refusedRoundId as RoundId | undefined, executedTools: meta?.executedTools ?? true })) as unknown as Promise<void>,
         onRunnerReconnect: (machineId: MachineId, alive: AliveSession[], snapshotAt?: number) =>
@@ -93,11 +93,7 @@ function registerOutboxHandlers(kernel: V2Kernel, rt: LinesRuntime): void {
     })
     h.register('line.revive', async (p, meta) => {
         const x = p as OutboxPayload<'line.revive'>
-        // A live session on a long turn is not replaced (monitor patrol.queue_wait): it gets a reminder instead
-        // (remind skips an offline session and keeps at most one unread reminder per line).
-        if (await s.reviveLine(x.lineId)) return
-        const why = (x as { reason?: string }).reason || 'Messages are waiting for this line.'
-        await s.remind(x.lineId, `[Matemind] ${why} Finish this turn to take them.`, `revive:${meta.id}`)
+        await s.wakeLine(x.lineId, (x as { reason?: string }).reason || 'Messages are waiting for this line.', meta.id)
     })
     h.register('queue.settle', async (p) => {
         await s.settleQueueItem((p as OutboxPayload<'queue.settle'>).queueId)
@@ -117,12 +113,16 @@ function registerOutboxHandlers(kernel: V2Kernel, rt: LinesRuntime): void {
     })
 }
 
+const OWN_JUDGMENT = '（Matemind 说明：这个决定只管你们两人商量的这件事。原本在等用户定的事，以及推送、部署、花钱、对外发送，仍要等用户定。）'
+
 /**
  * The user's answer as the waiting line reads it: the question and the chosen option in
  * words, the option key in brackets, the note on its own line. Without question/choiceLabel: the short form.
  */
-export function decisionText(x: { choice: string; note: string | null; question?: string; choiceLabel?: string | null }): string {
-    const note = x.note && x.note !== x.choice ? `\n${x.note}` : ''
+export function decisionText(x: { choice: string; note: string | null; question?: string; choiceLabel?: string | null; source?: string }): string {
+    // 「按自己的判断做」 of a card of talk.ts: one employee then also decided what the user still had to.
+    const far = x.choice === 'own' && x.source?.startsWith('talk:') ? `\n${OWN_JUDGMENT}` : ''
+    const note = `${x.note && x.note !== x.choice ? `\n${x.note}` : ''}${far}`
     if (!x.question && !x.choiceLabel) return `[decision] ${x.choice}${note}`
     const choice = x.choiceLabel && x.choiceLabel !== x.choice ? `${x.choiceLabel}（${x.choice}）` : x.choice
     return `[decision] ${x.question ? `问题：${x.question}\n` : ''}你的决定：${choice}${note}`

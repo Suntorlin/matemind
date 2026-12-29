@@ -83,7 +83,6 @@ export async function startHookServer(options: HookServerOptions): Promise<HookS
                     }
 
                     const body = Buffer.concat(chunks).toString('utf-8');
-                    logger.debug('[hookServer] Received Claude hook:', body);
 
                     let parsedJson: unknown;
                     try {
@@ -103,7 +102,8 @@ export async function startHookServer(options: HookServerOptions): Promise<HookS
 
                     const data = parseResult.data;
                     const sessionId = data.session_id;
-                    logger.debug(`[hookServer] Claude hook received session ID: ${sessionId}`);
+                    // Not the body: it carries whole files and images.
+                    logger.debug(`[hookServer] Received Claude hook: ${data.hook_event_name}, ${body.length} chars, session ID: ${sessionId}`);
                     const hookResponse = await onClaudeHook(sessionId, data);
 
                     if (!res.headersSent && !res.writableEnded) {

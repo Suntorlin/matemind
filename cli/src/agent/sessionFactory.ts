@@ -1,3 +1,4 @@
+import { guardSessionPath } from './sessionBin'
 import { agentsHere } from '@/agent/utils/agentsHere'
 import os from 'node:os'
 import { randomUUID } from 'node:crypto'
@@ -106,6 +107,8 @@ async function reportSessionStarted(sessionId: string, metadata: Metadata): Prom
 }
 
 export async function bootstrapSession(options: SessionBootstrapOptions): Promise<SessionBootstrapResult> {
+    // Before the agent starts: it and what it runs inherit the PATH.
+    if (options.startedBy === 'runner') guardSessionPath()
     const workingDirectory = options.workingDirectory ?? process.cwd()
     const startedBy = options.startedBy ?? 'terminal'
     const sessionTag = options.tag ?? randomUUID()

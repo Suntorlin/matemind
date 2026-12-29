@@ -171,6 +171,7 @@ export type LinkTarget =
     | { kind: 'conversation'; id: string }
     | { kind: 'report'; id: string }
     | { kind: 'employee'; id: string }
+    | { kind: 'schedule'; id: string }
     | { kind: 'url'; url: string }
 
 export type InboxGroup = 'reply' | 'stuck' | 'today' | 'done'
@@ -197,11 +198,35 @@ export interface InboxEntry {
     decision?: Decision
     to: LinkTarget | null
     createdAt: number
+    /** Its line hangs: 放开它 ends the session and starts it anew. */
+    release?: string
+    /** It says that something hangs or cannot start (卡住了), not only that something happened. */
+    hang?: boolean
+    /** Something was handed in. */
+    handIn?: boolean
+    /** The item it belongs to, also when it names a line under it. */
+    item?: string
+    /** The schedule it speaks of. An alert speaks of all its runs, a hand-in of one. */
+    schedule?: string
     /** The whole text for a row that opens in place (no item to go to): the full detail and any numbers. */
     detail?: string[]
 }
 
-export type ItemSide = 'you' | 'team' | 'done' | 'note'
+/** 危险命令: a command that an employee ran and the monitor wrote down. Only a record: nobody has to do anything. */
+export interface Danger { id: string; what: string; employeeId: string | null; /** Its item; the dialogue of the employee when it belongs to none. */ item: string | null; when: string; /** How often, when more than once. */ times?: number }
+
+/** A question that did not come to the user, and why: their own words, or that it is done as they said. */
+/** askId: it stood on the card and went by itself; it can be brought back. */
+export interface NotAsked { id: string; question: string; why: string; when: string; askId?: string }
+
+/**
+ * Where an item stands. The hub says it (ItemStandingSchema) and every page and number reads it; no page works it out.
+ * ask, stuck, given: 要你定, 卡住了, 交给你看的. team: 在做, or with `paused` it stands still. note: 先记下. seen: still open, the user
+ * pressed 知道了 on what it gave, or it went to the employee who sent it out. done: over.
+ */
+export type ItemSide = 'ask' | 'stuck' | 'given' | 'team' | 'done' | 'note' | 'seen'
+/** The user has the next move. */
+export const isYours = (i: Pick<Item, 'side'>) => i.side === 'ask' || i.side === 'stuck' || i.side === 'given'
 
 export interface Item {
     /** Its idle process was ended to save memory; the next words wake it. */
@@ -213,6 +238,14 @@ export interface Item {
     employeeId: string | null
     state: AgentState
     side: ItemSide
+    /** It hangs: which line to let go, and why. With ask too: its row says both. */
+    hangs?: { line: string; why: 'quiet' | 'start' | 'unopened'; since: number }
+    /** It waits for somebody else than the user; status says for whom. */
+    waits?: boolean
+    /** Something runs on it or under it, also while it asks. */
+    running?: boolean
+    /** With given: when the newest thing to look at came (知道了 sends it). */
+    resultAt?: number
     /** For a noted item: when the user wrote it down. */
     notedAt?: string
     /** 小哈 answers it, no employee has it until the user says more. */
@@ -241,11 +274,13 @@ export interface Item {
     reopens?: boolean
     /** The thing it is a part of. null = it stands alone. Undefined = the hub does not say. */
     group?: ItemGroup | null
+    /** It is one run of this schedule. at: when it started. */
+    schedule?: { id: string; name: string; reports: boolean; /** The user chose 不用汇报. */ quiet: boolean; at: number }
     /** Only on a row of the list that stands for several items (screens/Bunch.tsx). */
     bunch?: Bunch
 }
 /** Several items that are one thing. members: without the summary. lead: the one that needs the user most. */
-export type Bunch = { group: ItemGroup; members: Item[]; summary: Item | null; lead: Item }
+export type Bunch = { group: ItemGroup; members: Item[]; summary: Item | null; lead: Item; /** The members are the runs of this schedule, newest first. group only holds their name then: the hub has no such group. */ schedule?: string }
 
 export interface ConversationRef {
     id: string
@@ -273,16 +308,18 @@ export type Block =
     | { kind: 'files'; files: { name: string; size: string }[] }
 
 export type Turn =
-    | { id: string; role: 'me'; text: string; files?: { name: string; size: string; /** Where the app gets it. */ url?: string }[]; pending?: boolean; /** No session has it yet: it can be taken back. */ waiting?: boolean; /** What the thing was opened with: it is taken back with the thing, not alone. */ job?: boolean; /** Who asks, when it is not the user. */ from?: string; /** What Matemind sent along under these words. */ background?: string }
+    | { id: string; role: 'me'; text: string; files?: { name: string; size: string; /** Where the app gets it. */ url?: string }[]; pending?: boolean; /** No session has it yet: it can be taken back. */ waiting?: boolean; /** What the thing was opened with: it is taken back with the thing, not alone. */ job?: boolean; /** Who asks, when it is not the user. */ from?: string; /** What Matemind sent along under these words. */ background?: string; /** Here the item changed hands: who had it before. */ moved?: string }
     /** Words between employees: a step of the work, not a page of the dialogue. way: what the other one did, or 'told' = this one answered. */
     | { id: string; role: 'peer'; who: string; way: 'asked' | 'said' | 'gave' | 'told'; text: string }
-    | { id: string; role: 'agent'; employeeId: string; when: string; text: string; blocks: Block[]; memories: number; state?: AgentState; error?: string; /** The error as it came. */ raw?: string; thinking?: boolean; /** What it is doing while thinking, e.g. 在看两个账号的数据 */ doing?: string; /** How this answer came about; while thinking: what is done so far. */ work?: Work }
+    | { id: string; role: 'agent'; employeeId: string; when: string; text: string; blocks: Block[]; memories: number; state?: AgentState; error?: string; /** The error as it came. */ raw?: string; thinking?: boolean; /** What it is doing while thinking, e.g. 在看两个账号的数据 */ doing?: string; /** Said after somebody handed something in, and not to the user: the answer to their question stays in its place. news: it brings a report, a question, a result or a failure. */ late?: 'more' | 'news'; /** How this answer came about; while thinking: what is done so far. */ work?: Work }
 
 export interface Conversation {
     /** He works on something now, also when the thing was handed in before. */
     busy?: boolean
     /** The user broke off the last answer. */
     stopped?: boolean
+    /** The user said stop and he still goes on. stuck: the stop does not reach him, 放开它 does. */
+    stopping?: { since: number; stuck: boolean }
     /** 小哈 is asked, and has not answered: no employee has this. */
     asksXiaoha?: boolean
     id: string
@@ -318,7 +355,10 @@ export interface Report {
     page?: boolean
     /** That web page itself. */
     html?: string
+    /** Whoever handed it in: what is said about it goes there. */
     itemId: string | null
+    /** The item that is a part of, also when a helper under it handed it in. None: the dialogue of an employee. */
+    item?: string
     itemTitle: string | null
     conversationId: string | null
     conversationTitle: string | null
@@ -417,6 +457,8 @@ export interface RunNode {
     error?: string
     sessionId?: string | null
     paused?: boolean
+    /** Closed, or it failed. */
+    over?: boolean
 }
 
 export interface RunTreeItem {
@@ -474,6 +516,10 @@ export interface Schedule {
     targetLineId?: string | null
     /** The item of the last run. */
     lastLineId?: string | null
+    /** 要汇报: its results come to 收件箱. Not: they stay in its runs. Undefined = the hub cannot say it. */
+    reports?: boolean
+    /** The user chose that. Not: its results are where they were before there was a choice. */
+    reportsChosen?: boolean
 }
 
 /** What the user can change. Only what is given changes. */
@@ -485,6 +531,8 @@ export interface ScheduleChange {
     employeeId?: string | null
     targetLineId?: string
     paused?: boolean
+    /** null: back to nobody chose it. */
+    reports?: boolean | null
 }
 /** What the changed parts were when the user began. When one is something else by now, the change is refused with 'conflict'. */
 export type ScheduleWas = Partial<Pick<ScheduleChange, 'name' | 'prompt' | 'cron' | 'timezone' | 'employeeId'>>
@@ -499,10 +547,14 @@ export interface ScheduleRun {
     /** The first line of what came out of it. */
     summary?: string
     byHand: boolean
+    /** Done in time, and the user has nothing to do for it. */
+    fine?: boolean
     to: LinkTarget | null
 }
 
 export interface ScheduleDraft {
+    /** Absent = 要汇报, and nobody chose it. */
+    reports?: boolean
     text: string
     employeeId: string | null
     whoLine: string

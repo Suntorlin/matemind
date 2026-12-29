@@ -19,8 +19,9 @@ interface Settings {
   cliApiToken?: string
   experimentalClaudeLoginShell?: boolean
   codexReportPromptEnabled?: boolean
-  // Hold a Claude turn end once when the last reply has no report share link (`/share/r/<token>`)
-  requireShareLink?: boolean
+  // Hold a Claude turn end once when the last reply has no report share link (`/share/r/<token>`).
+  // true: any reply of more than a line or two. 'new': only when this turn made or changed a report, and the reply does not name it.
+  requireShareLink?: boolean | 'new'
   // API URL for server connections (priority: env MATEMIND_API_URL > this > default)
   apiUrl?: string
   // Legacy field name (for migration, read-only)

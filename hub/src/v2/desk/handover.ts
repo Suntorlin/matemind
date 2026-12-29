@@ -9,11 +9,12 @@ import type { V2Kernel } from '../kernel/ports'
 import type { Asks } from './asks'
 import { listHeld } from './gate'
 import type { DeskPorts } from './ports'
+import { needsUser, runOf } from '../lines/runReports'
 
 export const HANDOVER = { fromHour: 20, untilHour: 10, maxItems: 50 } as const
 
 type Item = Handover['items'][number]
-type Line = { id: string; kind: LineKind; status: string; parent_id: string | null; title: string | null; employee_id: string | null; updated_at: number; closed_at: number | null }
+type Line = { id: string; kind: LineKind; status: string; parent_id: string | null; title: string | null; employee_id: string | null; created_at: number; updated_at: number; closed_at: number | null }
 type Delivered = { line_id: string; status: string; text: string; report_id: string | null; created_at: number }
 
 export function handoverWindow(now: number): { day: string; since: number; until: number } {
@@ -26,7 +27,7 @@ export function handoverWindow(now: number): { day: string; since: number; until
 export function buildHandover(kernel: V2Kernel, ports: DeskPorts, asks: Asks): Handover | null {
     const { db, namespace } = kernel
     const { day, since, until } = handoverWindow(kernel.clock.now())
-    const lineQuery = db.query('SELECT l.id, l.kind, l.status, l.parent_id, l.updated_at, l.closed_at, s.title, s.employee_id FROM work_lines l LEFT JOIN line_specs s ON s.line_id = l.id WHERE l.id = ?')
+    const lineQuery = db.query('SELECT l.id, l.kind, l.status, l.parent_id, l.created_at, l.updated_at, l.closed_at, s.title, s.employee_id FROM work_lines l LEFT JOIN line_specs s ON s.line_id = l.id WHERE l.id = ?')
     const lineOf = (id: string) => lineQuery.get(id) as Line | null
     const resident = (line: Line) => LINE_KIND_REGISTRY[line.kind].resident
 
@@ -113,6 +114,23 @@ export function buildHandover(kernel: V2Kernel, ports: DeskPorts, asks: Asks): H
             items.set(id, { ...base, note: '还在做。', state: 'wait' })
             running.add(id)
         }
+    }
+
+    // 4. The runs of a schedule are one line, the newest, with how many. One that the user wants to hear nothing of is not here, unless the user has to do something or it failed.
+    const bySchedule = new Map<string, string>()
+    for (const [key, i] of [...items]) {
+        const run = i.lineId ? runOf(db, i.lineId) : null
+        if (!run) continue
+        if (run.quiet && i.state !== 'stuck' && !waiting.has(i.lineId!) && !needsUser(i.note)) { items.delete(key); running.delete(i.lineId!); continue }
+        const other = bySchedule.get(run.scheduleId), was = other ? items.get(other)! : null
+        if (!was) { bySchedule.set(run.scheduleId, key); continue }
+        // The one that needs the user stands for all of them, else the newest.
+        const weight = (x: Item) => (x.state === 'stuck' || waiting.has(x.lineId!) || needsUser(x.note) ? 1 : 0), at = (x: Item) => lineOf(x.lineId!)?.created_at ?? 0
+        const wins = weight(i) - weight(was) || at(i) - at(was)
+        const [kept, gone] = wins > 0 ? [i, was] : [was, i]
+        kept.runs = (was.runs ?? 1) + 1
+        // In the place of the first of them: at the end the page may cut it off (HANDOVER.maxItems).
+        items.set(other!, kept); items.delete(key); running.delete(gone.lineId!)
     }
 
     const held = listHeld(kernel, since, until)

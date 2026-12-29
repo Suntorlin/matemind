@@ -63,6 +63,28 @@ describe('a phone', () => {
     })
 })
 
+describe('the app on the home screen of a phone', () => {
+    // It lies under the clock and the battery there. Read from the rules, as above.
+    const css = Object.values(import.meta.glob(['./kit.css', './parts/*.css'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>).join('\n').replace(/\/\*[\s\S]*?\*\//g, '')
+    const rule = (selector: string) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1]!.trim() === selector).map((m) => m[2]!).join(' ')
+    it('the page, the full-screen flows, the login and the windows keep the strip at the top free', () => {
+        expect(rule('.m-app')).toMatch(/padding-top: var\(--safe-top\)/)
+        expect(rule('.m-over')).toMatch(/padding-top: calc\(var\(--safe-top\) \/ var\(--app-font-scale, 1\)\)/)
+        expect(rule('.m-app.m-gate')).toMatch(/padding: calc\(24px \+ var\(--safe-top\)\)/)
+        expect(rule('.m-scrim--top')).toMatch(/padding: calc\(8px \+ var\(--safe-top\)\)/)
+        expect(rule('.m-sheet')).toMatch(/max-height: calc\(\(100dvh - max\(48px, var\(--safe-top\) \+ 16px\)\)/)
+    })
+    it('nothing is drawn over the strip: the color of the page goes up to the top of the screen, in both looks', () => {
+        expect(css.match(/:root[^{},]*::(?:before|after)/g)).toBeNull()
+        expect(rule('.m-app')).toMatch(/background: var\(--bg-reading\)/)
+    })
+    it('a toast at the top stands under the strip, on every page', () => {
+        const tops = [...css.matchAll(/\.m-toast \{([^{}]*)\}/g)].flatMap((m) => [...m[1]!.matchAll(/(?:^|[;\s])top: ([^;]+)/g)].map((t) => t[1]!))
+        expect(tops.length).toBeGreaterThan(2)
+        expect(tops.filter((t) => !t.includes('var(--safe-top) / var(--app-font-scale, 1)'))).toEqual([])
+    })
+})
+
 describe('spacing', () => {
     // The levels of Spaces: 4 · 8 · 12 · 16 · 24 · 32, and larger steps of 4. A border may overlap its neighbour by 1.
     it('every padding, margin and gap is a multiple of 4', () => {

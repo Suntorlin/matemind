@@ -73,6 +73,8 @@ const inventory = {
     settings: [
         'authenticate', 'bind', 'getExperimentalSettings', 'updateExperimentalSettings',
         'getReportDomainSettings', 'updateReportDomainSettings', 'getProjectOfflineSettings',
+        'getBackup', 'updateBackup', 'testBackup', 'runBackup', 'pushReportTexts', 'getBackupKey',
+        'getCleanup', 'updateCleanup', 'listCleanup', 'restoreCleaned',
         'getNewSessionDefaults', 'saveNewSessionDefaults', 'updateProjectOfflineSettings',
         'getPushVapidPublicKey', 'subscribePushNotifications', 'unsubscribePushNotifications', 'setVisibility',
         'setPermissionMode', 'approvePermission', 'denyPermission', 'updateEventSubscription'

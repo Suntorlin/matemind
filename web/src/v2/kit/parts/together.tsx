@@ -20,9 +20,9 @@ export function FaceStack(props: { of: { id: string | null; state?: AgentState }
  * the part that needs the user most, or the summary); the button at its end, or →, opens the parts under it.
  * narrow: the row of a WorkList. current: one of its parts is open on the page. picked: the list is in 多选; then the row ticks all of them.
  */
-export function BunchRow(props: { id: string; to: string; faces: { id: string | null; state?: AgentState }[]; title: string; note?: ReactNode; n: number; of: number; end?: ReactNode; pinned?: boolean; narrow?: boolean; current?: boolean; open: boolean; onFlip: () => void; onMore?: (from: HTMLElement) => void; picked?: boolean | 'mixed'; onPick?: () => void; children: ReactNode }) {
+export function BunchRow(props: { id: string; to: string; faces: { id: string | null; state?: AgentState }[]; title: string; note?: ReactNode; n?: number; of?: number; /** In the place of n/of. */ count?: ReactNode; end?: ReactNode; pinned?: boolean; narrow?: boolean; current?: boolean; open: boolean; onFlip: () => void; onMore?: (from: HTMLElement) => void; picked?: boolean | 'mixed'; onPick?: () => void; children: ReactNode }) {
     const id = useId(), { open, narrow } = props
-    const count = <Stat icon={IconDone} n={`${props.n}/${props.of}`} label="做完或交了" />
+    const count = props.count ?? <Stat icon={IconDone} n={`${props.n}/${props.of}`} label="做完或交了" />
     const flip = <button type="button" className="m-iconbtn m-bunch__f" aria-expanded={open} aria-controls={id} aria-label={open ? `收起：${props.title}` : `看里面几份：${props.title}`} title={open ? '收起' : '看里面几份'} onClick={props.onFlip}><IconDown className={open ? 'm-chev m-chev--up' : 'm-chev'} /></button>
     const title = <span className={narrow ? 'm-clamp1' : 'm-row__t m-rowtitle'} title={props.title}>{props.title}</span>
     return (

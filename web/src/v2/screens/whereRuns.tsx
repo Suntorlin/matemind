@@ -49,7 +49,7 @@ export function useWhereRuns(sessionId: string | null | undefined, itemId?: stri
 
 /** The Claude accounts of the machines, by mail address: the same account has another id on each machine. The first one = the usual one. */
 export function useAccounts(on: boolean): Choice[] {
-    const api = useOptionalApi(), machines = (useAllMachines(api).data ?? []).filter((m) => m.active)
+    const api = useOptionalApi(), machines = (useAllMachines(api, { watch: false, enabled: on }).data ?? []).filter((m) => m.active)
     const pools = useQueries({ queries: machines.map((m) => ({ queryKey: ['claude-accounts', m.id], enabled: on && !!api, queryFn: () => api!.getClaudeAccounts(m.id), staleTime: 60_000, retry: false })) }).flatMap((q) => q.data ?? [])
     const by = new Map<string, Choice>()
     for (const { pool, usage } of pools) for (const p of pool.profiles) if (p.enabled) { const key = p.email.toLowerCase(), end = used(usage?.[p.id]); if (!by.get(key)?.end) by.set(key, { value: p.email, label: p.email, end: end || undefined }) }

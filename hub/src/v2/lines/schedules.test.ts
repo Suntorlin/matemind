@@ -286,6 +286,20 @@ describe('what each run came to', () => {
         expect((await t.http('GET', `/schedules/${s.id}/runs?limit=2`)).body.items).toHaveLength(2)
         expect((await t.http('GET', '/schedules/none/runs')).status).toBe(404)
     })
+    test('a run that is over is written down as over, at the time it ended; one at work is not', async () => {
+        const t = await app(), s = await t.make({ enabled: false })
+        const go = async (r: string) => { t.clock.set(t.clock.now() + 60_000); return (await t.http('POST', `/schedules/${s.id}/run`, { requestId: r })).body.lineId as string }
+        const [ok, bad, shut, works] = [await go('a'), await go('b'), await go('c'), await go('d')], gave = t.clock.now()
+        const give = (line: string, status: string) => { t.db.query(`INSERT INTO deliveries (id, namespace, line_id, kind, status, text, created_at) VALUES (?, 'default', ?, 'report', ?, 'x', ?)`).run(`d-${line}`, line, status, gave); t.db.query("UPDATE work_lines SET status = 'delivered' WHERE id = ?").run(line) }
+        give(ok, 'ok'); give(bad, 'failed'); t.db.query("UPDATE work_lines SET status = 'closed' WHERE id = ?").run(shut)
+        t.clock.set(gave + 40 * 60_000)
+        await t.v2.tick()
+        const row = (line: string) => t.db.query('SELECT status, note, updated_at AS at FROM schedule_runs WHERE line_id = ?').get(line) as { status: string; note: string | null; at: number }
+        expect([ok, bad, shut, works].map((l) => row(l).status)).toEqual(['done', 'failed', 'failed', 'started'])
+        expect(row(ok).at).toBe(gave)
+        expect(row(shut).note).toBe('closed')
+        expect((await t.runs(s.id)).map((r: { status: string }) => r.status)).toEqual(['running', 'failed', 'failed', 'done'])
+    })
     test('files of a new one are listed after the words', async () => {
         const t = await app(), s = await t.make({ attachmentIds: ['att_none'] })
         expect(s.prompt).toBe('morning digest\n\nAttachments:\n- att_none: not found')

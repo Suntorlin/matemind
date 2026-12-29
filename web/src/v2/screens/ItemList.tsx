@@ -2,11 +2,11 @@ import { inTwo } from '@/i18n/runtime'
 import { useEffect, useMemo, useReducer, useState, type ReactNode } from 'react'
 import { useMinuteClock } from '@/hooks/useMinuteClock'
 import { useDiscardNote, useItems, useNote, useSource } from '../api/hooks'
-import type { Employee, Item } from '../api/model'
+import { isYours, type Employee, type Item } from '../api/model'
 import type { DataSource } from '../api/source'
 import { AddLine, Button, Empty, FEW, Fail, Few, IconButton, IconPlus, IconX, ListRow, Load, P, Pick, SearchBox, Shelf, TextButton, WorkList, toast, useEmployeeMap, useStaffChoices, orAgain, why } from '../kit'
 import { backAt, flat, isBusy, isHanded, isSnoozed, useItemActions, useRowMenu } from './itemActions'
-import { Bunched, bunched, hitsOf, partOf, shelfOf, type ShelfName } from './Bunch'
+import { Bunched, bunched, hangMark, hitsOf, partOf, runsTogether, shelfOf, type ShelfName } from './Bunch'
 
 export type View = 'state' | 'who'
 export const VIEWS = [{ value: 'state', label: '按状态看' }, { value: 'who', label: '按员工看' }]
@@ -16,7 +16,7 @@ export const NO_ITEMS: Item[] = []
 
 export type Groups = Record<ShelfName, Item[]>
 export function groupsOf(items: Item[], people: Map<string, Employee>, now = Date.now()): Groups {
-    const g: Groups = { back: [], snoozed: [], pinned: [], you: [], busy: [], handed: [], notes: [], paused: [], done: [] }
+    const g: Groups = { back: [], snoozed: [], pinned: [], ask: [], stuck: [], given: [], busy: [], handed: [], notes: [], paused: [], seen: [], done: [] }
     for (const i of items) g[shelfOf(i, people, now)].push(i)
     g.notes.sort((a, b) => (b.createdAt ?? b.updatedAt) - (a.createdAt ?? a.updatedAt))
     g.snoozed.sort((a, b) => a.snoozedUntil! - b.snoozedUntil!)
@@ -24,6 +24,13 @@ export function groupsOf(items: Item[], people: Map<string, Employee>, now = Dat
     g.pinned.sort((a, b) => b.pinned! - a.pinned!)
     g.done.sort((a, b) => b.updatedAt - a.updatedAt)
     return g
+}
+
+/** How many stand in each place, over single items: one that is pinned or in a bunch counts where it stands, so the number is the one of 收件箱 and 任务总览. */
+export function countsOf(items: Item[], people: Map<string, Employee>, now = Date.now()): Record<ShelfName, number> {
+    const n = { back: 0, snoozed: 0, pinned: 0, ask: 0, stuck: 0, given: 0, busy: 0, handed: 0, notes: 0, paused: 0, seen: 0, done: 0 }
+    for (const i of items) n[shelfOf({ ...i, pinned: undefined, snoozedUntil: isSnoozed(i, now) ? i.snoozedUntil : undefined }, people, now)]++
+    return n
 }
 
 export function NewNote(props: { onLeave: () => void }) {
@@ -44,18 +51,20 @@ export function useHandOver(i: Item, give: ReturnType<typeof useItemActions>['gi
     // The owner of now first: for work that came from before, that is most often the answer.
     const own = staff.find((s) => s.value === i.employeeId)
     const options = own ? [{ ...own, sub: handed ? undefined : '现在归这一位' }, ...staff.filter((s) => s !== own)] : staff
+    // Work that was begun: its owner is a value like any other, and is changed where it stands.
+    const begun = i.side !== 'note' || i.pauseReason === 'user'
     const hand = async (to: string) => { setState({ to }); try { await give(i, to); setState(null) } catch (error) { setState({ to, error }) } }
     return {
-        control: <Pick look="pill" label="交给" show={state && !state.error ? '正在交' : handed ? `给${/^\w/.test(owner) ? ' ' : ''}${owner}` : '交给'} value={handed ? i.employeeId ?? '' : ''} options={options} onPick={(id) => void hand(id)} />,
+        control: begun ? <Pick label="归谁" show={state && !state.error ? '正在交' : owner} value={i.employeeId ?? ''} options={own ? [own, ...staff.filter((s) => s !== own)] : staff} onPick={(id) => void hand(id)} /> : <Pick look="pill" label="交给" show={state && !state.error ? '正在交' : handed ? `给${/^\w/.test(owner) ? ' ' : ''}${owner}` : '交给'} value={handed ? i.employeeId ?? '' : ''} options={options} onPick={(id) => void hand(id)} />,
         foot: state?.error ? <Fail what="没交出去" error={state.error} onRetry={() => void hand(state.to)} /> : null,
     }
 }
 
 /** By employee: the ones with something for the user first, then with work going on, then with the most. */
 export function byPerson(items: Item[]): [string, Item[]][] {
-    const groups = new Map<string, Item[]>(), order = (i: Item) => (i.side === 'you' ? 0 : isBusy(i) ? 1 : i.side === 'note' ? 2 : 3)
+    const groups = new Map<string, Item[]>(), order = (i: Item) => (isYours(i) ? ['ask', 'stuck', 'given'].indexOf(i.side) : isBusy(i) ? 3 : i.side === 'note' ? 4 : 5)
     for (const i of items) if (i.side !== 'done' && !isSnoozed(i)) { const k = i.employeeId ?? ''; groups.set(k, [...(groups.get(k) ?? []), i]) }
-    const rank = (l: Item[]) => l.filter((i) => i.side === 'you').length * 1000 + l.filter(isBusy).length * 100 + l.length
+    const rank = (l: Item[]) => l.filter(isYours).length * 1000 + l.filter(isBusy).length * 100 + l.length
     return [...groups].sort((a, b) => rank(b[1]) - rank(a[1])).map(([id, l]) => [id, [...l].sort((a, b) => order(a) - order(b))])
 }
 
@@ -64,7 +73,7 @@ let last: string | null = null
 export const keepOpen = (id: string) => { last = id }
 export function firstOpen(items: Item[], people: Map<string, Employee>): string | null {
     if (last && items.some((i) => i.id === last)) return last
-    const g = groupsOf(bunched(items, people), people), top = [g.back, g.pinned, g.you, g.busy, g.handed, g.notes, g.paused, g.done].flat()[0]
+    const g = groupsOf(bunched(items, people), people), top = [g.back, g.pinned, g.ask, g.stuck, g.given, g.busy, g.handed, g.notes, g.paused, g.seen, g.done].flat()[0]
     return (top?.bunch?.lead ?? top)?.id ?? null
 }
 
@@ -141,7 +150,7 @@ export function Grouped(props: { g: Groups; row: (i: Item) => ReactNode; picked:
         const holds = !!show && list.some(show), on = left.isOpen(title, holds)
         return list.length ? <Shelf title={title} n={list.length} end={on && picked.on ? tickAll(picked, list) : <TextButton onClick={() => left.flip(title, holds)}>{on ? '收起' : '列出来 ›'}</TextButton>}>{on ? rows(title, list) : null}</Shelf> : null
     }
-    return <>{group('挂起到期，回来了', g.back)}{group('置顶的', g.pinned)}{group('要你的', g.you)}{group('在做的', g.busy)}{group('已经交给，等放开', g.handed)}{group('先记下的', g.notes)}{group('暂停的', g.paused)}{shut('挂起的', g.snoozed)}{shut('做完的', g.done)}</>
+    return <>{group('挂起到期，回来了', g.back)}{group('置顶的', g.pinned)}{group('要你定的', g.ask)}{group('卡住了的', g.stuck)}{group('交给你看的', g.given)}{group('在做的', g.busy)}{group('已经交给，等放开', g.handed)}{group('先记下的', g.notes)}{group('暂停的', g.paused)}{shut('不用你看的', g.seen)}{shut('挂起的', g.snoozed)}{shut('做完的', g.done)}</>
 }
 
 /** 事项 as the list next to the open one (wide windows). The same groups as the page, one short line a thing. */
@@ -151,7 +160,7 @@ export function ItemList(props: { current: string }) {
     const items = q.data?.items ?? NO_ITEMS, rows = useMemo(() => bunched(items, people, now), [items, people, now]), menu = useRowMenu(useMemo(() => [...rows, ...items], [rows, items]), act.open)
     const g = useMemo(() => groupsOf(rows, people, now), [rows, people, now]), show = (i: Item) => flat([i]).some((m) => m.id === props.current)
     /** alone: not under the others of its thing, so it says which one that is, in the place of the time. */
-    const one = (i: Item, alone: boolean, as?: string) => <ListRow key={i.id} who={i.employeeId} state={i.state} title={as ?? i.title} end={partOf(i, alone) ?? (isSnoozed(i) ? backAt(i.snoozedUntil!) : i.notedAt ?? i.when)} pinned={!!i.pinned} to={P.item(i.id)} current={show(i)} onMore={(from) => act.open(i, from)} {...(picked.on ? { picked: picked.ids.has(i.id), onPick: () => picked.flip(i.id) } : {})} />
+    const one = (i: Item, alone: boolean, as?: string) => <ListRow key={i.id} who={i.employeeId} state={i.state} title={as ?? i.title} end={hangMark(i) ?? partOf(i, alone) ?? (isSnoozed(i) ? backAt(i.snoozedUntil!) : as && i.schedule ? undefined : i.notedAt ?? i.when)} pinned={!!i.pinned} to={P.item(i.id)} current={show(i)} onMore={(from) => act.open(i, from)} {...(picked.on ? { picked: picked.ids.has(i.id), onPick: () => picked.flip(i.id) } : {})} />
     const row = (i: Item) => (i.bunch ? <Bunched key={i.id} face={i} left={left} picked={picked} act={act} narrow current={props.current} row={(m, as) => one(m, false, as)} /> : one(i, true))
     const group = (title: string, list: Item[], id = title) => (list.length ? <Shelf key={id} title={title} n={list.length} end={tickAll(picked, list)}><Kept left={left} id={id} items={list} rowsLabel={title} show={show}>{row}</Kept></Shelf> : null)
     const hits = find.trim() ? hitsOf(rows, find, people) : null
@@ -163,7 +172,7 @@ export function ItemList(props: { current: string }) {
                 {adding ? <NewNote onLeave={() => setAdding(false)} /> : null}
             </div>}>
             <Load q={q} what="事项" rows={12}>{() => (hits ? group('找到', hits, 'find') ?? <Empty title={`没有找到「${find.trim()}」`} />
-                : view === 'who' ? byPerson(items).map(([id, l]) => group(people.get(id)?.name ?? '还没有人接', l, id))
+                : view === 'who' ? byPerson(runsTogether(items, people, now)).map(([id, l]) => group(people.get(id)?.name ?? '还没有人接', l, id))
                     : <Grouped g={g} row={row} picked={picked} left={left} show={show} />)}</Load>
             {act.node}
         </WorkList>

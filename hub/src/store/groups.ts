@@ -183,8 +183,8 @@ export function createGroup(
     const now = Date.now()
     const id = options.task?.id ?? randomUUID()
 
+    db.exec('BEGIN IMMEDIATE')
     try {
-        db.exec('BEGIN')
         db.prepare(`
             INSERT INTO groups (
                 id, namespace, name, description, note_session_id, kind, tag, status, repo_path, machine_id, employee_id, created_at, updated_at
@@ -379,8 +379,8 @@ export function deleteGroup(
         return false
     }
 
+    db.exec('BEGIN IMMEDIATE')
     try {
-        db.exec('BEGIN')
         db.prepare(`
             DELETE FROM group_members
             WHERE group_id = @group_id AND namespace = @namespace
@@ -554,8 +554,8 @@ export function updateGroupNote(
     }
 ): StoredGroupNote {
     const now = Date.now()
+    db.exec('BEGIN IMMEDIATE')
     try {
-        db.exec('BEGIN')
         const existing = getGroupNote(db, options.groupId, options.namespace)
         if (existing) {
             db.prepare(`
@@ -704,7 +704,7 @@ export function replaceGroupSession(db: Database, options: { namespace: string; 
     `).all(params) as Array<{ id: string }>).map((row) => row.id))
     if (groupIds.size === 0) return []
 
-    db.exec('BEGIN')
+    db.exec('BEGIN IMMEDIATE')
     try {
         // Where the new session is already a member, it takes the old one's role unless it has a role of its own.
         db.prepare(`

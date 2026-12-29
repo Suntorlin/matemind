@@ -7,10 +7,11 @@ import { queryKeys } from '@/lib/query-keys'
 import type { Machine, MachineRole } from '@/types/api'
 import { Button, Empty, Pairs, Fail, Field, IconButton, IconX, InlineEdit, Load, Masked, Online, Rows, Segments, SetLine, Sheet, TextButton, toast, useOptionalApi } from '../kit'
 
-/** Every machine that ever connected, the ones that are online first. */
-export function useAllMachines(api: ApiClient | null) {
+/** Every machine that ever connected, the ones that are online first. watch: how they are now is on screen; without it one look is enough. */
+export function useAllMachines(api: ApiClient | null, o: { watch?: boolean; enabled?: boolean } = {}) {
+    const watch = o.watch ?? true
     return useQuery({
-        queryKey: queryKeys.machinesAll, enabled: !!api, refetchInterval: 30_000,
+        queryKey: queryKeys.machinesAll, enabled: !!api && (o.enabled ?? true), refetchInterval: watch ? 30_000 : false, meta: { watch },
         queryFn: async () => (await api!.getMachines({ includeOffline: true })).machines,
         select: (list) => [...list].sort((a, b) => Number(b.active) - Number(a.active) || machineName(a).localeCompare(machineName(b), 'zh')),
     })

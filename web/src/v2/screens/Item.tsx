@@ -1,22 +1,23 @@
 import { inTwo } from '@/i18n/runtime'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useRouter } from '@tanstack/react-router'
-import { useAnswerAsk, useAsks, useAsksOfItem, useConversation, useDecide, useEarlier, useItem, useItems, usePauseItem, useReopenAsk, useReopenItem, useSetRun, useModelList, useStopWork, useTakeBackMessage, useReport, useReports, useReportsHere, useUndoDecision } from '../api/hooks'
+import { useAnswerAsk, useAsks, useAsksOfItem, useConversation, useDangers, useMarkAsks, useNotAsked, useDecide, useEarlier, useItem, useItems, usePauseItem, useReopenAsk, useReopenItem, useSetRun, useModelList, useStopWork, useTakeBackMessage, useReport, useReports, useReportsHere, useUndoDecision } from '../api/hooks'
 import type { Ask as AskItem, ItemAsk } from '../api/desk'
-import { matterLine, mattersOf } from '../api/matters'
+import { matterLine, mattersOf, useItemNames } from '../api/matters'
 import { arrivedIn, landed, lastSeen, takeOut, useOuts, useSay, useWaits, type Out } from '../api/outbox'
 import { pauseWhy, type Attachment, type Conversation, type Decision, type Item, type ItemDetail, type Turn } from '../api/model'
-import { needsAnother, saidWords } from '../api/hub'
+import { hangWords, hintOf, needsAnother } from '../api/hub'
 import { cleanQuestion, reportsOf, roundsOf, type Round } from '../api/rounds'
 import { cannotRun, modelName, type WorkStep } from '@matemind/protocol/v2'
-import { A, Ask, Asked, Avatar, Blank, Button, Clamp, Clock, Dock, DoneSteps, LiveSteps, type StepLine, Fail, Good, Half, IconApart, IconAsk, IconBack, IconButton, IconClock, IconDone, IconFile, IconMore, IconNext, IconNote, IconRedo, IconRun, IconTerminal, KV, Load, Markdown, NoDock, NoteAsk, OpenLine, P, Page, PeerSteps, Pager, Pick, Raw, Row, Rows, Section, Sheet, SentFiles, SidePart, Slot, TextButton, Work, addsTo, clearToast, draftIn, dropDraft, notesBack, plain, returnDraft, toast, useBack, useEmployeeMap, useEmployeeName, useGo, useNoteSets, formatSize, sameQuestion, useSwipe, useWide, WentAlong, WithList, spaced, orAgain, saysNo, why, type Choice } from '../kit'
-import { Advice, KEPT, LockMark, answerWords, sameOptions, useAnswers, youSaid } from './answering'
+import { A, Ask, Asked, Avatar, Blank, Button, Clamp, Clock, Cut, Dock, DoneSteps, LaterGo, LaterWords, LiveSteps, type StepLine, Fail, Good, Half, IconApart, IconAsk, IconBack, IconButton, IconClock, IconDone, IconFile, IconMore, IconNext, IconNote, IconRedo, IconRun, IconTerminal, KV, Load, Markdown, NoDock, NoteAsk, OpenLine, P, Page, PeerSteps, Pager, Pick, Raw, Row, Rows, Section, Sheet, SentFiles, SidePart, Slot, TextButton, Work, addsTo, clearToast, draftIn, dropDraft, notesBack, plain, returnDraft, toast, useBack, useEmployeeMap, useEmployeeName, useGo, useNoteSets, formatSize, jumpTo, sameQuestion, useSwipe, useWide, WentAlong, WithList, spaced, orAgain, saysNo, why, type Choice, untilDone } from '../kit'
+import { Advice, KEPT, LockMark, WENT, answerWords, sameOptions, useAnswers, youSaid } from './answering'
 import { useApart } from './apart'
 import { liveSteps, spent, stepWords, stepsShown, workLine, type Work as Done } from '../api/steps'
 import { RunPick, runWords } from './RunPick'
 import { useWhereRuns } from './whereRuns'
 import { ItemList, keepOpen, useHandOver } from './ItemList'
 import { HeldNote } from './heldNote'
+import { Release } from './release'
 import { LostQuestion, useLost } from './lostAsk'
 import { backAt, canGoOn, canPause, goOnWord, isHanded, isSnoozed, useItemActions } from './itemActions'
 import { inOf } from './Bunch'
@@ -130,7 +131,7 @@ function Talk(props: { id: string; c: Conversation; report?: string; onBack: () 
         // The words open a finished thing again, and it goes on here.
         if (again) try { await reopen.mutateAsync([c.itemId ?? c.id]) } catch (e) { toast(`没能重启：${why(e)}。字还在框里`); throw e }
         // From here on the words are kept as a message, so the box must not have them once more after a reload.
-        try { await say({ line: c.id, text, files, draft: box, seen: lastSeen(c.turns) }, { kept: (o) => { dropDraft(box, text); setAt(o.id); place.keep(null) } }) }
+        try { await say({ line: c.id, text, files, draft: box, seen: lastSeen(c.turns) }, { kept: (o) => { dropDraft(box, text); setAt(o.id); place.keep(null) }, went: (id) => { toast(WENT); open.go(P.item(id)) } }) }
         catch (e) { toast(`没发出去：${why(e)}。字还在框里`); throw e }
     }
     const takeBack = (o: Out) => {
@@ -157,13 +158,15 @@ function Talk(props: { id: string; c: Conversation; report?: string; onBack: () 
     // 批注 on any report of this thing go out together, so none is left behind on another page.
     const sets = useNoteSets([...open.here, ...goods.map((r) => r.key), ...open.list.flatMap((o) => o.ask?.reportId ?? [])])
     const questions = open.list.length || open.lost.list.length ? <Side key={i} open={open} head={wide} line={isChat(c) ? null : c.itemId} /> : undefined, unsaid = open.list.filter((o) => !o.decision.answer)
+    // The item went to somebody else before this was answered: the one it was asked did not get to the end.
+    const goneFrom = page?.round.q && !page.round.q.moved && !page.round.q.waiting && !page.round.a.length ? pages[i + 1]?.round.q?.moved : undefined
     const out = page?.out, keeps = !!out && waits.some((o) => o.id === out.id), leftover = closed ? draftIn(box) : ''
     return (
         <>
-            <Work mainRef={main} side={wide ? <>{questions}<Goods item={item} refs={goods} current={open.here} onReport={report} /><About item={item} session={c.sessionId} note={note} give={act.give} /></> : questions}
+            <Work mainRef={main} side={wide ? <>{questions}<Goods item={item} refs={goods} current={open.here} onReport={report} /><About item={item} session={c.sessionId} note={note} isItem={!!own} give={act.give} /></> : questions}
                 fold={wide ? undefined : { key: page?.key ?? '', n: unsaid.length + open.lost.list.length, first: unsaid[0]?.decision.question ?? open.lost.list[0]?.ask.question ?? '' }}
                 dock={closed ? <NoDock left={leftover}>{closed.status}，不能接着说了</NoDock>
-                    : <Dock draft={box} placeholder={again ? `${ended!.status}，再说就重启` : paused ? `接着说，${when}它会看到` : '接着说'} onSend={send} busy={busy} files notes={{ sets, onOpen: (s) => report(s.keys.find((k) => goods.some((g) => g.key === k)) ?? s.id) }} onStop={(thinking || c.busy) && !paused ? () => void stop.mutateAsync([c.id]).then(() => toast('停下了'), (e: unknown) => toast(`没停下：${why(e)}`)) : undefined} />}>
+                    : <Dock draft={box} placeholder={again ? `${ended!.status}，再说就重启` : paused ? `接着说，${when}它会看到` : '接着说'} onSend={send} busy={busy} files notes={{ sets, onOpen: (s) => report(s.keys.find((k) => goods.some((g) => g.key === k)) ?? s.id) }} onStop={(thinking || c.busy) && !paused && !c.stopping ? () => void untilDone(stop.mutateAsync([c.id])).then(() => toast('正在停下'), (e: unknown) => toast(`没停下：${why(e)}`)) : undefined} />}>
                 <div className="m-work__head">
                     {wide ? <h2 className="m-heading m-clamp1" title={title}>{title}</h2> : <>
                         <IconButton label="返回" onClick={props.onBack}><IconBack /></IconButton>
@@ -172,18 +175,21 @@ function Talk(props: { id: string; c: Conversation; report?: string; onBack: () 
                     <Pager index={i} pages={all.map(lineOf)} more={c.earlier} onGo={turn} />
                     {own ? <Quick item={own} act={act} wide={wide} onOverview={() => setOver(true)} session={c.sessionId} /> : <>{c.sessionId ? <IconButton label="终端和文件" onClick={() => open.go(P.tools(c.sessionId!))}><IconTerminal /></IconButton> : null}{wide ? null : <Button small onClick={() => setOver(true)}>概览</Button>}</>}
                 </div>
+                {own?.hangs && !c.stopping ? <p className="m-note" role="status">{hangWords(own.hangs)}　<Release line={own.hangs.line} who={c.employeeId} begin={own.hangs.why === 'unopened'} plain /></p> : null}
                 {i === 0 && c.earlier ? earlier.isError ? <Fail what="更早的没取到" error={earlier.error} onRetry={() => earlier.mutate()} /> : <p className="m-note" role="status">在取更早的</p> : null}
-                {page ? <div key={page.round.q?.id ?? page.key} className="m-turn" data-from={from}><PageBody round={page.round} refs={page.refs} wanted={(page.refs.find((r) => r.key === seek) ?? page.refs.find(isWanted))?.key} seek={!!seek} who={c.employeeId} beside={open.list.map((o) => o.decision.question)}
+                {page ? <div key={page.round.q?.id ?? page.key} className="m-turn" data-from={from}><PageBody round={page.round} refs={page.refs} wanted={(page.refs.find((r) => r.key === seek) ?? page.refs.find(isWanted))?.key} seek={!!seek} who={goneFrom ?? c.employeeId} beside={open.list.map((o) => o.decision.question)}
                     onApart={isLast && (i > 0 || c.earlier || isChat(c) || page.round.q?.waiting) && !keeps && !ended && c.employeeId && !apart.busy ? (q) => void apart.run(q, { lineId: c.id, employeeId: c.employeeId! }) : undefined}
                     onKept={keeps ? () => takeBack(out) : undefined}
+                    onMoveBack={own && !ended && page.round.q?.moved && page === pages.findLast((x) => x.round.q?.moved) ? (was) => void act.give(own, was).catch((e: unknown) => toast(`没撤回：${why(e)}`)) : undefined}
                     work={!keeps && (i === live || queued) && !paused ? thinking?.work : undefined}
                     queue={queued && !keeps && !paused ? { ahead: i - live - 1, onGo: () => turn(live) } : undefined}
                     doing={!keeps && !queued && (out || (i === live && thinking)) ? (paused ? `收到了，现在暂停着，${when}再做` : `在做${thinking?.doing ? `，${thinking.doing}` : ''}`) : null}
-                    stopped={paused} broken={isLast && !!c.stopped} when={when} over={!!closed} asks={c.asksXiaoha && !closed} draft={box} onAgain={closed ? undefined : (t) => void send(t).catch(() => returnDraft(box, t))}
+                    stopping={i === live || queued || isLast ? c.stopping : undefined} line={c.id}
+                    stopped={paused} broken={(isLast && !!c.stopped) || !!goneFrom} when={when} over={!!closed} asks={c.asksXiaoha && !closed} draft={box} onAgain={closed ? undefined : (t) => void send(t).catch(() => returnDraft(box, t))}
                     byDefault={byDefault} onSwap={closed || !item.data?.runs ? undefined : (t, model) => void setRun.mutateAsync([item.data!.id, { model, effort: item.data!.runs!.own?.effort ?? null }]).then(() => send(t).catch(() => returnDraft(box, t)), (e: unknown) => toast(`没换成：${why(e)}`))} /></div>
                     : <Blank title={closed ? `还没有和${name}说过` : wide && loose ? '记下了，还没开工' : note && !loose ? spaced(`已经交给${name}`) : `还没有和${name}说过`} text={closed ? `这件${closed.status}。` : wide && loose ? '交给一位员工，或者先在下面补一句。' : note && !loose ? '放开后他就开工。要补充就在下面说。' : '在下面说一句就开始。'}>{wide && loose ? <HandOver item={loose} give={act.give} /> : null}</Blank>}
             </Work>
-            {over && !wide ? <Overview item={item} session={c.sessionId} note={note} give={act.give} onClose={() => setOver(false)} onReport={report} /> : null}
+            {over && !wide ? <Overview item={item} session={c.sessionId} note={note} isItem={!!own} give={act.give} onClose={() => setOver(false)} onReport={report} /> : null}
             {act.node}
         </>
     )
@@ -218,11 +224,11 @@ const peersOf = (l: Peers) => spaced(`和${[...new Set(l.map((x) => x.who))].joi
 
 /** The title is the switch: click it, pick another thing. */
 function Switch(props: { id: string; title: string; asks: AskItem[]; who: string }) {
-    const items = useItems(), go = useGo(), staff = useEmployeeMap()
+    const items = useItems(), go = useGo(), staff = useEmployeeMap(), names = useItemNames()
     const by = (id: string | null) => (id ? { lead: <Avatar id={id} size={24} />, end: staff.get(id)?.name } : {})
     const team = (items.data?.items ?? []).filter((x) => x.side === 'team' && !x.paused && x.id !== props.id)
     const options: Choice[] = [
-        ...mattersOf(props.asks).map((m) => ({ value: `ask:${m.asks[0]!.id}`, label: matterLine(m), ...by(m.employeeId), group: '要你定的' })),
+        ...mattersOf(props.asks, names).map((m) => ({ value: `ask:${m.asks[0]!.id}`, label: matterLine(m), ...by(m.employeeId), group: '要你定的' })),
         { value: props.id, label: props.title, ...by(props.who || null), group: '在看的' },
         ...team.map((x) => ({ value: x.id, label: x.title, ...by(x.employeeId), group: '在做的' })),
     ]
@@ -231,38 +237,50 @@ function Switch(props: { id: string; title: string; asks: AskItem[]; who: string
 
 const lineOfStep = (s: WorkStep, i: number): StepLine => ({ key: `${s.at}-${i}`, text: stepWords(s), done: s.done, soft: s.tool === 'think' || s.tool === 'say' })
 
-function PageBody(props: { round: Round; refs: Ref[]; wanted?: string; seek: boolean; who: string; beside: string[]; doing: string | null; /** What it did so far, while it works. */ work?: Done; /** He is at an earlier one: how many wait in front of this one, and the way there. */ queue?: { ahead: number; onGo: () => void }; /** It waits on this device; this takes it back. */ onKept?: () => void; /** 另开一件: these words are not for this item. */ onApart?: (q: { id: string; waiting?: boolean; text: string; files?: { name: string; url?: string }[] }) => void; stopped: boolean; /** The user broke this answer off. */ broken?: boolean; /** What it stands still for. */ when: string; over: boolean; /** 小哈 has the question. */ asks?: boolean; draft: string; onAgain?: (text: string) => void; /** The account cannot run the model of this item: once more with the one that always runs. */ onSwap?: (text: string, model: string) => void; /** What runs when nobody chose. */ byDefault?: string | null }) {
+function PageBody(props: { round: Round; /** The user said stop, and it still runs. */ stopping?: Conversation['stopping']; line: string; refs: Ref[]; wanted?: string; seek: boolean; who: string; beside: string[]; doing: string | null; /** What it did so far, while it works. */ work?: Done; /** He is at an earlier one: how many wait in front of this one, and the way there. */ queue?: { ahead: number; onGo: () => void }; /** It waits on this device; this takes it back. */ onKept?: () => void; /** 另开一件: these words are not for this item. */ onApart?: (q: { id: string; waiting?: boolean; text: string; files?: { name: string; url?: string }[] }) => void; stopped: boolean; /** The item goes back to the one who had it before. */ onMoveBack?: (was: string) => void; /** The user broke this answer off. */ broken?: boolean; /** What it stands still for. */ when: string; over: boolean; /** 小哈 has the question. */ asks?: boolean; draft: string; onAgain?: (text: string) => void; /** The account cannot run the model of this item: once more with the one that always runs. */ onSwap?: (text: string, model: string) => void; /** What runs when nobody chose. */ byDefault?: string | null }) {
     const { q, a } = props.round
-    const said = a.filter((t) => t.text.trim() || t.error), final = said.at(-1)
+    // The answer to what the user asked stays in its place. What was said after a helper handed something in is one line over it, where it is
+    // seen however long the answer is. The last of it that brings a report, a question, a result or a failure stands whole under the answer,
+    // with a line up there that goes to it. Without an answer from before: all as it came.
+    const every = a.filter((t) => t.text.trim() || t.error), answers = every.filter((t) => !t.late), stays = answers.length > 0
+    const said = stays ? answers : every, final = said.at(-1), news = stays ? every.findLast((t) => t.late === 'news') : undefined, later = stays ? every.filter((t) => t.late && t !== news) : []
     const [more, setMore] = useState(false), back = useTakeBackMessage()
     const waits = !!q?.waiting
     const swapTo = (raw?: string) => (raw && needsAnother(raw) && q && props.onSwap ? [props.byDefault, 'claude-opus-5-5'].find((x) => x && x !== cannotRun(raw)) : undefined)
     // 另开一件: not on 批注 of a report of this item, nor on what this very button said here.
-    const apart = props.onApart && q && !q.job && !q.from && !cleanQuestion(q.text).from && !q.background && !/^(?:\d+ 条批注，请逐条处理|刚才那句不算这件的|\d+ notes?[,:.]|That message does not belong to this item)/.test(q.text) ? <IconButton label="这句另开一件，不算这件的" onClick={() => props.onApart!({ ...q, text: cleanQuestion(q.text).text })}><IconApart /></IconButton> : null
+    const apart = q?.moved ? props.onMoveBack ? <TextButton onClick={() => props.onMoveBack!(q.moved!)}>撤回</TextButton> : null : props.onApart && q && !q.job && !q.from && !cleanQuestion(q.text).from && !q.background && !/^(?:\d+ 条批注，请逐条处理|刚才那句不算这件的|\d+ notes?[,:.]|That message does not belong to this item)/.test(q.text) ? <IconButton label="这句另开一件，不算这件的" onClick={() => props.onApart!({ ...q, text: cleanQuestion(q.text).text })}><IconApart /></IconButton> : null
+    // A stop that is under way is said on every page of the turn and of the words behind it: that is where the user pressed it.
+    const halt = props.stopping ? props.stopping.stuck ? <>{props.queue ? '上一句停不下来，已经 ' : '停不下来，已经 '}<Clock since={props.stopping.since} say={spent} />没反应</> : props.queue ? '正在停下上一句' : '正在停下' : null
+    const free = props.stopping?.stuck ? <Release line={props.line} who={props.who} plain /> : null
     const [open, setOpen] = useState(props.wanted ?? props.refs.at(-1)?.key)
     useEffect(() => { if (props.wanted) setOpen(props.wanted) }, [props.wanted])
     const titles = useReports(props.refs.length > 1 ? props.refs.map((r) => r.key) : [])
     // One report can be named twice, by its number and by its link, or by two links.
     const reports = props.refs.map((r, n) => ({ ...r, id: titles[n]?.data?.id ?? r.key, name: titles[n]?.data?.title ?? (r.title || '报告') })).filter((r, n, l) => l.findLastIndex((x) => x.id === r.id) === n)
     const picked = open ?? props.refs.at(-1)?.key, shown = reports.find((r) => r.key === picked || r.id === props.refs.map((x, n) => (x.key === picked ? titles[n]?.data?.id : undefined)).find(Boolean))?.key ?? picked
+    const one = (t: (typeof a)[number], end: ReactNode = null) => (
+        <div key={t.id}>
+            <By who={t.employeeId || props.who} state={t.error ? 'stuck' : 'done'} end={<>{end}{t.work ? <DoneSteps say={workLine(t.work)} steps={stepsShown(t.work).map(lineOfStep)} /> : null}</>}>{t.when}</By>
+            {t.text.trim() ? <Markdown text={t.text} /> : null}
+            {t.error ? <Fail what="没答完" error={{ message: t.error }} {...(swapTo(t.raw) ? { again: `换 ${modelName(swapTo(t.raw)!)} 再试`, onRetry: () => props.onSwap!(cleanQuestion(q!.text).text, swapTo(t.raw)!) } : { onRetry: q && props.onAgain ? () => props.onAgain!(cleanQuestion(q.text).text) : undefined })} /> : null}
+            {t.raw ? <Raw label="看原文">{t.raw}</Raw> : null}
+        </div>
+    )
     return (
         <>
             {q ? <Question text={q.text} from={q.from} files={q.files} background={q.background} end={apart} /> : null}
             {props.round.p?.length ? <PeerSteps say={peersOf(props.round.p)} words={props.round.p.map((x) => ({ key: x.id, lead: x.way === 'told' ? `回${x.who}` : `${x.who}${WAY[x.way]}`, text: x.text }))} /> : null}
-            {(more ? said : final ? [final] : []).map((t) => (
-                <div key={t.id}>
-                    <By who={t.employeeId || props.who} state={t.error ? 'stuck' : 'done'} end={<>{said.length > 1 && !more ? <TextButton onClick={() => setMore(true)} >前面还有 {said.length - 1} 句</TextButton> : null}{t.work ? <DoneSteps say={workLine(t.work)} steps={stepsShown(t.work).map(lineOfStep)} /> : null}</>}>{t.when}</By>
-                    {t.text.trim() ? <Markdown text={t.text} /> : null}
-                    {t.error ? <Fail what="没答完" error={{ message: t.error }} {...(swapTo(t.raw) ? { again: `换 ${modelName(swapTo(t.raw)!)} 再试`, onRetry: () => props.onSwap!(cleanQuestion(q!.text).text, swapTo(t.raw)!) } : { onRetry: q && props.onAgain ? () => props.onAgain!(cleanQuestion(q.text).text) : undefined })} /> : null}
-                    {t.raw ? <Raw label="看原文">{t.raw}</Raw> : null}
-                </div>
-            ))}
+            {later.length ? <LaterWords say={spaced(`后来的进展 ${later.length} 条`)} newest={`${later.at(-1)!.when} ${plain(later.at(-1)!.error ?? later.at(-1)!.text, 60)}`}>{later.map((t) => one(t))}</LaterWords> : null}
+            {news ? <LaterGo say={`${news.when} ${plain(news.error ?? news.text, 60)}`} onGo={() => jumpTo(`later-${news.id}`)} /> : null}
+            {(more ? said : final ? [final] : []).map((t) => one(t, said.length > 1 && !more ? <TextButton onClick={() => setMore(true)} >前面还有 {said.length - 1} 句</TextButton> : null))}
+            {news ? <div id={`later-${news.id}`} className="m-later__whole">{one(news)}</div> : null}
             {props.onKept ? <By who={props.who} state="done" end={<TextButton onClick={props.onKept}>撤回</TextButton>}>{KEPT}</By>
                 : waits && props.over ? <By who={props.who} state="done">他没看到这句，事情就结束了</By>
-                : waits ? <By who={props.who} state="done" end={q?.job ? null : <TextButton disabled={back.isPending} onClick={() => { back.mutateAsync([q!.id]).then(() => { const words = notesBack(q!.text); returnDraft(props.draft, words ?? q!.text); toast(words !== null ? '撤回了，批注放回报告上了' : q!.files?.length ? '撤回了，字放回框里了，附件要重新加' : '撤回了，字放回框里了') }, (e: unknown) => toast(`没撤回：${why(e)}`)) }}>撤回</TextButton>}>{props.queue ? <InQueue queue={props.queue} work={props.work} /> : props.stopped ? `先存着，${props.when}他会看到` : '发过去了，他马上会看到'}</By>
-                : props.queue ? <By who={props.who} state="done"><InQueue queue={props.queue} work={props.work} /></By>
+                : waits ? <By who={props.who} state={halt && props.stopping!.stuck ? 'stuck' : 'done'} end={<>{free}{q?.job || q?.moved ? null : <TextButton disabled={back.isPending} onClick={() => { back.mutateAsync([q!.id]).then(() => { const words = notesBack(q!.text); returnDraft(props.draft, words ?? q!.text); toast(words !== null ? '撤回了，批注放回报告上了' : q!.files?.length ? '撤回了，字放回框里了，附件要重新加' : '撤回了，字放回框里了') }, (e: unknown) => toast(`没撤回：${why(e)}`)) }}>撤回</TextButton>}</>}>{halt ?? (props.queue ? <InQueue queue={props.queue} work={props.work} /> : props.stopped ? `先存着，${props.when}他会看到` : q?.moved ? '在接手' : '发过去了，他马上会看到')}</By>
+                : props.queue && !halt ? <By who={props.who} state="done"><InQueue queue={props.queue} work={props.work} /></By>
                 : props.asks && !said.length ? <p className="m-note m-by" role="status">等小哈回答，答了就出现在这里</p>
-                : props.doing ? <><By who={props.who} state="busy">{props.doing}{props.work ? <>，已经 <Clock since={props.work.since} say={spent} /></> : null}</By>{props.work ? <LiveSteps steps={liveSteps(props.work).map(lineOfStep)} /> : null}</> : q && !said.length && !props.refs.length && !props.round.p?.length ? <By who={props.who} state="done">{props.stopped ? '还没答，现在暂停着' : props.broken ? '停下了，没做完' : '还没答'}</By> : props.broken && said.length ? <By who={props.who} state="done">停下了，没做完</By> : null}
+                : halt ? <By who={props.who} state={props.stopping!.stuck ? 'stuck' : 'busy'} end={free}>{halt}</By>
+                : props.doing ? <><By who={props.who} state="busy">{props.doing}{props.work ? <>，已经 <Clock since={props.work.since} say={spent} /></> : null}</By>{props.work ? <LiveSteps steps={liveSteps(props.work).map(lineOfStep)} /> : null}</> : q && !q.moved && !said.length && !props.refs.length && !props.round.p?.length ? <By who={props.who} state="done">{props.stopped ? '还没答，现在暂停着' : props.broken ? '停下了，没做完' : '还没答'}</By> : props.broken && said.length ? <By who={props.who} state="done">停下了，没做完</By> : null}
             {reports.length > 1 ? <Rows label="这次交的报告">{reports.map((r) => <Row key={r.key} small title={r.name} end={r.key === shown ? '正在看' : '看 ›'} onClick={() => setOpen(r.key)} />)}</Rows> : null}
             {shown ? <ReportArticle key={shown} id={shown} who={props.who} beside={props.beside} bare={!!final} tab seek={props.seek && shown === props.wanted} /> : null}
         </>
@@ -358,7 +376,7 @@ function Side(props: { open: ReturnType<typeof useOpen>; /** With the title of t
             <HeldNote line={props.line} />
             {list.some((o) => o.old && !o.decision.answer) ? <p className="m-note">旧系统迁来的报告，有的你可能已经定过</p> : null}
             {lost.list.map((l) => <Slot key={l.ask.id} here={false} turn={0}><LostQuestion lost={l} line={props.line} on="收起" quiet onClose={() => lost.close(l.ask.id)} onTold={() => lost.close(l.ask.id)} /></Slot>)}
-            {list.map((o) => <Slot key={o.decision.id} here={false} turn={0}><Ask decision={o.decision} hint={o.ask?.said && !o.decision.answer ? saidWords(o.ask.said) : undefined} quiet={o.quiet} why={o.decision.answer ? undefined : o.why} onPick={o.onPick} own={o.onSay && !o.decision.answer ? { draft: `own:${o.decision.id}`, onSay: o.onSay } : undefined} busy={busy} refs={o.elsewhere && !o.onUndo ? [{ label: '它的报告', onJump: () => go(P.review(o.elsewhere)) }] : undefined} tools={o.ask?.lock || o.ask?.reportId ? <>{o.ask.lock ? <LockMark ask={o.ask} /> : null}{o.ask.reportId ? <NoteAsk report={o.ask.reportId} question={o.decision.question} /> : null}</> : null} foot={o.onUndo ? <TextButton onClick={o.onUndo}>撤回</TextButton> : o.onDrop ? <TextButton disabled={busy} onClick={o.onDrop}>不用定了</TextButton> : null} />{o.fault ? <Fail what="没定成" error={o.fault.error} onRetry={saysNo(o.fault.error) ? undefined : o.fault.again} /> : null}</Slot>)}
+            {list.map((o) => <Slot key={o.decision.id} here={false} turn={0}><Ask decision={o.decision} hint={o.ask && !o.decision.answer ? hintOf(o.ask) : undefined} quiet={o.quiet} why={o.decision.answer ? undefined : o.why} onPick={o.onPick} own={o.onSay && !o.decision.answer ? { draft: `own:${o.decision.id}`, onSay: o.onSay } : undefined} busy={busy} refs={o.elsewhere && !o.onUndo ? [{ label: '它的报告', onJump: () => go(P.review(o.elsewhere)) }] : undefined} tools={o.ask?.lock || o.ask?.reportId ? <>{o.ask.lock ? <LockMark ask={o.ask} /> : null}{o.ask.reportId ? <NoteAsk report={o.ask.reportId} question={o.decision.question} /> : null}</> : null} foot={o.onUndo ? <TextButton onClick={o.onUndo}>撤回</TextButton> : o.onDrop ? <TextButton disabled={busy} onClick={o.onDrop}>不用定了</TextButton> : null} />{o.fault ? <Fail what="没定成" error={o.fault.error} onRetry={saysNo(o.fault.error) ? undefined : o.fault.again} /> : null}</Slot>)}
         </>
     )
 }
@@ -416,33 +434,50 @@ function Facts(props: { d: ItemDetail; session?: string | null; who?: ReactNode;
             <KV items={[['现在', d.paused && d.side !== 'done' ? pauseWhy(d.pauseReason) ?? '暂停。' : d.status], ...(props.who ? [['归谁', props.who] as [string, ReactNode]] : []), ...(d.runs && d.side !== 'done' ? [['模型', <RunPick key="r" accounts={!props.session} value={d.runs.own} as={`跟${(d.employeeId && staff.get(d.employeeId)?.name) || inTwo('员工', 'the employee')}一样${runWords({ ...d.runs, model: d.runs.model ?? byDefault }) ? `，${runWords({ ...d.runs, model: d.runs.model ?? byDefault })}` : ''}`} onPick={(w) => void setRun.mutateAsync([d.id, w]).then(() => toast(runWords(w) ? `换成 ${runWords(w)}，从你下一句话开始` : '跟员工的设置走，从你下一句话开始'), (e: unknown) => toast(`没换成：${why(e)}`))} />] as [string, ReactNode]] : []), ...where, ...(d.asleep && d.side !== 'done' ? [['对话', '休眠，你说句话它就醒'] as [string, ReactNode]] : []), ...(goal ? [['为了', <Clamp key="g" lines={props.onReport ? 1 : 3}>{goal}</Clamp>] as [string, ReactNode]] : []), ...(whole ? [['属于', <OpenLine key="w" open={others} onFlip={() => setOthers(!others)} count={`${inOf(whole.members)}/${whole.members.length}`}>{whole.title}</OpenLine>] as [string, ReactNode]] : [])]} />
             {whole && others ? <Rows label="另一半">{whole.others.map((i) => <Half key={i.id} who={i.employeeId} state={i.state} name={`${staff.get(i.employeeId ?? '')?.name ?? inTwo('员工', 'the employee')}${i.id === whole.summary ? '，汇总' : ''}`} title={i.title} status={i.status} last={addsTo(i.status, i.last)} to={P.item(i.id)} />)}</Rows> : null}
             {d.memories.length ? <Section title="守了哪些规矩"><Rows label="守了哪些规矩">{d.memories.slice(0, 8).map((m) => <Row key={m.id} small title={m.text} end="›" onClick={() => { props.onLeave?.(); go(P.memoryEntry(m.id)) }} />)}</Rows></Section> : null}
+            <NotAskedOf id={d.id} />
+            <DangersOf id={d.id} />
             {props.onReport && reports.length ? <Section title="交过的报告"><Rows label="交过的报告">{reports.slice(0, 12).map((r) => <Row key={r.id} small title={r.title} end={r.when} onClick={() => props.onReport!(r.reportId!)} />)}</Rows></Section> : null}
         </>
     )
 }
 
+/** Questions that did not come to the user, with the words they stand on. */
+function NotAskedOf(props: { id: string }) {
+    const list = useNotAsked(props.id).data ?? [], mark = useMarkAsks()
+    const bring = (id: string) => void mark.mutateAsync([[id], { op: 'open' }]).then(() => toast('找回了，还等你定'), (e: unknown) => toast(`没找回：${why(e)}`))
+    if (!list.length) return null
+    return <Section title="没来问你的" note={list.length}><Cut items={list} label="没来问你的" unit="条">{(x) => <Row key={x.id} small title={x.question} note={x.why} end={x.when} more={x.askId ? <TextButton label={`${x.question}：找回`} disabled={mark.isPending} onClick={() => bring(x.askId!)}>找回</TextButton> : null} />}</Cut></Section>
+}
+
+/** 危险命令 that this item or a helper of it ran, as a record. The dialogue of an employee is no item: those stand in 运行情况 only. */
+function DangersOf(props: { id: string }) {
+    const isItem = !!useItems().data?.items.some((i) => i.id === props.id), list = useDangers(isItem ? props.id : null).data ?? []
+    if (!list.length) return null
+    return <Section title="跑过的危险命令" note={list.length}><Cut items={list} label="跑过的危险命令" unit="条">{(x) => <Row key={x.id} small title={x.what} end={x.times ? `${x.times} 次，${x.when}` : x.when} />}</Cut></Section>
+}
+
 /** 归谁. A thing not handed over yet has 交给 here. Nobody on record: no line. */
-function ownerOf(d: ItemDetail, note: Item | null, give: Act['give'], name: string): ReactNode {
-    return note ? <HandOver item={note} give={give} /> : d.employeeId ? <A to={P.person(d.employeeId)}>{name} ›</A> : undefined
+function ownerOf(d: ItemDetail, note: Item | null, isItem: boolean, give: Act['give'], name: string): ReactNode {
+    return note ? <HandOver item={note} give={give} /> : d.side !== 'done' && isItem && d.employeeId ? <HandOver item={d} give={give} /> : d.employeeId ? <A to={P.person(d.employeeId)}>{name} ›</A> : undefined
 }
 
 /** 概览 in the right column of a wide window. */
-function About(props: { item: ReturnType<typeof useItem>; session: string | null; note: Item | null; give: Act['give'] }) {
+function About(props: { item: ReturnType<typeof useItem>; session: string | null; note: Item | null; isItem: boolean; give: Act['give'] }) {
     const name = useEmployeeName(props.item.data?.employeeId ?? '')
     return (
         <SidePart title="概览">
-            <Load q={props.item} what="概览" rows={3}>{(d) => <Facts d={d} session={props.session} who={ownerOf(d, props.note, props.give, name)} />}</Load>
+            <Load q={props.item} what="概览" rows={3}>{(d) => <Facts d={d} session={props.session} who={ownerOf(d, props.note, props.isItem, props.give, name)} />}</Load>
         </SidePart>
     )
 }
 
-function Overview(props: { item: ReturnType<typeof useItem>; session: string | null; note: Item | null; give: Act['give']; onClose: () => void; onReport: (id: string) => void }) {
+function Overview(props: { item: ReturnType<typeof useItem>; session: string | null; note: Item | null; isItem: boolean; give: Act['give']; onClose: () => void; onReport: (id: string) => void }) {
     const it = props.item.data, { toggle, pause } = useToggle(it), name = useEmployeeName(it?.employeeId ?? '')
     return (
         <Sheet title="概览" onClose={props.onClose} foot={<>{it && (canGoOn(it) || canPause(it)) ? <Button onClick={toggle} busy={pause.isPending}>{it.paused ? goOnWord(it) : '暂停'}</Button> : null}<Button kind="primary" onClick={props.onClose}>好</Button></>}>
             <Load q={props.item} what="概览" rows={4}>{(d) => (
                 <div className="m-overview">
-                    <Facts d={d} session={props.session} who={ownerOf(d, props.note, props.give, name)} onReport={props.onReport} onLeave={props.onClose} />
+                    <Facts d={d} session={props.session} who={ownerOf(d, props.note, props.isItem, props.give, name)} onReport={props.onReport} onLeave={props.onClose} />
                     {pause.isError ? <Fail what={d.paused ? '没能继续' : '没暂停成'} error={pause.error} onRetry={toggle} /> : null}
                 </div>
             )}</Load>

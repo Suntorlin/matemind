@@ -15,11 +15,20 @@ export function readRulesFile(path: string): RulesFile | null {
     try { return existsSync(path) ? { text: readFileSync(path, 'utf8'), changedAt: statSync(path).mtimeMs } : null } catch { return null }
 }
 
-const bare = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[\s`*"'“”‘’，。；：:,.;()（）、!！?？]/g, '')
+export const bare = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[\s`*"'“”‘’，。；：:,.;()（）、!！?？]/g, '')
 /** Two versions of one rule begin with the same words. */
 const HEAD = 14
 const headOf = (text: string) => bare(text).slice(0, HEAD)
 export const sameRule = (a: string, b: string): boolean => { const x = headOf(a), y = headOf(b); return x.length >= 8 && y.length >= 8 && (x.startsWith(y) || y.startsWith(x)) }
+
+/** Sentences of the database that the same rule in the file does not say. Without this they are lost with the copy. */
+const lacks = (rule: string, text: string): string => {
+    const has = bare(rule)
+    return text.split(/(?<=[。；！;!\n])/).filter((part) => {
+        const words = bare(part), pairs = Array.from({ length: Math.max(0, words.length - 1) }, (_, i) => words.slice(i, i + 2))
+        return pairs.length >= 4 && pairs.filter((pair) => has.includes(pair)).length < pairs.length * 0.6
+    }).join('').trim()
+}
 
 interface Section { title: string; rules: string[] }
 function sections(text: string): Section[] {
@@ -39,18 +48,19 @@ function sections(text: string): Section[] {
  * carried: what the line's layers give (principles and pinned ones). known: every entry of the database that can speak
  * about a rule of the file, switched off ones too.
  */
-export function mergeRules(file: RulesFile | null, carried: StoredEntry[], known: Pick<StoredEntry, 'text' | 'status' | 'version' | 'updatedAt'>[]): { markdown: string; count: number } {
+export function mergeRules(file: RulesFile | null, carried: StoredEntry[], known: Pick<StoredEntry, 'text' | 'status' | 'version' | 'updatedAt'>[]): { markdown: string; count: number; fromFile: string[]; rest: StoredEntry[] } {
     const later = known.filter((e) => file && e.updatedAt > file.changedAt)
     const own = (file ? sections(file.text) : []).map((s) => ({ ...s, rules: s.rules.flatMap((r) => {
         const about = known.filter((e) => sameRule(e.text, r)), on = about.filter((e) => e.status === 'active')
         // Said anew in the database since: the new words stand in its place. Switched off since, and no other version is on: gone.
         const anew = on.find((e) => e.version > 1 && later.includes(e))
-        return anew ? [anew.text] : !on.length && about.some((e) => e.status === 'archived' && later.includes(e)) ? [] : [r]
+        const more = anew ? '' : carried.filter((e) => e.origin !== 'agent' && sameRule(e.text, r)).map((e) => lacks(r, e.text)).filter(Boolean).join('')
+        return anew ? [anew.text] : !on.length && about.some((e) => e.status === 'archived' && later.includes(e)) ? [] : [more ? `${r} ${more}` : r]
     }) })).filter((s) => s.rules.length)
     const said = own.flatMap((s) => s.rules), rest = carried.filter((e) => !said.some((r) => sameRule(r, e.text)))
     const parts = [
         ...own.map((s) => `${s.title ? `### ${s.title}\n` : ''}${s.rules.map((r) => `- ${r}`).join('\n')}`),
-        ...(rest.length ? [`${own.length ? '### 另外\n' : ''}${rest.map((e) => `- ${e.text} <!-- m:${e.id} -->`).join('\n')}`] : []),
+        ...(rest.length ? [`${own.length ? '### 另外\n' : ''}${rest.map((e) => `- ${e.text}`).join('\n')}`] : []),
     ]
-    return { markdown: parts.join('\n\n'), count: said.length + rest.length }
+    return { markdown: parts.join('\n\n'), count: said.length + rest.length, fromFile: said, rest }
 }

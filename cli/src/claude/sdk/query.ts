@@ -24,7 +24,7 @@ import {
     type ElicitationResult,
     AbortError
 } from './types'
-import { getDefaultClaudeCodePath, logDebug, streamToStdin } from './utils'
+import { getDefaultClaudeCodePath, knowsPromptSnapshot, logDebug, streamToStdin } from './utils'
 import { withBunRuntimeEnv } from '@/utils/bunRuntime'
 import { killProcessByChildProcess } from '@/utils/process'
 import { stripNewlinesForWindowsShellArg } from '@/utils/shellEscape'
@@ -278,6 +278,7 @@ export function query(config: {
             additionalDirectories = [],
             allowedTools = [],
             appendSystemPrompt,
+            systemPromptSnapshot,
             customSystemPrompt,
             cwd,
             disallowedTools = [],
@@ -307,6 +308,7 @@ export function query(config: {
 
     if (customSystemPrompt) args.push('--system-prompt', stripNewlinesForWindowsShellArg(customSystemPrompt))
     if (appendSystemPrompt) args.push('--append-system-prompt', stripNewlinesForWindowsShellArg(appendSystemPrompt))
+    if (systemPromptSnapshot && knowsPromptSnapshot(pathToClaudeCodeExecutable)) args.push('--system-prompt-snapshot', systemPromptSnapshot)
     if (maxTurns) args.push('--max-turns', maxTurns.toString())
     if (model) args.push('--model', model)
     if (effort) args.push('--effort', effort)

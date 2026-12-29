@@ -60,6 +60,8 @@ describe('V1SessionExecutor', () => {
         expect(asked[0]!.slice(0, 3)).toEqual([['old'], 'mac', '/w'])
         expect(await start(async () => ({ type: 'error', message: '换了目录' }))).toEqual({ out: { sessionId: 's1' as never, resumed: false, notResumed: '换了目录' }, sent: ['## 记忆\n\n[Matemind 交接] x'], spawned: 1 })
         expect(await start(async () => ({ type: 'success', sessionId: 'no' }), 'codex')).toMatchObject({ out: { sessionId: 's1', resumed: false }, spawned: 1 })
+        // Not now, but soon: no empty session, which would leave the conversation behind for good. The next try asks again.
+        expect(await start(async () => ({ type: 'error', message: '原会话的进程还没退出', later: true }))).toEqual({ out: '暂时接不上原来的对话：原会话的进程还没退出', sent: [], spawned: 0 })
         // Nobody knows whether it started: no second session next to it.
         expect(await start(async () => ({ type: 'error', message: 'operation has timed out' }))).toEqual({ out: 'operation has timed out', sent: [], spawned: 0 })
     })

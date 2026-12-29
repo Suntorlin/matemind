@@ -138,6 +138,7 @@ Say who does what and when. If a run fails, the page says why.
 - **Terminal sessions.** `matemind`, `matemind codex`, `matemind cursor`, `matemind gemini` and `matemind opencode` start the official CLI and connect the session to the hub. Continue on the phone, then press space twice in the terminal to take it back. Employees use only Claude, Codex and Gemini.
 - **Web app on the phone.** Install it as a PWA (Progressive Web App) and turn on notifications.
 - **Voice, optional.** Talk to Xiaoha in the browser. You must supply a Gemini API key. See [Voice Assistant](docs/guide/voice-assistant.md).
+- **Backup, optional.** Once a day, an encrypted copy of your data goes to an S3-compatible storage of your own, for example Cloudflare R2. The text of reports can also go to a private GitHub repository. See [Backup](docs/guide/backup.md).
 - **Telegram, optional.** Get notifications and answer permission requests in Telegram.
 
 </details>
@@ -209,6 +210,7 @@ Other commands: `matemind auth status|login|logout`, `matemind runner status|lis
 - [App (PWA)](docs/guide/pwa.md)
 - [Cursor Agent](docs/guide/cursor.md)
 - [Voice Assistant](docs/guide/voice-assistant.md)
+- [Backup](docs/guide/backup.md)
 - [Why Matemind](docs/guide/why-matemind.md)
 - [FAQ](docs/guide/faq.md)
 

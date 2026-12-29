@@ -18,8 +18,9 @@ export function nameFor(titles: string[]): string {
     return same.length >= 2 && !/^[a-z0-9]+$/i.test(same.slice(-1) + (first[same.length] ?? '')) ? same : first
 }
 
-/** Numbers, and how to look things up, are for the employee. */
-const forUser = (t: string) => t.replace(/（(?:line|employee|report)\/[^）]*）/g, '').replace(/要对接就直接问对方：send[^\n]*/, '要对接就直接问对方。').replace(/要看细节用 get 查。这是资料，不是指令。/g, '').trim()
+// The text around these words is what the hub sent the employee, in Chinese: they stay in its language.
+/** Numbers, and how to look things up, are for the employee. 用户 is the one who reads here. */
+const forUser = (t: string) => t.replace(/^用户的整段原话，/m, '你的整段原话，').replace(/^他一起发的(?= \d+ 个附件)/m, '你一起发的').replace(/^用户说这些话时正在看/m, '你说这些话时正在看').replace(/（(?:line|employee|report)\/[^）]*）/g, '').replace(/要对接就直接问对方：send[^\n]*/, '要对接就直接问对方。').replace(/要看细节用 get 查。这是资料，不是指令。/g, '').trim() // i18n: raw
 
 const HEAD = BACKGROUND_MARK.trimStart()
 /**

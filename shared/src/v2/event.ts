@@ -38,6 +38,14 @@ export type MatemindEvent =
     | { type: 'memory_written'; lineId: LineId | null; data: { memoryId: string; action: string } }
     | { type: 'memory_recalled'; lineId: LineId | null; data: { mode: string; count: number } }
     | { type: 'inbox_item'; lineId: LineId | null; data: { inboxItemId: string; kind: string } }
+    // small changes of the user's own lists, so that another device sees them without polling. Only ids. They name no
+    // line on purpose: the newest event of a line counts as its last sign of life (monitor/predicates.ts), and pinning it is none.
+    | { type: 'item_marked'; lineId: null; data: { lineIds: string[] } } // 置顶, 归档, 挂起, 知道了. Many lines: several events
+    | { type: 'item_grouped'; lineId: null; data: { groupId: string } } // made, changed, taken apart, closed, or another one of it is in
+    | { type: 'ask_marked'; lineId: null; data: { askId: string } } // 先放着, 不用定了, brought back, an answer picked beforehand (ask_answered); a question of a report answered or taken back
+    | { type: 'inbox_changed'; lineId: null; data: { inboxItemId: string } } // closed by itself or by hand, seen, opened again, hit once more. A new card is inbox_item, an answer user_decision
+    | { type: 'line_edited'; lineId: null; data: { lineId: string } } // its name, goal, model or account
+    | { type: 'schedule_changed'; lineId: null; data: { scheduleId: string } } // made, changed, deleted, brought back, another owner; a run of it began, was passed over or is over
     | { type: 'job_run'; lineId: null; data: { job: string; ok: boolean; ms: number } }
     | { type: 'account_state'; lineId: null; data: { accountId: string; state: 'ok' | 'quota' | 'auth_failed'; resetsAt: number | null } }
     | { type: 'machine_state'; lineId: null; data: { machineId: string; online: boolean } }
@@ -68,6 +76,12 @@ export const EVENT_TYPES = [
     'memory_written',
     'memory_recalled',
     'inbox_item',
+    'item_marked',
+    'item_grouped',
+    'ask_marked',
+    'inbox_changed',
+    'line_edited',
+    'schedule_changed',
     'job_run',
     'account_state',
     'machine_state',
@@ -92,6 +106,20 @@ export type StoredEvent = MatemindEvent & {
 
 export const EventTypeSchema = z.enum(EVENT_TYPES)
 
+/** Ids in portions that fit into one event each. */
+export function idsForEvents(ids: readonly string[]): string[][] {
+    const out: string[][] = [], bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length
+    let room = 0
+    for (const id of ids) {
+        const need = bytes(id) + 1
+        // What stands around the list: {"lineIds":[…]}.
+        if (!out.length || need > room) { out.push([]); room = EVENT_DATA_MAX_BYTES - 32 }
+        out.at(-1)!.push(id)
+        room -= need
+    }
+    return out
+}
+
 /** Exhaustive mapping helper for projections. */
 export function eventCategory(e: MatemindEvent): 'line' | 'round' | 'delivery' | 'ops' | 'user' | 'memory' {
     switch (e.type) {
@@ -115,6 +143,7 @@ export function eventCategory(e: MatemindEvent): 'line' | 'round' | 'delivery' |
         case 'rule_hit':
         case 'job_run':
         case 'inbox_item':
+        case 'inbox_changed':
         case 'account_state':
         case 'machine_state':
             return 'ops'
@@ -123,6 +152,11 @@ export function eventCategory(e: MatemindEvent): 'line' | 'round' | 'delivery' |
         case 'line_discarded':
         case 'line_stopped':
         case 'user_decision':
+        case 'item_marked':
+        case 'item_grouped':
+        case 'ask_marked':
+        case 'line_edited':
+        case 'schedule_changed':
             return 'user'
         case 'memory_written':
         case 'memory_recalled':

@@ -234,3 +234,39 @@ describe('inbox.answered carries the question and the chosen label', () => {
         expect(rows.find((r) => r.choice === 'own')).toMatchObject({ question: '先做哪块？', choiceLabel: null, note: '先补测试' })
     })
 })
+
+describe('what 收件箱 reads: each kind with its own limit', () => {
+    test('120 leftovers do not push out a hand-in, a question or an alert; the limit holds for each kind', async () => {
+        const { app, db, clock } = await bootMonitor()
+        line(db, 'M', { kind: 'main' }); line(db, 'I', { kind: 'clone', parent: 'M' }); line(db, 'H', { kind: 'clone', parent: 'I' })
+        const put = (x: object) => { clock.advance(1); app.kernel.inbox.put({ lineId: null, employeeId: null, dedupeKey: null, ...x } as never) }
+        put({ kind: 'delivery', title: '交了', lineId: 'I', payload: { deliveryId: 'd', reportId: null, excerpt: '' } })
+        put({ kind: 'decision', title: '问', lineId: 'H', payload: { question: '?', options: [], source: 'line:H' } })
+        put({ kind: 'fault', title: '出错了', lineId: 'M', payload: { ruleKey: 'watch.flood', target: 'line:M', detail: '' } })
+        for (let i = 0; i < 120; i++) put({ kind: 'fault', title: `遗留 ${i}`, payload: { ruleKey: 'patrol.issue_escalate', target: `issue:${i}`, detail: '' } })
+        const q = { status: 'open' as const, limit: 100 }, old = listItems(app.kernel, q).items
+        expect(old.filter((i) => !i.title.startsWith('遗留'))).toEqual([]) // what the page got until now
+        const now = listItems(app.kernel, { ...q, per: 'kind' })
+        expect(now.items.filter((i) => !i.title.startsWith('遗留')).map((i) => i.title)).toEqual(['出错了', '问', '交了'])
+        expect(now.items.length).toBe(103)
+        // The card of a helper belongs to its item; an item and a dialogue of an employee to themselves.
+        expect(now.itemOf).toEqual({ H: 'I' })
+        expect(listItems(app.kernel, { ...q, per: 'kind', kind: 'delivery' }).items.map((i) => i.title)).toEqual(['交了'])
+    })
+    test('危险命令 is a record: not in what the page reads, nor an interruption; asked for by its rule it is all there, also put away and of closed things', async () => {
+        const { app, db, clock } = await bootMonitor()
+        line(db, 'M', { kind: 'main' }); line(db, 'I', { kind: 'clone', parent: 'M' }); line(db, 'H', { kind: 'clone', parent: 'I' }); line(db, 'X', { kind: 'clone', parent: 'M', status: 'closed' })
+        const run = async (lineId: string) => { app.kernel.events.append({ type: 'tool_call', lineId: lineId as never, data: { sessionId: 's', tool: 'Bash', command: 'git push' }, actor: `line:${lineId}` }); await app.tick(clock.advance(1000)) }
+        for (const id of ['M', 'I', 'H', 'X']) await run(id)
+        db.query("UPDATE inbox_items SET status = 'dismissed' WHERE line_id = 'I'").run()
+        expect(listItems(app.kernel, { status: 'open', limit: 100, per: 'kind' }).items).toEqual([])
+        expect(healthOf(db, 'default', '2026-12-22').interruptions).toBe(0)
+        const record = (under?: string) => listItems(app.kernel, { status: 'all', limit: 100, per: 'kind', rule: 'guard.danger_command', under })
+        expect(record().items.map((i) => i.lineId as string)).toEqual(['X', 'H', 'I', 'M'])
+        expect(record().itemOf).toEqual({ H: 'I' })
+        // The page of an item: its own and those of its helpers.
+        expect(record('I').items.map((i) => i.lineId as string)).toEqual(['H', 'I'])
+        // Run just before the item was closed: written down, but no open card is left on it.
+        expect(db.query("SELECT status FROM inbox_items WHERE line_id = 'X'").get()).toEqual({ status: 'done' })
+    })
+})

@@ -4,6 +4,9 @@ import { DECIDE, deskApp } from './testkit'
 
 const OPTIONS = [{ id: 'a', label: '甲（推荐）', recommended: true }, { id: 'b', label: '乙' }]
 
+/** The question stands with the user. When an older one of the same employee asks the same, the answer of the tool says so (moot.ts). */
+const reached = (r: { status: number; body: any }) => r.status === 200 || !!r.body.message?.startsWith('题已经发给用户了')
+
 async function setup(opts: Parameters<typeof deskApp>[0] = {}) {
     const t = await deskApp(opts)
     const { mainId } = await t.employee('emp1')
@@ -84,7 +87,7 @@ describe('以后别问我', () => {
         expect((await t.mute(id, 'same')).body).toEqual(one.body)
         await t.http('POST', `/asks/${encodeURIComponent(id)}/reopen`, { requestId: t.rid() })
         expect(t.memory.get(one.body.memoryId)!.status).toBe('archived')
-        expect((await t.ask('卡片用哪种圆角？')).status).toBe(200)
+        expect(reached(await t.ask('卡片用哪种圆角？'))).toBe(true)
     })
 
     test('asked in the inbox and in the report: the suggestion and the lock of the report count', async () => {
@@ -100,7 +103,7 @@ describe('以后别问我', () => {
         const t = await setup()
         await t.mute(`inbox:${(await t.ask('卡片用哪种圆角？')).body.inbox_item_id}`)
         expect((await t.ask('卡片用哪种圆角？', [{ id: 'a', label: '甲', recommended: true }, { id: 'b', label: '丙' }])).status).toBe(200)
-        expect((await t.ask('卡片用哪种圆角？\n这次是付印的那版')).status).toBe(200)
+        expect(reached(await t.ask('卡片用哪种圆角？\n这次是付印的那版'))).toBe(true)
         expect((await t.ask('卡片用哪种圆角？', [...OPTIONS].reverse())).status).toBe(409)
     })
 
@@ -112,7 +115,7 @@ describe('以后别问我', () => {
         risk = 0.4
         expect((await t.ask('卡片用哪种圆角？')).status).toBe(200)
         risk = -1
-        expect((await t.ask('卡片用哪种圆角？')).status).toBe(200)
+        expect(reached(await t.ask('卡片用哪种圆角？'))).toBe(true)
     })
 
     test('shadow mode: the user\'s own rule really holds; what the system works out only gets written down', async () => {

@@ -5,7 +5,7 @@ import type { ItemGroup } from '../api/desk'
 import { nameFor } from '../api/together'
 import { ITEM_TITLE_MAX, SNOOZE_FOREVER } from '@matemind/protocol/v2'
 import { isUnstarted, type Employee, type Item } from '../api/model'
-import { Button, ContextMenu, Fail, Field, IconApart, IconCheck, IconClock, IconDone, IconFile, IconGive, IconJoin, IconPin, IconRedo, IconRename, IconRun, Sheet, clearToast, plain, saysNo, toast, useEmployeeMap, useStaffChoices, orAgain, why, type MenuEntry, type Point } from '../kit'
+import { Button, ContextMenu, Fail, Field, IconApart, IconCheck, IconClock, IconDone, IconFile, IconGive, IconJoin, IconPin, IconRedo, IconRename, IconRepeat, IconRun, P, Sheet, clearToast, plain, saysNo, toast, useEmployeeMap, useGo, useStaffChoices, orAgain, untilDone, why, type MenuEntry, type Point } from '../kit'
 
 const RESTARTED = '重启了，说一句就接着做'
 export const isPaused = (i: Item) => (i.side === 'team' && !!i.paused) || (i.side === 'note' && i.pauseReason === 'user')
@@ -48,8 +48,8 @@ const wasAsked = () => { try { return localStorage.getItem(ASKED) === '1' } catc
 const keepAsked = () => { try { localStorage.setItem(ASKED, '1') } catch { /* no storage: it asks again */ } }
 /** 重启 cannot bring back all of it. */
 const forGood = (i: Item) => flat([i]).some((m) => m.side !== 'done' && !m.reopens)
-/** 关闭 asks once when it breaks off work or takes several with it (not every time). What 重启 cannot bring back asks always. */
-const asksFirst = (i: Item) => forGood(i) || ((isBusy(i) || !!i.bunch) && !wasAsked())
+/** 关闭 asks once when it breaks off work or takes several with it. What 重启 cannot bring back asks always. */
+const asksFirst = (i: Item) => forGood(i) || ((isBusy(i) || !!i.running || !!i.bunch) && !wasAsked())
 const isNote = (i: Item) => i.side === 'note' && i.pauseReason !== 'user'
 /** Work that can stand still for a while: handed over and not done. A thing only written down stands still already. */
 export const canPause = (i: Item) => i.side !== 'done' && !isNote(i) && !i.paused && !i.quick
@@ -72,17 +72,17 @@ async function putBack<V>(l: Item[], had: (i: Item) => V, put: (ids: string[], v
  */
 export function useItemActions(options: { onSelect?: (i: Item) => void; onLeave?: (ids: string[]) => void } = {}) {
     const mark = useMarkItems(), pause = usePauseItem(), stop = useSnoozeWork(), rename = useRenameItem(), close = useCloseItem(), reopen = useReopenItem(), give = useDispatch(), takeBack = useTakeBackItem(), create = useCreateGroup(), update = useUpdateGroup()
-    const staff = useStaffChoices(), people = useEmployeeMap()
+    const staff = useStaffChoices(), people = useEmployeeMap(), go = useGo()
     const [menu, setMenu] = useState<{ item: Item; at: Point | HTMLElement; first: MenuEntry[]; only?: string[] } | null>(null), [naming, setNaming] = useState<Item | null>(null), [closing, setClosing] = useState<Item[] | null>(null), [joining, setJoining] = useState<Item[] | null>(null), [timing, setTiming] = useState<Item[] | null>(null), [snoozing, setSnoozing] = useState<{ items: Item[]; at: HTMLElement } | null>(null)
     const say = (done: string, undo?: () => Promise<unknown>, undone = '撤回了', word = '撤回') => {
         const back = () => void undo!().then(() => toast(undone), (e) => toast(`没${word}：${why(e)}`, ...orAgain(e, '再试', back)))
         toast(done, ...(undo ? [{ label: word, run: back }] : []))
     }
-    const run = (what: string, fn: () => Promise<unknown>, done: string, undo?: () => Promise<unknown>, word?: '重启' | '关闭') => void fn().then(() => (word ? say(done, undo, word === '重启' ? RESTARTED : '关了，在「做完的」里', word) : say(done, undo)), (e) => toast(`${what}：${why(e)}`, ...orAgain(e, '再试', () => run(what, fn, done, undo, word))))
+    const run = (what: string, fn: () => Promise<unknown>, done: string, undo?: () => Promise<unknown>, word?: '重启' | '关闭') => void untilDone(fn()).then(() => (word ? say(done, undo, word === '重启' ? RESTARTED : '关了，在「做完的」里', word) : say(done, undo)), (e) => toast(`${what}：${why(e)}`, ...orAgain(e, '再试', () => run(what, fn, done, undo, word))))
     const name = (l: Item[]) => (l.length > 1 ? `${l.length} 件` : `「${plain(l[0]!.title, 16)}」`)
 
     /** The one way to close: what runs is broken off, the words and the reports stay. */
-    const shut = async (l: Item[]) => { for (const i of l) await (i.bunch ? update.mutateAsync([i.bunch.group.id, { op: 'close' }]) : close.mutateAsync([i.id])); options.onLeave?.(flat(l).map((i) => i.id)) }
+    const shut = async (l: Item[]) => { for (const i of l) if (i.bunch?.schedule) { for (const m of i.bunch.members) if (m.side !== 'done') await close.mutateAsync([m.id]) } else await (i.bunch ? update.mutateAsync([i.bunch.group.id, { op: 'close' }]) : close.mutateAsync([i.id])); options.onLeave?.(flat(l).map((i) => i.id)) }
     /** The one way back: into the list, and not still paused or 挂起 from before. Nothing starts: the next words do. */
     const restartAll = async (l: Item[]) => { for (const i of l) { await reopen.mutateAsync([i.id]); if (i.paused && (i.pauseReason === 'user' || i.pauseReason === 'snooze')) await pause.mutateAsync([i.id, false]) } }
     const restarted = (l: Item[]) => (l.length > 1 ? `${l.length} 件重启了，说一句就接着做` : RESTARTED)
@@ -91,6 +91,8 @@ export function useItemActions(options: { onSelect?: (i: Item) => void; onLeave?
     const backOf = (l: Item[]) => { const open = flat(l).filter((i) => i.side !== 'done'); return open.length && open.every((i) => i.reopens !== false) ? () => restartAll(open) : undefined }
 
     const actions = {
+        /** 知道了: read. It stays open, and something new brings it back. */
+        see: (i: Item) => run('没收起来', () => mark.mutateAsync([[i.id], { seen: i.resultAt ?? i.updatedAt }]), '知道了，收在事项的「不用你看的」里', () => mark.mutateAsync([[i.id], { seen: null }])),
         pin: (i: Item) => run('没改成', () => mark.mutateAsync([[i.id], { pinned: !i.pinned }]), i.pinned ? '取消置顶了' : '置顶了', () => mark.mutateAsync([[i.id], { pinned: i.pinned ?? false }])),
         /** Work that goes on stops for that time and goes on by itself; a thing that stands still only leaves the list. What is
          *  挂起 already gets the new time, also for its stop. 撤回 gives each its own time back. */
@@ -130,8 +132,10 @@ export function useItemActions(options: { onSelect?: (i: Item) => void; onLeave?
             const e = people.get(employeeId), was = i.employeeId, handed = isHanded(i, people)
             // What it stood still for. Handed over already: nothing of its own, so 撤回 must not turn it into a thing only written down.
             const hold = isUnstarted(i.pauseReason) ? i.pauseReason! : handed ? null : 'draft'
-            await give.mutateAsync([{ text: i.title, employeeId, attachments: [], itemId: i.id }])
-            say(`交给${e?.name ?? inTwo('员工', 'the employee')}了${e?.pauseReason ? '。员工还暂停着，放开后开工' : ''}`, isNote(i) ? () => takeBack.mutateAsync([i.id, was, hold]) : undefined, handed ? `撤回了，还是给${people.get(was ?? '')?.name ?? '原来那位'}` : '撤回了，还在「先记下的」里')
+            // Work that was begun only changes hands: no words go along, also when it is theirs already by now.
+            if (isNote(i)) await untilDone(give.mutateAsync([{ text: i.title, employeeId, attachments: [], itemId: i.id }]))
+            else await untilDone(takeBack.mutateAsync([i.id, employeeId, null]))
+            say(`交给${e?.name ?? inTwo('员工', 'the employee')}了${e?.pauseReason ? '。员工还暂停着，放开后开工' : ''}`, isNote(i) || was ? () => takeBack.mutateAsync([i.id, was, isNote(i) ? hold : null]) : undefined, handed || !isNote(i) ? `撤回了，还是给${people.get(was ?? '')?.name ?? '原来那位'}` : '撤回了，还在「先记下的」里')
         },
     }
     const snoozeEntries = (l: Item[]): MenuEntry[] => [...snoozes().map((s) => ({ label: s.label, end: s.at < SNOOZE_FOREVER ? dayClock(s.at) : undefined, onPick: () => actions.snooze(l, s.at) })), { label: '自己选时间', icon: undefined, onPick: () => setTiming(l), gap: true }]
@@ -145,10 +149,17 @@ export function useItemActions(options: { onSelect?: (i: Item) => void; onLeave?
             ...(open ? [{ label: '关闭', icon: <IconDone />, onPick: () => actions.close([i]) }] : []),
         ]
     }
-    const entries = (i: Item): MenuEntry[] => i.bunch ? bunch(i) : [
+    /** The runs of a schedule: what it is called and when it runs is changed on its own page. */
+    const runs = (i: Item): MenuEntry[] => [
+        { label: '打开这个定时', icon: <IconRepeat />, onPick: () => go(P.schedule(i.bunch!.schedule!)) },
+        ...(options.onSelect ? [{ label: '多选', icon: <IconCheck />, onPick: () => options.onSelect!(i) }] : []),
+        ...(flat([i]).some((m) => m.side !== 'done') ? [{ label: '关闭', icon: <IconDone />, onPick: () => actions.close([i]), gap: true }] : []),
+    ]
+    const entries = (i: Item): MenuEntry[] => i.bunch ? (i.bunch.schedule ? runs(i) : bunch(i)) : [
         ...(isNote(i) ? [{ label: '交给', icon: <IconGive />, sub: staff.map((s) => ({ label: s.label, icon: s.lead, onPick: () => void actions.give(i, s.value).catch((e) => toast(`没交出去：${why(e)}`)) })) }] : []),
         ...(isSnoozed(i) ? [{ label: '取消挂起', icon: <IconClock />, onPick: () => actions.wake(i) }] : i.side !== 'done' ? [{ label: '挂起', icon: <IconClock />, sub: snoozeEntries([i]) }] : []),
         ...(canGoOn(i) && !isSnoozed(i) ? [{ label: goOnWord(i), icon: <IconRun />, onPick: () => actions.resume(i) }] : []),
+        ...(i.side === 'given' && !isSnoozed(i) ? [{ label: '知道了', icon: <IconCheck />, onPick: () => actions.see(i) }] : []),
         { label: i.pinned ? '取消置顶' : '置顶', icon: <IconPin />, onPick: () => actions.pin(i) },
         { label: '重命名', icon: <IconRename />, onPick: () => setNaming(i) },
         ...(options.onSelect ? [{ label: '多选', icon: <IconCheck />, onPick: () => options.onSelect!(i) }] : []),

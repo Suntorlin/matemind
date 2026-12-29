@@ -3,10 +3,11 @@
  * nightly tidy, morning report, generated MEMORY.md.
  */
 import { join } from 'node:path'
-import { BACKGROUND_MARK, type CoordinateSet, type EmbeddingPort, type JudgePort, type MemoryEntry, type MemoryStatus, type OutboxPayload, type StoredEvent } from '@matemind/protocol/v2'
+import { BACKGROUND_MARK, type CoordinateSet, type EmbeddingPort, type JudgePort, type MemoryEntry, type MemoryStatus, type OutboxPayload, type Refusal, type StoredEvent } from '@matemind/protocol/v2'
 
 import type { V2Kernel, V2Module, V2Wiring } from '../kernel/ports'
 import { resolveJevApiKey } from './adapters/jev'
+import { lastingSentences, onlyAsks, readAnswer, withoutCard, worthKeeping } from './answer'
 import { carryOver } from './carry'
 import { askFrozen, DRILL_REFUSAL, DrillPaidCallError, FROZEN_REFUSAL, FrozenPaidCallError, isDrill } from './adapters/paidGuard'
 import { paidCallsFrozen } from '../kernel/flags'
@@ -17,11 +18,15 @@ import { SentenceSplitter } from './ports'
 import { listLayers, normalizeCoordinates } from './registry'
 import { writeEmployeeMemory } from './render'
 import { readRulesFile, type RulesFile } from './rules'
+import { HINTS } from './permission'
+import { atHand, labelOf, mainProjects, projectsIn, projectText, type ReportSign } from './projects'
+import { HOW_TO_NOTE } from './quoted'
 import { publicEntry } from './search'
+import { NO_CONFIG, readStartConfig, type StartConfig } from './start'
 import { MemoryService, parseScope } from './service'
 import { listDomains, memoryNode, memoryTree } from './tree'
 import { MemoryV2Store } from './store'
-import { lastingSentences, lineContext, memorySearchTool, memoryWriteTool, offlineJudge, withRoot } from './tools'
+import { lineContext, memorySearchTool, memoryWriteTool, noteOnCard, offlineJudge, withRoot } from './tools'
 
 /** The budget of the paid memory calls. Override: MATEMIND_V2_MEMORY_BUDGET_USD. */
 export const MEMORY_BUDGET_USD = Number(process.env.MATEMIND_V2_MEMORY_BUDGET_USD ?? 8)
@@ -37,6 +42,8 @@ export type MemoryModuleOptions = {
     renderDir?: string | null
     /** The user's rules of the old system. undefined = MEMORY.md of this instance. */
     rulesFile?: RulesFile | null
+    /** undefined = start-memory.json of this instance. */
+    startConfig?: () => StartConfig
 }
 
 export function createMemoryModule(options: MemoryModuleOptions = {}): V2Module & { service?: MemoryService } {
@@ -59,14 +66,57 @@ export function createMemoryModule(options: MemoryModuleOptions = {}): V2Module 
             wiring.provide('embeddings', embedder ?? NULL_EMBEDDER)
             // The service reads the kernel ports on every call, so a module installed later (the drill)
             // that provides its own judge or embeddings really replaces ours.
-            const service = new MemoryService({
+            const service: MemoryService = new MemoryService({
                 db: kernel.db, namespace: kernel.namespace, now,
                 judge: { ask: (questions) => kernel.judge.ask(questions) },
                 embedder: { embed: (texts) => kernel.embeddings.embed(texts) },
                 extractor: apiKey ? new ChatExtractor(apiKey, ledger) : new SentenceSplitter(),
-                inbox: kernel.inbox
+                inbox: kernel.inbox,
+                startConfig: options.startConfig ?? (() => (process.env.MATEMIND_HOME ? readStartConfig(join(process.env.MATEMIND_HOME, 'start-memory.json')) : NO_CONFIG)),
+                projects: (employee, about) => {
+                    const { people, keys, all } = who()
+                    if (!people.length) return null
+                    const { carry, rest } = atHand(employee, about ?? '', keys, all, people), { within } = service.settings(), named = about ? projectsIn(about, keys, all, people) : []
+                    // A part brings the whole it belongs to. The whole alone brings all its parts: a task seldom says which part it is about, and
+                    // then a rule too many costs less than one that is missing.
+                    const here = new Set([...carry, ...carry.flatMap((key) => within.get(key) ?? [])])
+                    for (const [part, whole] of within) if (here.has(whole) && !named.some((key) => within.get(key) === whole)) here.add(part)
+                    return { carry: keys.filter((key) => here.has(key)), rest: rest.filter((key) => !here.has(key)) }
+                },
+                projectsIn: (text) => { const { people, keys, all } = who(); return projectsIn(projectText(null, text, sign, () => true), keys, all, people, 3) },
+                projectsNamed: (text, from) => {
+                    const { people, all } = who(), listed = service.projectList().map((one) => one.key), { within } = service.settings()
+                    const named = projectsIn(projectText(null, text.replace(/(?:~|\.{0,2})\/[\w.@/-]+/g, ' '), sign, () => true), listed, all, people, 3)
+                    // A name alone does not make it a rule of that project: words about an example on another site.
+                    // It has to be what the thing is about, or what the employee answers for.
+                    if (named.length !== 1) return named
+                    const line = from.lineId ? lineContext(kernel.db, kernel.namespace, from.lineId) : null, here = atHand(from.employee, line ? projectWords(line) : '', listed, all, people).carry
+                    return named.filter((key) => here.some((one) => one === key || within.get(key) === one || within.get(one) === key))
+                },
+                projectName: (key) => labelOf(key, listDomains(service))
             })
             module.service = service
+            const who = () => ({
+                people: kernel.duties?.people() ?? [], all: listDomains(service),
+                keys: (kernel.db.query("SELECT DISTINCT t.value FROM memory_entry_tags t JOIN memory_entries e ON e.id = t.memory_id WHERE t.kind = 'coord' AND t.key = 'domain' AND e.namespace = ? AND e.status = 'active' ORDER BY t.value").all(kernel.namespace) as { value: string }[]).map((row) => row.value)
+            })
+            const sign: ReportSign = ({ token, id }) => {
+                try {
+                    const report = kernel.db.query(`SELECT r.title, (SELECT s.employee_id FROM line_bindings b JOIN line_specs s ON s.line_id = b.line_id WHERE b.session_id = r.session_id AND s.employee_id IS NOT NULL LIMIT 1) AS writer
+                        FROM reports r WHERE r.namespace = ?1 AND r.id = coalesce(?2, (SELECT report_id FROM report_shares WHERE token = ?3))`).get(kernel.namespace, id ?? null, token ?? null) as { title: string; writer: string | null } | null
+                    if (!report) return null
+                    const { people, keys, all } = who(), main = report.writer ? mainProjects(report.writer, keys, all, people) : []
+                    return [report.title, main.length === 1 ? labelOf(main[0]!, all) : ''].filter(Boolean).join(' ')
+                } catch { return null } // no reports in this database
+            }
+            const tells = (text: string) => { const { people, keys, all } = who(); return projectsIn(text, keys, all, people).length > 0 }
+            // Somebody sent out is told what to do and seldom for which project: then it is that of the thing it was sent out from.
+            const projectWords = (line: { id: string; title: string | null; brief: string | null }): string => {
+                const own = projectText(line.title, line.brief, sign, tells)
+                if (tells(own)) return own
+                const above = kernel.db.query("SELECT s.line_id AS id, s.title, s.brief FROM work_lines w JOIN work_lines p ON p.id = w.parent_id JOIN line_specs s ON s.line_id = p.id WHERE w.id = ? AND p.kind NOT IN ('main','key')").get(line.id) as { id: string; title: string | null; brief: string | null } | null
+                return above ? `${own}\n${projectWords(above)}` : own
+            }
             try {
                 const carried = carryOver(service)
                 if (Object.keys(carried).length) console.log(`[v2 memory] brought over from the first version: ${JSON.stringify(carried)}`)
@@ -81,20 +131,42 @@ export function createMemoryModule(options: MemoryModuleOptions = {}): V2Module 
                 async render(lineId: string) {
                     const line = lineContext(kernel.db, kernel.namespace, lineId)
                     if (!line) return ''
-                    const { count, more } = await service.startRules({ lineId, coordinates: line.coordinates, preview: true }, rulesFile())
-                    return `## 记忆（带上了 ${count} 条${more > 0 ? `，还有 ${more} 条可查：用 memory_search` : ''}）`
+                    const { count, more } = await service.startRules({ lineId, coordinates: line.coordinates, preview: true, about: projectWords(line) }, rulesFile())
+                    const related = await service.startRelated({ lineId, coordinates: line.coordinates, title: line.title, brief: line.brief, projects: projectWords(line) }).catch((error) => { console.error('[v2 memory] no related notes:', error instanceof Error ? error.message : error); return [] })
+                    return [
+                        `## 记忆（带上了 ${count + related.length} 条${more > related.length ? `，还有 ${more - related.length} 条可查：用 memory_search` : ''}）`,
+                        ...(related.length ? [HINTS, ...related.map((entry) => `- ${entry.text}`)] : [])
+                    ].join('\n')
                 },
-                async rules(lineId: string) {
+                async rules(lineId: string, opts: { preview?: boolean } = {}) {
                     const line = lineContext(kernel.db, kernel.namespace, lineId)
                     if (!line) return ''
-                    const { markdown, count } = await service.startRules({ lineId, coordinates: line.coordinates }, rulesFile())
+                    const { markdown: carried, count, leftOut } = await service.startRules({ lineId, coordinates: line.coordinates, about: projectWords(line), ...(opts.preview ? { preview: true } : {}) }, rulesFile())
+                    const markdown = line.employeeId && service.settings().ownNotes.has(line.employeeId) ? `${carried}\n\n${HOW_TO_NOTE}` : carried
+                    if (opts.preview) return markdown
+                    // Never without a word: the session reads it under its rules, and 运行情况 has it once a day for each employee. No card.
+                    if (leftOut > 0) {
+                        const who = line.employeeId ? employeeName(service, line.employeeId) : '没有员工的对话'
+                        kernel.events.append({ type: 'job_run', lineId: null, data: { job: `memory.left_out:${leftOut}:${who}`, ok: false, ms: 0 }, actor: 'system:memory', dedupeKey: `job_run:memory.left_out:${line.employeeId ?? '-'}:${localDay(now())}` })
+                    }
                     if (count > 0) kernel.events.append({ type: 'memory_recalled', lineId: lineId as never, data: { mode: 'inject', count }, actor: 'system:memory' })
                     return markdown
+                },
+                async news(lineId: string, had: string, since: number) {
+                    const line = lineContext(kernel.db, kernel.namespace, lineId)
+                    return line ? await service.startNews({ lineId, coordinates: line.coordinates, about: projectWords(line), had, since }, rulesFile()) : { added: [], gone: [] }
+                },
+                roundNote(lineId: string, roundId: string) {
+                    const line = lineContext(kernel.db, kernel.namespace, lineId)
+                    if (!line?.employeeId) return ''
+                    const words = (kernel.db.query("SELECT q.text FROM line_queue q JOIN line_commands c ON c.id = q.command_id WHERE q.round_id = ? AND c.actor_id = 'user' AND q.kind <> 'notice' ORDER BY q.created_at, q.rowid").all(roundId) as { text: string }[]).map((row) => row.text.split(BACKGROUND_MARK)[0]!).join('\n')
+                    const rules = service.roundRules(line, roundId, words)
+                    return rules.length ? ['这句话说到的项目，用户以前定过这些规矩，照做：', ...rules.map((entry) => `- ${entry.text}`)].join('\n') : ''
                 }
             })
 
             installRoutes(service, wiring)
-            installTools(service, kernel, wiring)
+            installTools(service, kernel, wiring, projectWords)
             kernel.outboxHandlers.register('memory.ingest', async (payload, meta) => {
                 await ingest(service, kernel, payload as OutboxPayload<'memory.ingest'>, meta.id)
             })
@@ -108,6 +180,8 @@ export function createMemoryModule(options: MemoryModuleOptions = {}): V2Module 
                 if (at - lastDecisions < 5 * 60_000) return
                 lastDecisions = at
                 service.postDecisions()
+                // Not waited for: a slow judge must not hold up the tick of everybody else. It runs once at a time and fails quietly.
+                void service.checkConflicts()
             })
             let lastBackfill = 0
             wiring.onTick('memory.embed', async (at) => {
@@ -176,25 +250,29 @@ function installRoutes(service: MemoryService, wiring: V2Wiring): void {
             recalls: service.store.recallStats(entry.id)
         }
     })
-    router.handle('memoryEdit', async ({ params, body }) => {
+    router.handle('memoryEdit', async ({ params, body, raw }) => {
         let id = params.id!
         if (!service.get(id)) return { ok: false, code: 'not_found', message: 'no such memory' }
+        const by = editedBy(service, raw)
+        if ('ok' in by) return by
         if (body.text?.trim()) {
-            const next = service.editText(id, body.text)
+            const next = service.editText(id, body.text, by.actor)
             if (!next) return { ok: false, code: 'invalid_transition', message: 'a superseded version cannot be edited', next: 'edit the newest version' }
             id = next.id
         }
         if (body.coordinates || body.facets) {
             const facets = body.facets ? Object.fromEntries(Object.entries(body.facets).map(([facet, values]) => [facet, values.map((value) => ({ value, confidence: 1 }))])) : undefined
-            service.retag(id, { coordinates: body.coordinates, facets })
+            service.retag(id, { coordinates: body.coordinates, facets }, by.actor)
         }
-        if (body.pinned !== undefined) service.setPinned(id, body.pinned)
-        if (body.status) service.setStatus(id, body.status)
+        if (body.pinned !== undefined) service.setPinned(id, body.pinned, by.actor)
+        if (body.status) service.setStatus(id, body.status, by.actor, by.reason)
         return { ok: true, entry: publicEntry(service.get(id)!) as MemoryEntry }
     })
-    router.handle('memoryUndo', async ({ params }) => {
+    router.handle('memoryUndo', async ({ params, raw }) => {
         if (!service.get(params.id!)) return { ok: false, code: 'not_found', message: 'no such memory' }
-        const show = service.undoLastShowing(params.id!)
+        const by = editedBy(service, raw)
+        if ('ok' in by) return by
+        const show = service.undoLastShowing(params.id!, by.actor)
         if (!show) return { ok: false, code: 'invalid_transition', message: 'nothing to undo for this memory' }
         return { ok: true, entry: publicEntry(service.get(show)!) as MemoryEntry }
     })
@@ -210,6 +288,20 @@ function installRoutes(service: MemoryService, wiring: V2Wiring): void {
         return memoryNode(service, { view: query.view, coords, facet: query.facet ?? null, statuses: parseStatuses(query.status) })
     })
     router.handle('memoryRegistry', async () => registryView(service))
+}
+
+/**
+ * Who changes a memory over the API, and why. An agent names its line (x-matemind-line, as the CLI does) and gives the reason in
+ * x-matemind-reason, percent-encoded; both stand in memory_changes. The page sends
+ * neither, and it is a browser: the user. Anything else without a name is 'api'.
+ */
+function editedBy(service: MemoryService, raw: Request): { actor: string; reason: string | null } | Refusal {
+    const lineId = raw.headers.get('x-matemind-line'), given = raw.headers.get('x-matemind-reason')
+    if (lineId && !service.store.db.query('SELECT 1 FROM line_specs WHERE line_id = ? AND namespace = ?').get(lineId, service.store.namespace)) return { ok: false, code: 'invalid_input', message: `x-matemind-line: no line ${lineId}` }
+    let reason = given
+    try { reason = given && decodeURIComponent(given) } catch { /* not encoded: as it came */ }
+    const browser = raw.headers.has('sec-fetch-mode') || /^Mozilla\//.test(raw.headers.get('user-agent') ?? '')
+    return { actor: lineId ? `line:${lineId}` : browser ? 'user' : 'api', reason: reason?.trim().slice(0, 500) || null }
 }
 
 /** "active,candidate" → statuses; default active. */
@@ -229,7 +321,7 @@ function registryView(service: MemoryService) {
     }
 }
 
-function installTools(service: MemoryService, kernel: V2Kernel, wiring: V2Wiring): void {
+function installTools(service: MemoryService, kernel: V2Kernel, wiring: V2Wiring, aboutOf: (line: { id: string; title: string | null; brief: string | null }) => string): void {
     wiring.mcp.handle('memory_search', async (caller, input) => {
         // A line that is not known sees what is shared, not everything.
         const line = caller.kind === 'line' ? lineContext(kernel.db, kernel.namespace, caller.lineId) ?? { id: caller.lineId, coordinates: withRoot({}, kernel.db, kernel.namespace), title: null, brief: null, employeeId: null } : null
@@ -238,7 +330,7 @@ function installTools(service: MemoryService, kernel: V2Kernel, wiring: V2Wiring
     wiring.mcp.handle('memory_write', async (caller, input) => {
         const line = caller.kind === 'line' ? lineContext(kernel.db, kernel.namespace, caller.lineId) : null
         const key = caller.kind === 'line' ? `line:${caller.lineId}` : caller.kind
-        const result = await memoryWriteTool(service, { key, line, fence: writeFence(kernel, caller, line, input.scope) }, input)
+        const result = await memoryWriteTool(service, { key, line, fence: writeFence(kernel, caller, line, input.scope), ...(line ? { about: aboutOf(line) } : {}) }, input)
         if ('ok' in result) return result
         if (result.id) kernel.events.append({ type: 'memory_written', lineId: (line?.id ?? null) as never, data: { memoryId: result.id, action: result.action }, actor: key })
         return result
@@ -274,6 +366,8 @@ export async function consumeEvents(service: MemoryService, kernel: V2Kernel, ba
     return events.length
 }
 
+/** An event holds this much of an answer (inbox/store.ts). A longer one is compared by its start. */
+const CHOICE_IN_EVENT = 100
 /** memory_changes.actor of what one answered card changed; undoDecision finds it by this. */
 export const decisionActor = (inboxItemId: string): string => `user:inbox:${inboxItemId}`
 
@@ -285,18 +379,19 @@ async function handleEvent(service: MemoryService, kernel: V2Kernel, event: Stor
         // The user may take an answer back before this runs: only the answer that stands now counts.
         const { choice } = event.data
         const answer = (JSON.parse(item.payload) as { answer?: string }).answer ?? ''
-        if (item.status !== 'done' || !answer.startsWith(choice) || (choice.length < 200 && !['', '：'].includes(answer.slice(choice.length, choice.length + 1)))) return
+        if (item.status !== 'done' || !answer.startsWith(choice) || (choice.length < CHOICE_IN_EVENT && !['', '：'].includes(answer.slice(choice.length, choice.length + 1)))) return
         if (source?.startsWith('memory:')) {
             service.applyDecision(source, choice, decisionActor(event.data.inboxItemId))
             return
         }
         // Any other decision the user made is raw material; the pipeline asks whether it holds from now on.
         const payload = JSON.parse(item.payload) as { question?: string; options?: Array<{ id: string; label: string }> }
-        const chosen = payload.options?.find((option) => option.id === event.data.choice)?.label ?? event.data.choice
+        // The event holds 100 characters of what they wrote; the card has all of it.
+        const chosen = payload.options?.find((option) => option.id === choice)?.label ?? answer
         const line = item.line_id ? lineContext(kernel.db, kernel.namespace, item.line_id) : null
         await safely(async () => {
             await service.recordDecision({
-                question: payload.question ?? item.title, options: (payload.options ?? []).map((option) => option.label), choice: chosen,
+                question: payload.question ?? item.title, options: (payload.options ?? []).map((option) => option.label), choice: chosen, note: noteOnCard(item.payload),
                 decidedBy: 'user', coordinates: line?.coordinates ?? withRoot({}, kernel.db, kernel.namespace), sourceRef: `inbox:${event.data.inboxItemId}`, actor: 'user'
             })
         })
@@ -333,7 +428,7 @@ export async function ingest(service: MemoryService, kernel: V2Kernel, payload: 
     const lineId = payload.lineId ?? delivery.line_id
     const used = await service.markUsed(lineId, { resultText: delivery.text }).catch(() => [] as string[])
     const line = lineContext(kernel.db, kernel.namespace, lineId)
-    const outcomes = line && delivery.text.trim().length >= 20
+    const outcomes = line && delivery.text.trim().length >= 20 && !(line.employeeId && service.settings().ownNotes.has(line.employeeId))
         ? await service.write({ text: delivery.text.slice(0, 6000), origin: 'agent', coordinates: line.coordinates, sourceRefs: [payload.sourceRef, `line:${lineId}`], actor: `line:${lineId}` })
         : []
     service.store.change(null, 'ingest', actor, { sourceRef: payload.sourceRef, used: used.length, outcomes: outcomes.map((outcome) => outcome.action) })
@@ -352,12 +447,21 @@ export async function ingestUserMessage(service: MemoryService, kernel: V2Kernel
     // One message is ingested once, whichever way it arrives (user_message event or memory.ingest).
     const actor = `message:${messageId}`
     if (kernel.db.query("SELECT 1 FROM memory_changes WHERE actor = ? AND action = 'ingest_message' LIMIT 1").get(actor)) return 'already'
-    const message = kernel.db.query(`SELECT q.text, q.work_line_id FROM line_queue q JOIN line_commands c ON c.id = q.command_id
-        WHERE q.id = ? AND c.actor_id = 'user' AND q.kind <> 'notice'`).get(messageId) as { text: string; work_line_id: string } | null
-    // What Matemind added under the words is not what the user said.
-    if (message) message.text = message.text.split(BACKGROUND_MARK)[0]!
+    const message = kernel.db.query(`SELECT q.text, q.work_line_id, c.request_id FROM line_queue q JOIN line_commands c ON c.id = q.command_id
+        WHERE q.id = ? AND c.actor_id = 'user' AND q.kind <> 'notice'`).get(messageId) as { text: string; work_line_id: string; request_id: string } | null
+    // What Matemind added under the words is not what the user said, and neither is the card they wrote on.
+    if (message) message.text = withoutCard(message.text.split(BACKGROUND_MARK)[0]!)
     if (!message || message.text.trim().length < 8) {
         service.store.change(null, 'ingest_message', actor, { skipped: message ? 'too short' : 'not a user message' })
+        return 'skipped'
+    }
+    // An answer on a report (asks.ts send): an agent wrote the question and the options in it, so it is read as an answer.
+    const onReport = message.request_id.startsWith('ask:')
+    const asked = onReport ? kernel.db.query('SELECT question, choice, note FROM report_ask_answers WHERE id = ? AND withdrawn_at IS NULL').get(message.request_id.slice(4)) as { question: string; choice: string | null; note: string | null } | null : null
+    const answer = asked && readAnswer({ question: asked.question, options: asked.choice === null ? [] : [asked.choice], choice: asked.choice ?? asked.note ?? '', note: asked.choice === null ? null : asked.note })
+    const skipped = onReport ? (!answer ? 'taken back' : worthKeeping(answer) ? null : 'no option, no plain yes or no') : onlyAsks(message.text) ? 'only a question' : null
+    if (skipped) {
+        service.store.change(null, 'ingest_message', actor, { skipped })
         return 'skipped'
     }
     let lasting = 0
@@ -368,16 +472,20 @@ export async function ingestUserMessage(service: MemoryService, kernel: V2Kernel
         lasting = 0 // judge down or budget used up: do not guess that a message is a rule
     }
     let outcomes: string[] = []
-    if (lasting >= JUDGE.lasting + 0.1) {
-        const line = lineContext(kernel.db, kernel.namespace, message.work_line_id)
+    const line = lineContext(kernel.db, kernel.namespace, message.work_line_id)
+    // His employee writes it down itself (quoted.ts); the number stays on record, to see what it missed. What he picked on a report comes this way as before.
+    const own = !answer && !!line?.employeeId && service.settings().ownNotes.has(line.employeeId)
+    if (!own && lasting >= JUDGE.lasting + 0.1) {
         const words = service.reads ? message.text : lastingSentences(message.text)
-        const written = !words ? [] : await service.write({ text: words.slice(0, 1500), origin: 'user_said', coordinates: line?.coordinates ?? withRoot({}, kernel.db, kernel.namespace), sourceRefs: [`message:${messageId}`, `line:${message.work_line_id}`], actor: 'user' })
+        const coordinates = line?.coordinates ?? withRoot({}, kernel.db, kernel.namespace)
+        const written = answer ? [await service.writeAnswer(answer, { coordinates, sourceRefs: [`message:${messageId}`, `report_answer:${message.request_id.slice(4)}`, `line:${message.work_line_id}`], actor: 'user' })].flatMap((outcome) => outcome ?? [])
+            : !words ? [] : await service.write({ text: words.slice(0, 1500), origin: 'user_said', coordinates, sourceRefs: [`message:${messageId}`, `line:${message.work_line_id}`], actor: 'user' })
         outcomes = written.map((outcome) => outcome.action)
         for (const outcome of written) {
             if ('id' in outcome) kernel.events.append({ type: 'memory_written', lineId: message.work_line_id as never, data: { memoryId: outcome.id, action: outcome.action }, actor: 'user' })
         }
     }
-    service.store.change(null, 'ingest_message', actor, { lasting: Number(lasting.toFixed(2)), outcomes })
+    service.store.change(null, 'ingest_message', actor, { lasting: Number(lasting.toFixed(2)), outcomes, ...(own ? { own } : {}) })
     return 'done'
 }
 

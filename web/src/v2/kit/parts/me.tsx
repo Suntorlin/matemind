@@ -14,8 +14,8 @@ export const IconNight = (p: SVGProps<SVGSVGElement>) => <svg {...line} {...p}><
 export const IconLeft = (p: SVGProps<SVGSVGElement>) => <svg {...line} {...p}><path d="M5 21V4M5 5h13l-3 4 3 4H5" /></svg>
 
 /** On or off, one click. The picture says which; the words are for a screen reader and the tooltip. */
-export function Switch(props: { on: boolean; label: string; busy?: boolean; onChange: (on: boolean) => void }) {
-    return <button type="button" role="switch" aria-checked={props.on} aria-label={props.label} title={props.on ? '开着' : inTwo('暂停', 'Paused')} className="m-switch" disabled={props.busy} onClick={() => props.onChange(!props.on)}><i aria-hidden="true" /></button>
+export function Switch(props: { on: boolean; label: string; /** What off is called here, when it is no pause. */ off?: string; busy?: boolean; onChange: (on: boolean) => void }) {
+    return <button type="button" role="switch" aria-checked={props.on} aria-label={props.label} title={props.on ? '开着' : props.off ?? inTwo('暂停', 'Paused')} className="m-switch" disabled={props.busy} onClick={() => props.onChange(!props.on)}><i aria-hidden="true" /></button>
 }
 
 /** Places to go: an icon, a name and its counts, one line each. Four columns, so all of them show at a glance. */
@@ -61,8 +61,8 @@ export function ControlRow(props: { who?: string | null; state?: AgentState; tit
 }
 
 /** A line that opens in place. Native details, so the keyboard and find-in-page work. */
-export function Fold(props: { title: ReactNode; note?: ReactNode; who?: string | null; state?: AgentState; stats?: StatOf[]; end?: ReactNode; open?: boolean; children: ReactNode }) {
-    const lead = props.who !== undefined ? <Avatar id={props.who} state={props.state} size={24} /> : null
+export function Fold(props: { title: ReactNode; /** An icon in the place of the face. */ lead?: ReactNode; note?: ReactNode; who?: string | null; state?: AgentState; stats?: StatOf[]; end?: ReactNode; open?: boolean; children: ReactNode }) {
+    const lead = props.who !== undefined ? <Avatar id={props.who} state={props.state} size={24} /> : props.lead ?? null
     return (
         <details className="m-fold" open={props.open}>
             <summary className={`m-row${lead ? '' : ' m-row--plain'}`}>{lead}<span className="m-row__b"><span className="m-row__t m-rowtitle">{props.title}</span>{props.note ? <span className="m-row__n m-note">{props.note}</span> : null}</span><span className="m-row__end m-note">{props.stats ? <Stats list={props.stats} /> : null}{props.end}<IconDown className="m-fold__chev" /></span></summary>

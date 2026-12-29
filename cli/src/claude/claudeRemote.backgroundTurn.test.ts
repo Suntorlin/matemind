@@ -262,4 +262,84 @@ rl.on('line', (line) => {
             rmSync(dir, { recursive: true, force: true })
         }
     }, 10_000)
+
+    it('passes on what the user says once, in order and at once while Claude keeps talking', async () => {
+        const dir = mkdtempSync(join(tmpdir(), 'matemind-claude-flood-'))
+        try {
+            const total = 400
+            const fakeClaudePath = join(dir, 'fake-claude.mjs')
+            writeFileSync(fakeClaudePath, `#!/usr/bin/env node
+import { createInterface } from 'node:readline'
+
+const send = (message) => process.stdout.write(JSON.stringify(message) + '\\n')
+const text = (text) => send({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } })
+const result = () => send({ type: 'result', subtype: 'success', result: '' })
+let n = 0, ended = false
+const rl = createInterface({ input: process.stdin })
+rl.on('line', async (line) => {
+    if (!line.trim()) return
+    const said = JSON.parse(line).message.content
+    if (said === 'LAST') { ended = true; text('GOT LAST'); result(); rl.close(); return }
+    if (said !== 'START') { text('GOT ' + said + ' AT ' + n); result(); return }
+    result()
+    // Bursts without a pause (both waits are ready together) and single lines with one.
+    while (n < ${total}) {
+        for (let i = 0; i < 20; i++) text('N' + (++n))
+        await new Promise((resolve) => setTimeout(resolve, 4))
+        text('N' + (++n))
+        await new Promise((resolve) => setTimeout(resolve, 1))
+    }
+    text('DONE')
+})
+`, 'utf8')
+            chmodSync(fakeClaudePath, 0o755)
+            process.env.MATEMIND_CLAUDE_PATH = fakeClaudePath
+
+            const mode: EnhancedMode = { permissionMode: 'default' }
+            const texts: string[] = []
+            const seen = () => texts.filter((text) => text.startsWith('N')).length
+            const sentAt: number[] = []
+            let calls = 0
+            await claudeRemote({
+                sessionId: null,
+                path: dir,
+                allowedTools: [],
+                mcpServers: {},
+                hookSettingsPath: join(dir, 'hook-settings.json'),
+                canCallTool: async () => ({ behavior: 'allow', updatedInput: {} }),
+                isAborted: () => false,
+                nextMessage: async () => {
+                    const call = calls++
+                    if (call === 0) return { message: 'START', mode }
+                    if (call <= 5) {
+                        await waitFor(() => seen() >= call * 50, 5_000)
+                        sentAt.push(seen())
+                        return { message: `U${call}`, mode }
+                    }
+                    if (call === 6) {
+                        await waitFor(() => texts.includes('DONE'), 5_000)
+                        return { message: 'LAST', mode }
+                    }
+                    return null
+                },
+                onReady: () => {},
+                onSessionFound: () => {},
+                onMessage: (message) => {
+                    const text = textOf(message)
+                    if (text) texts.push(text)
+                }
+            })
+
+            const got = texts.filter((text) => text.startsWith('GOT')).map((text) => text.split(' AT ')[0])
+            expect(got).toEqual(['GOT U1', 'GOT U2', 'GOT U3', 'GOT U4', 'GOT U5', 'GOT LAST'])
+            const numbers = texts.filter((text) => text.startsWith('N')).map((text) => Number(text.slice(1)))
+            expect(numbers).toEqual(numbers.map((_, index) => index + 1))
+            expect(numbers.length).toBeGreaterThanOrEqual(total)
+            // Not held back until the flood ends.
+            const arrivedAt = texts.filter((text) => text.includes(' AT ')).map((text) => Number(text.split(' AT ')[1]))
+            arrivedAt.forEach((at, index) => expect(at - sentAt[index]!).toBeLessThan(150))
+        } finally {
+            rmSync(dir, { recursive: true, force: true })
+        }
+    }, 20_000)
 })

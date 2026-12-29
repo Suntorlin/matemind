@@ -250,6 +250,10 @@ describe('删除员工', () => {
         expect(t.row("SELECT status FROM inbox_items WHERE id = ?", t.q1)).toEqual({ status: 'dismissed' })
         expect(t.row("SELECT employee_id, target_line_id, enabled, next_run_at FROM schedules WHERE id = ?", t.sched)).toEqual({ employee_id: 'sup', target_line_id: 'line-main-sup', enabled: 0, next_run_at: null })
         await noOrphans(t)
+        // What was closed with him does not open again, and opens nothing new: the page says that he was removed.
+        const lines = () => t.one<{ n: number }>('SELECT count(*) AS n FROM work_lines').n, many = lines()
+        expect((await t.http('POST', '/compose', { text: '接着写', to: { kind: 'line', lineId: t.going }, requestId: t.rid() })).body).toMatchObject({ ok: false, message: '这位员工已经删除了，换一位员工' })
+        expect([t.s.line(t.going)!.status, lines()]).toEqual(['closed', many])
     })
 
     test('a frozen instance: both ways work and start nothing', async () => {

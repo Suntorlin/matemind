@@ -3,6 +3,7 @@ import { MachineLoadSchema, type MachineLoad } from '@matemind/protocol/schemas'
 import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import type { Store, StoredMachine } from '../../../store'
+import { unlessLocked } from '../../../store/locked'
 import type { SyncEvent } from '../../../sync/syncEngine'
 import type { CliSocketWithData } from '../../socketTypes'
 import type { AccessErrorReason, AccessResult } from './types'
@@ -60,7 +61,7 @@ export function registerMachineHandlers(socket: CliSocketWithData, deps: Machine
         const load = MachineLoadSchema.safeParse(data.load)
         const connected = !announced.has(data.machineId)
         announced.add(data.machineId)
-        onMachineAlive?.({ machineId: data.machineId, time: data.time, ...(load.success ? { load: load.data } : {}), ...(connected ? { connected: true } : {}) })
+        unlessLocked('machine-alive', () => onMachineAlive?.({ machineId: data.machineId, time: data.time, ...(load.success ? { load: load.data } : {}), ...(connected ? { connected: true } : {}) }), () => { if (connected) announced.delete(data.machineId) })
     })
 
     const handleMachineMetadataUpdate: MachineUpdateMetadataHandler = (data, cb) => {
@@ -148,6 +149,6 @@ export function registerMachineHandlers(socket: CliSocketWithData, deps: Machine
         }
     }
 
-    socket.on('machine-update-metadata', handleMachineMetadataUpdate)
-    socket.on('machine-update-state', handleMachineStateUpdate)
+    socket.on('machine-update-metadata', (data: Parameters<typeof handleMachineMetadataUpdate>[0], cb: Parameters<typeof handleMachineMetadataUpdate>[1]) => unlessLocked('machine-update-metadata', () => handleMachineMetadataUpdate(data, cb), () => cb({ result: 'error' })))
+    socket.on('machine-update-state', (data: Parameters<typeof handleMachineStateUpdate>[0], cb: Parameters<typeof handleMachineStateUpdate>[1]) => unlessLocked('machine-update-state', () => handleMachineStateUpdate(data, cb), () => cb({ result: 'error' })))
 }

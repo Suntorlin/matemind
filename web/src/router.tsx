@@ -1,8 +1,7 @@
-import { useState } from 'react'
+import { Suspense, lazy, useState } from 'react'
 import { createRootRoute, createRoute, createRouter } from '@tanstack/react-router'
 import { App } from '@/App'
 import { H01Icon } from '@/companion/H01'
-import { VoiceRoom } from '@/companion/VoiceCompanion'
 import { Button } from '@/components/ui/button'
 import { useAppContext } from '@/lib/app-context'
 import { useTranslation } from '@/lib/use-translation'
@@ -15,13 +14,15 @@ const rootRoute = createRootRoute({
     notFoundComponent: NoSuchPage,
 })
 
+const VoiceRoom = lazy(() => import('@/companion/VoiceCompanion').then((m) => ({ default: m.VoiceRoom })))
+
 // A link opens the authenticated voice room, never the microphone.
 function CompanionPage() {
     const { api } = useAppContext()
     const { t } = useTranslation()
     const [open, setOpen] = useState(true)
     return open ? (
-        <VoiceRoom standalone api={api} scope={{ kind: 'overview' }} close={() => setOpen(false)} />
+        <Suspense fallback={null}><VoiceRoom standalone api={api} scope={{ kind: 'overview' }} close={() => setOpen(false)} /></Suspense>
     ) : (
         <main className="flex h-full flex-col items-center justify-center gap-6">
             <div className="h-32 w-32"><H01Icon mode="unavailable" /></div>

@@ -80,6 +80,8 @@ export class OpenRouterEmbedder implements EmbeddingPort {
 export type JudgeContext = {
     candidate: string
     origin: string
+    /** The candidate is a question of an agent with the answer of the user under it. */
+    answered?: boolean
     facets: FacetRow[]
     layers: LayerRow[]
     /** The writing line's coordinates; scope options come from the layers set here. */
@@ -111,6 +113,11 @@ export function buildQuestions(ctx: JudgeContext): JudgeQuestion[] {
         out.push({ id: 'scope', type: 'choice', candidate: c, instructions: 'Where does `candidate` hold? Pick the widest place where it is still true, but no wider.', options: scopeOptions })
     }
     ctx.similar.forEach((item) => {
+        if (ctx.answered) {
+            out.push({ id: `same:${item.id}`, type: 'yes_no', candidate: c, instructions: `\`candidate\` is a question an agent asked the user, and the answer of the user. Only the answer is their word. By this answer, did the user say yes to all that this existing memory says: «${item.text}»? No when only the question says it, or when they picked something else, limited it, put it off or refused.` })
+            out.push({ id: `contra:${item.id}`, type: 'yes_no', candidate: c, instructions: `\`candidate\` is a question an agent asked the user, and the answer of the user. Only the answer is their word. Does this answer refuse or contradict this existing memory, so that both cannot be followed at the same time: «${item.text}»?` })
+            return
+        }
         out.push({ id: `same:${item.id}`, type: 'yes_no', candidate: c, instructions: `Does \`candidate\` say the same thing as this existing memory, maybe in other words or another language: «${item.text}»?` })
         out.push({ id: `contra:${item.id}`, type: 'yes_no', candidate: c, instructions: `Does \`candidate\` contradict this existing memory, so that both cannot be followed at the same time: «${item.text}»?` })
     })

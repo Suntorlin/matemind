@@ -3,7 +3,7 @@
  * a virtual clock and a booted kernel on an in-memory database. Used by unit and flow tests.
  */
 import { Database } from 'bun:sqlite'
-import { ExecutorGoneError, type AliveSession, type ExecutorPort, type InjectRound, type RoundLedgerState, type SessionId, type SpawnRequest } from '@matemind/protocol/v2'
+import { type LinePluginsMeta, ExecutorGoneError, type AliveSession, type ExecutorPort, type InjectRound, type RoundLedgerState, type SessionId, type SpawnRequest } from '@matemind/protocol/v2'
 import { bootV2 } from '../boot'
 import { VirtualClock } from '../kernel/clock'
 import type { V2Kernel } from '../kernel/ports'
@@ -64,12 +64,15 @@ export class FakeRunner implements ExecutorPort, LivenessPort {
 
     /** The system prompt each inject carried, per session, in order ('' = none). */
     readonly injectPrompts = new Map<string, string[]>()
+    /** What the plugins asked with the last inject, per session. */
+    readonly plugins = new Map<string, LinePluginsMeta | undefined>()
 
-    async inject(sessionId: SessionId, round: InjectRound, opts?: { systemPrompt?: string }): Promise<void> {
+    async inject(sessionId: SessionId, round: InjectRound, opts?: { systemPrompt?: string; plugins?: LinePluginsMeta }): Promise<void> {
         const s = this.sessions.get(sessionId)
         if (!s || s.archived || s.presence === 'offline') throw new ExecutorGoneError(sessionId)
         if (this.injectDown.has(sessionId)) throw new Error('network down')
         this.injectPrompts.set(sessionId, [...(this.injectPrompts.get(sessionId) ?? []), opts?.systemPrompt ?? ''])
+        this.plugins.set(sessionId, opts?.plugins)
         s.injectCalls++
         if (s.ledger.has(round.roundId)) return // the ledger answers a repeat; no second execution
         s.ledger.set(round.roundId, 'received')
@@ -85,12 +88,24 @@ export class FakeRunner implements ExecutorPort, LivenessPort {
         this.sessions.get(sessionId)?.aborts.push({ roundId, bindingVersion })
     }
 
+    /** Make the next N archive calls fail (a process that does not hear killSession, a runner that does not answer). */
+    failArchives = 0
     async archive(sessionId: SessionId): Promise<void> {
+        if (this.failArchives > 0) {
+            this.failArchives--
+            throw new Error('archive failed')
+        }
         const s = this.sessions.get(sessionId)
         if (s) {
             s.archived = true
             s.presence = 'offline'
         }
+    }
+
+    /** Tests of a session that keeps saying busy put it here. */
+    readonly busyFrom = new Map<string, number>()
+    busySince(sessionId: string): number | null {
+        return this.busyFrom.get(sessionId) ?? null
     }
 
     presence(sessionId: string): SessionPresence {

@@ -11,7 +11,7 @@ a.m-shelf__in { width: fit-content; max-width: 100%; min-height: 44px; margin-bl
 @media (min-width: 1280px) { .m-rowwith .m-pill { border-radius: var(--radius-chip); corner-shape: var(--corner); } }
 .m-rowwith .m-pill:hover, .m-rowwith .m-pill[aria-expanded="true"] { color: var(--fg-primary); }
 .m-rowwith + .m-fail { margin-bottom: 8px; } .m-rowwith > .m-iconbtn svg { width: 16px; height: 16px; color: var(--fg-secondary); } .m-rowwith > .m-iconbtn, .m-rowwith > .m-link { flex: none; } .m-rowwith > .m-iconbtn { margin-inline-end: -8px; }
-.m-last { min-width: 0; } .m-last svg { display: inline-block; width: 14px; height: 14px; margin-inline-end: 4px; vertical-align: -2px; }
+.m-release { margin-inline-start: 8px; } .m-last { min-width: 0; } .m-last svg { display: inline-block; width: 14px; height: 14px; margin-inline-end: 4px; vertical-align: -2px; }
 .m-addline { display: flex; align-items: center; gap: 8px; min-height: 44px; margin-bottom: 16px; padding: 0 4px 0 12px; border-radius: var(--radius-control); corner-shape: var(--corner); background: var(--bg-fill); }
 .m-addline:focus-within { box-shadow: 0 0 0 1.5px var(--fg-primary); }
 .m-addline input { flex: 1; min-width: 0; height: 44px; padding: 0; border: 0; background: none; box-shadow: none !important; }

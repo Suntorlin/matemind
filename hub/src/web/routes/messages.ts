@@ -3,7 +3,7 @@ import { AttachmentMetadataSchema } from '@matemind/protocol/schemas'
 import { z } from 'zod'
 import type { SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
-import { omitInlineMedia } from '../inlineMedia'
+import { mediaResponse, messagesForWeb } from '../messageMedia'
 import { requireSessionFromParam, requireSyncEngine } from './guards'
 
 const querySchema = z.object({
@@ -35,7 +35,25 @@ export function createMessagesRoutes(getSyncEngine: () => SyncEngine | null): Ho
         const parsed = querySchema.safeParse(c.req.query())
         const limit = parsed.success ? (parsed.data.limit ?? 50) : 50
         const beforeSeq = parsed.success ? (parsed.data.beforeSeq ?? null) : null
-        return c.json(omitInlineMedia(engine.getMessagesPage(sessionId, { limit, beforeSeq })))
+        const result = engine.getMessagesPage(sessionId, { limit, beforeSeq })
+        return c.json({ ...result, messages: messagesForWeb(sessionId, result.messages) })
+    })
+
+    // Picture n of a message. Who may read the session may read it; the hash of a file alone opens nothing.
+    app.get('/sessions/:id/messages/:messageId/media/:n', (c) => {
+        const engine = requireSyncEngine(c, getSyncEngine)
+        if (engine instanceof Response) {
+            return engine
+        }
+
+        const sessionResult = requireSessionFromParam(c, engine)
+        if (sessionResult instanceof Response) {
+            return sessionResult
+        }
+
+        const n = c.req.param('n')
+        const media = /^\d{1,4}$/.test(n) ? engine.getMessageMedia(sessionResult.sessionId, c.req.param('messageId'), Number(n)) : null
+        return mediaResponse(media, c.req.header('if-none-match'))
     })
 
     app.post('/sessions/:id/messages', async (c) => {

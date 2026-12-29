@@ -12,7 +12,11 @@ export class MessageBuffer {
     private listeners: Array<(messages: BufferedMessage[]) => void> = []
     private nextId = 1
 
+    /** keep=false: nobody shows the messages, so none is stored. */
+    constructor(readonly keep: boolean = true) {}
+
     addMessage(content: string, type: BufferedMessage['type'] = 'assistant'): void {
+        if (!this.keep) return
         const message: BufferedMessage = {
             id: `msg-${this.nextId++}`,
             timestamp: new Date(),

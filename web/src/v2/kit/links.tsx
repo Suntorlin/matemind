@@ -18,8 +18,8 @@ export const P = {
     staff: '/staff',
     /** One employee. view: which of its three views opens (规矩 = rules, 设置 = set). None = 事情. */
     person: (id: string, view?: 'rules' | 'set') => `/staff/${encodeURIComponent(id)}${view ? `?t=${view}` : ''}`,
-    /** A report that belongs to no item. */
-    report: (id: string) => `/r/${encodeURIComponent(id)}`,
+    /** A report on a page of its own. With an ask id it opens at that question. */
+    report: (id: string, ask?: string) => `/r/${encodeURIComponent(id)}${ask ? `?q=${encodeURIComponent(ask)}` : ''}`,
     me: '/me',
     /** 任务总览: how the whole team stands. */
     overview: '/me/overview',
@@ -46,6 +46,7 @@ export function hrefOf(to: LinkTarget): string {
         case 'conversation': return P.item(to.id)
         case 'report': return P.report(to.id)
         case 'employee': return P.person(to.id)
+        case 'schedule': return P.schedule(to.id)
         case 'url': return to.url
     }
 }

@@ -503,6 +503,8 @@ export class ApiSessionClient extends EventEmitter {
         roundId?: string
         bindingVersion?: number
         outcome?: 'success' | 'failed' | 'aborted'
+        /** The turn failed because the quota is used up and no account can take over; resetsAt in ms, null = not known. */
+        quota?: { resetsAt: number | null }
     } | {
         type: 'round-ack'
         roundId: string
@@ -510,7 +512,9 @@ export class ApiSessionClient extends EventEmitter {
         state: 'received' | 'running' | 'done'
     }, id?: string): void {
         // The first ready after a round carries its identity; the hub settles only on an exact match.
-        event = this.rounds.readyEvent(event) as typeof event
+        const outgoing = this.rounds.readyEvent(event)
+        if (!outgoing) return
+        event = outgoing as typeof event
         const content = {
             role: 'agent',
             content: {
@@ -524,6 +528,16 @@ export class ApiSessionClient extends EventEmitter {
             sid: this.sessionId,
             message: content
         })
+    }
+
+    /** The account refused the turn and another one may take it over: no ready goes out until releaseReady. */
+    holdReady(): void {
+        this.rounds.hold()
+    }
+
+    /** True when it was held. */
+    releaseReady(): boolean {
+        return this.rounds.release()
     }
 
     /** After an abort: ends the stopped round when nothing else has reported its end. */

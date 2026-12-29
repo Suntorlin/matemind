@@ -4,6 +4,7 @@
  */
 import type { Database } from 'bun:sqlite'
 import type { WorkStep } from '@matemind/protocol/v2'
+import { changesOf } from '../kernel/changes'
 import { partsOf } from './agentMessage'
 
 const HIDDEN = /^(?:ToolSearch|TodoWrite|mcp__matemind__(?:change_title|whoami|line_deliver|log))$/
@@ -67,9 +68,6 @@ export function stepsOf(rows: readonly { content: string; created_at: number }[]
     return out.slice(-MAX_STEPS).map(({ id, ...s }) => ({ ...s, done: s.done || (!!id && done.has(id)) }))
 }
 
-/** Rounds that are over never change. */
-const kept = new WeakMap<Database, Map<string, { steps: WorkStep[]; model?: string }>>()
-
 export interface RoundWork { roundId: string; since: number; until: number | null; steps: WorkStep[]; /** What really answered. */ model?: string }
 
 const CLAUDE = /"model":"(claude-[\w.[\]-]+)"/
@@ -83,15 +81,15 @@ export function modelOf(db: Database, sid: string, rows: readonly { content: str
 }
 /** The rounds of a line between two moments (the newest ones), with their steps. */
 export function workOf(db: Database, lineId: string, from: number, to = Number.MAX_SAFE_INTEGER, limit = 12): RoundWork[] {
-    const cache = kept.get(db) ?? new Map<string, { steps: WorkStep[]; model?: string }>()
-    kept.set(db, cache)
+    // Rounds that are over never change, as long as nobody changes their messages.
+    const cache = changesOf(db).memory<{ steps: WorkStep[]; model?: string }>('steps', 'messages', 500)
     const rounds = db.query(`SELECT id, session_id AS sid, status, created_at AS since, finished_at AS until FROM line_rounds WHERE destination_line_id = ? AND created_at >= ? AND created_at < ? ORDER BY created_at DESC LIMIT ?`).all(lineId, from, to, limit) as { id: string; sid: string; status: string; since: number; until: number | null }[]
     return rounds.reverse().map((r) => {
         const over = r.until !== null && !['claimed', 'sent', 'running'].includes(r.status), was = over ? cache.get(r.id) : undefined
         const rows = was ? [] : db.query(`SELECT content, created_at FROM messages WHERE session_id = ? AND created_at >= ? AND created_at <= ? ORDER BY created_at DESC, rowid DESC LIMIT 2000`).all(r.sid, r.since, (over ? r.until! : Number.MAX_SAFE_INTEGER - 5000) + 2000).reverse() as { content: string; created_at: number }[]
         const model = was ? was.model : modelOf(db, r.sid, rows), steps = was?.steps ?? stepsOf(rows)
         // The last rows of a round can come in just after it.
-        if (over && !was && Date.now() - r.until! > 60_000) { if (cache.size > 500) cache.clear(); cache.set(r.id, { steps, ...(model ? { model } : {}) }) }
+        if (over && !was && Date.now() - r.until! > 60_000) cache.set(r.id, { steps, ...(model ? { model } : {}) })
         return { roundId: r.id, since: r.since, until: over ? r.until : null, steps, ...(model ? { model } : {}) }
     })
 }

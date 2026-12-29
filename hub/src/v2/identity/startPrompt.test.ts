@@ -9,6 +9,8 @@ import { VirtualClock } from '../kernel/clock'
 import { readInstanceFlags } from '../kernel/flags'
 import { getLinesRuntime } from '../lines/module'
 import { FakeRunner } from '../lines/testkit'
+import { setPosition } from './roles'
+import { BEFORE_ASKING, WHO_DOES_WHAT } from './startPrompt'
 
 const VAULT = mkdtempSync(join(tmpdir(), 'matemind-start-')), old = process.env.MATEMIND_VAULT_DIR
 beforeAll(() => { process.env.MATEMIND_VAULT_DIR = VAULT })
@@ -26,7 +28,7 @@ async function app() {
     runner.presence = (id: string) => rt.presence.presence(id)
     rt.employeeSource = () => [{ id: 'a', createdAt: 1 }]
     await rt.scheduler.ensureEmployeeMainLines(rt.employeeSource())
-    return { v2, runner, s: rt.scheduler, main: rt.scheduler.store.slotLine('default', 'a', 'main')! }
+    return { store, v2, runner, s: rt.scheduler, main: rt.scheduler.store.slotLine('default', 'a', 'main')! }
 }
 
 describe('the start of a session', () => {
@@ -41,9 +43,45 @@ describe('the start of a session', () => {
             expect(of(id)).toContain('你是数字员工「小秘书」（employee/a）')
             expect(of(id)).toContain('我是秘书')
             expect(of(id)).toContain('每天归档')
+            expect(of(id)).toContain(BEFORE_ASKING)
         }
         expect(of(t.main)).toContain('这是你和用户的主对话')
         expect(of(t.main)).not.toContain('整理会议纪要')
         expect(of(item.lineId)).toContain('这个对话只做一件事')
+        // Only an item stands on the list of the user.
+        expect([of(t.main), of(item.lineId)].map((p) => p.includes('waiting_on'))).toEqual([false, true])
+    })
+
+    test('before asking: a go-ahead for the same step is enough, a small change of Matemind goes live, the order of things is not theirs to settle', () => {
+        expect(BEFORE_ASKING).toContain('说的是同一个动作、同一个东西，就照做，不发卡')
+        expect(BEFORE_ASKING).toContain('按规程直接上线')
+        expect(BEFORE_ASKING).toContain('线索，不算同意')
+        expect(BEFORE_ASKING).not.toContain('先后自己定'); expect(BEFORE_ASKING).not.toContain('先修哪个')
+    })
+
+    test('who talks with the user hands long work out and knows whose it is; a clone it sent does the work itself', async () => {
+        const t = await app(), user = { kind: 'user' } as const
+        const staff = (id: string, name: string, soul: string) => {
+            t.store.employees.insert({ id, namespace: 'default', name, emoji: null, status: 'active', homePath: `Matemind/员工/${name}`, machineId: 'mac', directory: `/w/${id}`, agent: 'claude', model: null, permissionMode: null, accountGroup: null, timezone: 'Asia/Tokyo', dailyResetHour: 4, compactThreshold: 0.75, webhookSlug: null })
+            mkdirSync(join(VAULT, 'Matemind/员工', name), { recursive: true }); writeFileSync(join(VAULT, 'Matemind/员工', name, 'SOUL.md'), soul)
+        }
+        staff('d', '店面设计师', '- 我是谁：我管两件事。\n  1. 界面和视觉方向。\n- 我的语气：短\n')
+        staff('o', '小哈', '- 我是谁：替用户盯着所有员工。\n'); setPosition(t.v2.kernel.db, 'default', 'o', 'overseer', 1)
+        const item = await t.s.open(user, { kind: 'clone', requestId: 'i', parentId: t.main, upstream: 'user', employeeId: 'a', title: '汇总', brief: '汇总', message: { text: '汇总' } })
+        await t.s.tick(); await t.s.drain()
+        const by = t.s.actorForSession(t.s.line(item.lineId)!.current_session_id!)!
+        const clone = await t.s.open(by, { kind: 'clone', requestId: 'c', parentId: item.lineId, title: '出图', brief: '出图', message: { text: '出图' } })
+        await t.s.tick(); await t.s.drain()
+        const of = (id: string) => t.runner.spawns.find((x) => x.lineId === (id as never))!.systemPrompt!
+        expect(of(item.lineId)).toContain('你是这里的负责人')
+        expect(of(item.lineId)).not.toContain('直接做完')
+        // Nobody carries what the others do: one line says where to look it up.
+        for (const id of [item.lineId, clone.lineId]) { expect(of(id).split('find kind=employee')).toHaveLength(2); expect(of(id)).not.toContain('界面和视觉方向') }
+        expect(of(clone.lineId)).toContain(WHO_DOES_WHAT)
+        expect(of(item.lineId)).not.toContain('同事和他们管的事')
+        const found = (await t.v2.mcp.call('find', by, { kind: 'employee', query: '视觉' })).body as { items: { ref: string; title: string }[] }
+        expect(found.items).toMatchObject([{ ref: 'employee/d', title: '店面设计师：界面和视觉方向' }])
+        expect(of(clone.lineId)).toContain('平常在这个对话里直接做完')
+        expect(of(clone.lineId)).not.toContain('你是这里的负责人')
     })
 })

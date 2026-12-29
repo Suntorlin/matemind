@@ -2,7 +2,7 @@ import type { MiddlewareHandler } from 'hono'
 import { statSync } from 'node:fs'
 import { brotliCompressSync, constants as zlibConstants } from 'node:zlib'
 
-const MIN_COMPRESS_BYTES = 1024
+export const MIN_COMPRESS_BYTES = 1024
 const STATIC_CACHE_MAX_ENTRIES = 256
 
 const COMPRESSIBLE_CONTENT_TYPES = [
@@ -37,12 +37,12 @@ function isCompressibleType(contentType: string | null): boolean {
     return COMPRESSIBLE_CONTENT_TYPES.some((prefix) => lower.startsWith(prefix))
 }
 
-function weakEtag(bytes: Uint8Array): string {
+export function weakEtag(bytes: Uint8Array): string {
     const hash = Bun.hash(bytes).toString(16)
     return `W/"${bytes.byteLength.toString(16)}-${hash}"`
 }
 
-function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
+export function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
     if (!ifNoneMatch) return false
     const trimmed = ifNoneMatch.trim()
     if (trimmed === '*') return true
@@ -51,7 +51,7 @@ function etagMatches(ifNoneMatch: string | null, etag: string): boolean {
     return trimmed.split(',').some((candidate) => normalize(candidate) === target)
 }
 
-function negotiateEncoding(acceptEncoding: string | null, allowBrotli: boolean): 'br' | 'gzip' | null {
+export function negotiateEncoding(acceptEncoding: string | null, allowBrotli: boolean): 'br' | 'gzip' | null {
     if (!acceptEncoding) return null
     const lower = acceptEncoding.toLowerCase()
     if (allowBrotli && /\bbr\b/.test(lower)) return 'br'

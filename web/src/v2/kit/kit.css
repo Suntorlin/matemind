@@ -9,7 +9,10 @@
  */
 /* The shape that goes with --button-radius-sm: a pill, and from 1024 on a small rounded rect. */
 .m-app, .m-layer { --button-corner-sm: round; } @media (min-width: 1024px) { .m-app, .m-layer { --button-corner-sm: var(--corner); } }
-.m-app { position: fixed; inset: 0; display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); background: var(--bg-reading); color: var(--fg-primary); font: 15px/24px var(--font-sans); -webkit-font-smoothing: antialiased; }
+/* Put on the home screen, the app also lies under the clock and the battery (viewport-fit=cover, black-translucent). The page keeps
+   that strip free here, once for all pages, and its color goes on behind it. In a browser --safe-top is 0. A layer that is no .m-app
+   keeps it itself: windows, menus (Overlays.tsx) and toasts. zoom also grows --safe-top, so a zoomed layer divides by it. */
+.m-app { padding-top: var(--safe-top); position: fixed; inset: 0; display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); background: var(--bg-reading); color: var(--fg-primary); font: 15px/24px var(--font-sans); -webkit-font-smoothing: antialiased; }
 :where(.m-app, .m-layer) :where(*, *::before, *::after) { box-sizing: border-box; scrollbar-width: none; }
 .m-app *::-webkit-scrollbar, .m-layer *::-webkit-scrollbar { display: none; }
 /* Resets have no weight, so any kit or Spaces class wins over them. */
@@ -117,6 +120,8 @@ a.m-row:active, button.m-row:active { background: var(--bg-fill-hover); }
 .m-row__b { min-width: 0; display: flex; align-items: baseline; gap: 12px; }
 .m-row__t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .m-row__n { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The side column has no room beside the title: a note that matters goes under it. */
+@media (min-width: 1101px) { .m-cols > aside .m-row--noted { padding-block: 8px; } .m-cols > aside .m-row--noted .m-row__b { display: grid; gap: 0; } }
 /* A count: an icon and a number. Its words are in the tooltip and for screen readers. */
 .m-stats1 { display: inline-flex; align-items: center; gap: 16px; }
 .m-stat { display: inline-flex; align-items: center; gap: 4px; color: var(--fg-secondary); font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -172,7 +177,9 @@ a.m-row:active, button.m-row:active { background: var(--bg-fill-hover); }
 .m-ask { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .m-ask + .m-ask { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border-hairline); }
 .m-ask__refs { display: flex; flex-wrap: wrap; gap: 0 16px; margin-block: -8px; }
-.m-over { position: fixed; inset: 0; z-index: 40; display: grid; grid-template: 48px minmax(0, 1fr) / minmax(0, 1fr); background: var(--bg-reading); animation: m-up .3s var(--ease-out); }
+/* The next page while its code comes (routes.tsx): over the page before it, under what lies over pages. */
+.m-app.m-opening { z-index: 30; }
+.m-over { padding-top: calc(var(--safe-top) / var(--app-font-scale, 1)); position: fixed; inset: 0; z-index: 40; display: grid; grid-template: 48px minmax(0, 1fr) / minmax(0, 1fr); background: var(--bg-reading); animation: m-up .3s var(--ease-out); }
 .m-over__bar { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 24px; box-shadow: inset 0 -1px 0 var(--border-hairline); }
 .m-over__bar > :last-child { justify-self: end; }
 @keyframes m-up { from { opacity: 0; transform: translateY(12px); } }
@@ -289,7 +296,7 @@ button.m-listrow { width: 100%; border: 0; background: none; color: inherit; tex
   .m-ask .m-opts--short { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); } .m-opts--short .m-opt { justify-content: center; text-align: center; } .m-opt .m-kbd { display: none; }
   .m-over__bar { padding: 0 var(--gutter); } .m-doc { font-size: 15px; line-height: 24px; }
   /* A small window stands on the edge of the phone: no gap, round only on top, and its last line above the home bar. */
-  .m-scrim { place-items: end center; padding: 0; } .m-scrim--top { place-items: start center; padding: 8px; }
+  .m-scrim { place-items: end center; padding: 0; } .m-scrim--top { place-items: start center; padding: calc(8px + var(--safe-top)) 8px 8px; }
   .m-sheet { padding: 16px; } .m-scrim:not(.m-scrim--top) > .m-sheet { max-width: none; padding-bottom: calc(16px + env(safe-area-inset-bottom)); border-radius: var(--radius-container) var(--radius-container) 0 0; corner-shape: round; /* Spaces .s-sheet--bottom; the screen has no corner here */ } .m-toast { bottom: calc(64px + env(safe-area-inset-bottom)); width: calc((100vw - 32px) / var(--app-font-scale, 1)); max-width: none; } .m-toast > span:first-child { flex: 1; }
   /* Two ways out do not fit beside the words: they get a line of their own. */
   .m-toast:has(button + button) { border-radius: var(--radius-card); corner-shape: var(--corner); flex-wrap: wrap; justify-content: flex-end; column-gap: 8px; row-gap: 0; padding-top: 12px; } .m-toast:has(button + button) > span:first-child { flex: 1 0 100%; padding-inline-end: 12px; }

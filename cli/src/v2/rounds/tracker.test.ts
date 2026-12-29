@@ -46,6 +46,24 @@ describe('RoundTracker (CLI side of the round protocol)', () => {
         expect(tracker.readyEvent({ type: 'ready' })).toEqual({ type: 'ready' })
     })
 
+    it('held (the account refused the turn, another one takes over): no ready goes out, and the round ends with the real one', () => {
+        const { tracker, ledger } = setup()
+        tracker.accept(round('r1'))
+        tracker.hold()
+        expect(tracker.readyEvent({ type: 'ready' })).toBeNull()
+        expect(tracker.readyEvent({ type: 'ready' })).toBeNull()
+        expect([tracker.activeRoundId, ledger.get('r1')]).toEqual(['r1', 'running'])
+        expect([tracker.release(), tracker.release()]).toEqual([true, false])
+        expect(tracker.readyEvent({ type: 'ready' })).toEqual({ type: 'ready', roundId: 'r1', bindingVersion: 2, outcome: 'success' })
+    })
+
+    it('nobody can take over: failed, with when the quota is back; the ledger never says done', () => {
+        const { tracker, ledger } = setup()
+        tracker.accept(round('r1'))
+        expect(tracker.readyEvent({ type: 'ready', outcome: 'failed', quota: { resetsAt: 5 } })).toEqual({ type: 'ready', roundId: 'r1', bindingVersion: 2, outcome: 'failed', quota: { resetsAt: 5 } })
+        expect(ledger.get('r1')).toBe('failed')
+    })
+
     it('a repeated roundId (resend) is not run again: it only answers its state; a CLI restart keeps that', () => {
         const { tracker, events, dir } = setup()
         tracker.accept(round('r1'))

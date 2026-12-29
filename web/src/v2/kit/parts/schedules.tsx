@@ -3,7 +3,7 @@ import type { LinkTarget } from '../../api/model'
 import { AttachmentChips, useDropFiles, type useAttachments } from '../attachments'
 import { useAutoGrow } from '../autoGrow'
 import { Button, IconButton, TextButton } from '../Controls'
-import { IconClip, IconFile } from '../Icons'
+import { IconClip, IconFile, IconInbox, IconMute } from '../Icons'
 import { useKept } from '../keep'
 import { Fail, Row } from '../Layout'
 import { Moved } from './settings'
@@ -72,6 +72,17 @@ export function PlanWrite(props: { label: string; value: string; onChange: (v: s
 export function PlanFiles(props: { files: { name: string; size: string }[] }) {
     return <ul className="m-planfiles m-note" aria-label="附件">{props.files.map((f, i) => <li key={`${i}-${f.name}`}><IconFile />{f.name}{f.size ? ` ${f.size}` : ''}</li>)}</ul>
 }
+
+export const REPORT_CHOICES = [{ value: 'yes', label: '要汇报', sub: '结果放进收件箱，只留最新一张' }, { value: 'no', label: '不用汇报', sub: '自己关掉，出问题或要你处理才找你' }]
+
+/** 要汇报 or not, on the line of a schedule: a press turns it. unset: nobody chose it yet. */
+export function ReportMark(props: { on: boolean; unset: boolean; label: string; busy?: boolean; onFlip: () => void }) {
+    const unset = props.unset && !props.on, says = props.on ? '要汇报' : unset ? '还没选' : '不用汇报'
+    return <button type="button" className="m-reportmark" data-on={props.on || undefined} data-unset={unset || undefined} aria-pressed={props.on} aria-label={`${props.label}：${says}`} title={`${says}。点一下改成${props.on ? '不用汇报' : '要汇报'}`} disabled={props.busy} onClick={props.onFlip}><span>{props.on ? <IconInbox /> : <IconMute />}<span className="m-desk-only">{says}</span></span></button>
+}
+
+/** The two controls at the end of the line of a schedule. */
+export const PlanEnd = (props: { children: ReactNode }) => <span className="m-planend">{props.children}</span>
 
 /** One run: when, and what came of it. It opens what was made. */
 export function RunRow(props: { icon: ReactNode; when: string; note: string; end?: ReactNode; to?: LinkTarget | null }) {

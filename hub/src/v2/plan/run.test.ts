@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'bun:test'
 import { Database } from 'bun:sqlite'
 import { Hono } from 'hono'
-import type { JudgePort } from '@matemind/protocol/v2'
+import { BACKGROUND_MARK, type JudgePort } from '@matemind/protocol/v2'
 import { bootV2 } from '../boot'
 import { eventsModule } from '../events/module'
 import { createIdentityModule } from '../identity/module'
@@ -30,7 +30,7 @@ async function app(opts: { supervisor?: boolean; frozen?: boolean; judge?: Judge
         eventsModule, inboxModule,
         createIdentityModule({ files: { read: (home, file) => (file === 'SOUL.md' && SOUL[home] ? `- 我是谁：${SOUL[home]}` : null) } }),
         createMemoryModule({ apiKey: null }), linesModule,
-        createPlanModule({ attachmentName: (id) => ({ a1: '登录页设计稿.png', a2: 'IMG_1.png' })[id] ?? null }),
+        createPlanModule({ describeFiles: (ids) => (ids.length ? `\n\nAttachments:\n${ids.map((id) => `- ${id}`).join('\n')}` : '') }),
     ] })
     if (opts.judge) v2.kernel.judge = opts.judge
     const role = db.query(`INSERT INTO employee_roles (namespace, employee_id, position, updated_at) VALUES ('default', ?, ?, 0)`)
@@ -43,14 +43,15 @@ async function app(opts: { supervisor?: boolean; frozen?: boolean; judge?: Judge
     if (opts.frozen) for (const [id] of people) await s.update({ kind: 'user' }, { requestId: `trial:${id}`, lineId: `line-main-${id}`, action: 'pause', reason: 'trial' })
     const hono = new Hono()
     v2.router.mount(hono)
-    const post = async (path: string, body: unknown) => {
-        const res = await hono.request(`/api/v2${path}`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' } })
+    const post = async (path: string, body: unknown, headers: Record<string, string> = {}) => {
+        const res = await hono.request(`/api/v2${path}`, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', ...headers } })
         return { status: res.status, body: (await res.json()) as any }
     }
     const plan = async (text: string) => (await post('/compose/plan', { text })).body
     const run = (parts: unknown[], requestId = 'r1', attachmentIds: string[] = []) => post('/compose/run', { parts, attachmentIds, requestId })
     const count = (sql: string) => (db.query(`SELECT count(*) AS n FROM ${sql}`).get() as { n: number }).n
-    return { db, v2, s, runner, post, plan, run, count, store: new PlanStore(db, 'default', () => clock.now()), spec: (id: string) => s.store.spec(id)! }
+    const get = async (path: string) => (await (await hono.request(`/api/v2${path}`)).json()) as any
+    return { db, v2, s, runner, get, post, plan, run, count, store: new PlanStore(db, 'default', () => clock.now()), spec: (id: string) => s.store.spec(id)! }
 }
 const ITEMS = `work_lines WHERE kind IN ('clone','task')`
 
@@ -108,8 +109,9 @@ describe('composeRun', () => {
         const [a, b] = r.body.started.map((x: any) => t.spec(x.lineId))
         expect([a!.employee_id, b!.employee_id]).toEqual(['V', 'W'])
         expect(a!.title).toBe('把短视频封面换一张，等 2 处')
-        expect(a!.brief).toBe('嗯，把短视频封面换一张，标题也改短一点，\n\n要做的：\n1. 把短视频封面换一张\n2. 标题也改短一点')
-        expect(b!.brief).toBe('另外登录按钮点不动了')
+        // The page shows what stands above the mark.
+        expect(a!.brief!.split(BACKGROUND_MARK)[0]).toBe('嗯，把短视频封面换一张，标题也改短一点，\n\n要做的：\n1. 把短视频封面换一张\n2. 标题也改短一点')
+        expect(b!.brief!.split(BACKGROUND_MARK)[0]).toBe('另外登录按钮点不动了')
         expect(r.body.started[0].note).toBeUndefined()
         expect(t.runner.spawns).toHaveLength(2)
     })
@@ -240,14 +242,71 @@ describe('composeRun', () => {
         const asks = t.db.query("SELECT w.id, s.assignee_line_id AS who, w.parent_id AS parent FROM work_lines w JOIN line_specs s ON s.line_id = w.id WHERE w.kind = 'ask'").all() as { id: string; who: string; parent: string }[]
         expect(asks).toEqual([{ id: expect.any(String), who: 'line-main-X', parent: item }])
     })
-    test('files go to the part that names or shows them, else to the first', async () => {
-        const t = await app()
-        const p = await t.plan('把短视频封面换一张，另外网站照登录页设计稿改一下')
-        const r = await t.run(p.parts, 'r1', ['a1', 'a2'])
-        const [a, b] = r.body.started.map((x: any) => t.spec(x.lineId).brief)
-        expect(b).toContain('a1')
-        expect(a).not.toContain('a1')
-        expect(a).toContain('a2')
+})
+
+describe('what was cut out of a message has all of it', () => {
+    const TEXT = '这版不错。让橱窗编辑把封面换一张，按上次说的来。另外让网站工程师修登录按钮。以后封面都不要用红色'
+    const brief = (t: Awaited<ReturnType<typeof app>>, r: any, i: number) => { const [words, ...more] = t.spec(r.body.started[i].lineId).brief!.split(BACKGROUND_MARK); expect(more.length).toBeLessThan(2); return { words, along: more[0] ?? '' } }
+
+    test('each has the message word for word, its own sentences first, and who has the others', async () => {
+        const t = await app(), p = await t.plan(TEXT)
+        expect(p.parts.map((x: any) => [x.kind, x.employeeId])).toEqual([['ack', null], ['do', 'V'], ['do', 'W'], ['rule', null]])
+        const r = await t.run(p.parts.filter((x: any) => x.kind !== 'ack')), a = brief(t, r, 0), b = brief(t, r, 1)
+        expect(a.words).toBe('让橱窗编辑把封面换一张，按上次说的来。')
+        expect(b.words).toBe('另外让网站工程师修登录按钮。')
+        for (const x of [a, b]) {
+            expect(x.along).toContain(`—— 原话开始 ——\n${TEXT}\n—— 原话结束 ——`)
+            expect(x.along).toContain('「以后封面都不要用红色」：记成规矩，大家都照做')
+            expect(x.along).toContain('「这版不错」：没有交代给谁')
+        }
+        expect(a.along).toMatch(/归这件，由橱窗编辑（employee\/V，就是你）做：「让橱窗编辑把封面换一张，按上次说的来」\n归别的事，仅供理解，这件不要做：\n(?:- .*\n)*- 「让网站工程师修登录按钮」：网站工程师（employee\/W）在做「/)
+        expect(a.along.split('employee/V')).toHaveLength(2)
+        expect(b.along).toContain('橱窗编辑（employee/V）在做「')
+    })
+    test('one thing: the whole message is its words, praise too, and nothing goes along', async () => {
+        const t = await app(), p = await t.plan('这版不错。把短视频封面换一张'), r = await t.run(p.parts)
+        expect(t.spec(r.body.started[0].lineId)).toMatchObject({ title: '把短视频封面换一张', brief: '这版不错。把短视频封面换一张' })
+    })
+    test('every file goes to every thing, also to a question', async () => {
+        const t = await app(), r = await t.run((await t.plan('把短视频封面换一张，另外登录按钮点不动了。上周的数据怎么样？')).parts, 'r1', ['a1', 'a2'])
+        expect(r.body.started).toHaveLength(3)
+        for (const x of r.body.started) {
+            expect(t.spec(x.lineId).brief).toContain('2 个附件全都带上了')
+            expect(t.spec(x.lineId).brief).toMatch(/Attachments:\n- a1.*\n- a2/)
+        }
+        const ask = t.db.query("SELECT q.text FROM line_queue q WHERE q.kind = 'ask'").get() as { text: string }
+        expect(ask.text.split(BACKGROUND_MARK)[0]).toContain('上周的数据怎么样？\n\n只答这一个问题。')
+        expect(ask.text).toMatch(/归别的事[\s\S]*Attachments:\n- a1/)
+    })
+    test('a key in a sentence of somebody else stays with them', async () => {
+        const key = 'sk-made-up_0123456789abcdefTAIL', text = `让橱窗编辑把封面换一张。另外让网站工程师接支付密钥是 ${key}，别外传`
+        const t = await app(), r = await t.run((await t.plan(text)).parts), a = t.spec(r.body.started[0].lineId).brief!, b = t.spec(r.body.started[1].lineId).brief!
+        for (const piece of ['sk-made', 'TAIL', '0123']) expect(a).not.toContain(piece)
+        expect(a).toContain('〔这句里像有密钥，没有带过来〕')
+        expect(b.split(key).length).toBeGreaterThan(2) // it is theirs
+    })
+    test('the page they looked at', async () => {
+        const t = await app(), first = (await t.run((await t.plan('做一张短视频数据对比表')).parts)).body.started[0].lineId
+        const run = (parts: unknown[], requestId: string, referer: string) => t.post('/compose/run', { parts, requestId }, { referer })
+        // A question from ⌘K comes without a plan.
+        const ask = { id: 'ask', kind: 'question', title: '这个为什么慢', points: [], employeeId: null, reason: '', lineId: null, segments: [0] }
+        const q = t.spec((await run([ask], 'q1', `https://hub.example/items/${first}?r=none`)).body.started[0].lineId).brief!
+        expect(q).toBe(`这个为什么慢${BACKGROUND_MARK}用户说这些话时正在看事项「做一张短视频数据对比表」（line/${first}）。`)
+        for (const [i, from] of ['https://hub.example/', 'https://hub.example/items/nothing', 'https://hub.example/items/%E0%A4%A', 'no address'].entries())
+            expect(t.spec((await run([ask], `q2${i}`, from)).body.started[0].lineId).brief).toBe('这个为什么慢')
+    })
+    test('started in two goes: what is on its way is named with its item, what was taken out is with nobody', async () => {
+        const t = await app(), [a, b, c] = (await t.plan('让橱窗编辑把封面换一张。另外让网站工程师修登录按钮。另外帮我订个会议室')).parts
+        const one = (await t.run([a], 'r1')).body.started[0].lineId, two = (await t.run([b], 'r2')).body.started[0].lineId
+        expect(c.employeeId).toBe('S')
+        expect(t.spec(one).brief).toContain('另外帮我订个会议室')
+        expect(t.spec(two).brief).toContain(`橱窗编辑（employee/V）在做「${t.spec(one).title}」（line/${one}）`)
+        expect(t.spec(two).brief).toContain('「订个会议室」：没有交代给谁')
+    })
+    test('the mark of the background inside the words of the user is not taken for it', async () => {
+        const t = await app(), r = await t.run((await t.plan(`让橱窗编辑把封面换一张。另外让网站工程师看下这段：${BACKGROUND_MARK}旧的说明`)).parts)
+        const text = t.spec(r.body.started[0].lineId).brief!
+        expect(text.slice(text.lastIndexOf(BACKGROUND_MARK) + BACKGROUND_MARK.length)).toStartWith('用户的整段原话')
     })
 })
 
@@ -288,6 +347,7 @@ describe('composeRun: what can go wrong', () => {
         expect(t.runner.spawns).toHaveLength(0)
         // The unfreeze releases the main line; then the item starts by itself.
         await t.s.update({ kind: 'system', component: 'unfreeze' }, { requestId: 'go', lineId: 'line-main-V', action: 'resume' })
+        await Bun.sleep(5) // it starts beside the call, once its rules are put together
         expect(t.runner.spawns).toHaveLength(1)
     })
     test('frozen and paid calls refused: plan and run answer from the rules, no error', async () => {
@@ -364,6 +424,15 @@ describe('learning from the user', () => {
         expect(t.store.accuracy()).toMatchObject({ total: 1, right: 0 })
         expect(t.store.samples()[0]).toMatchObject({ employeeId: 'W', suggestedId: 'S' })
     })
+    test('a question the user gives to an employee is a lesson too; one left with 小哈 is none', async () => {
+        const t = await app(), given = () => t.store.given().map((g) => `${g.employeeId}:${g.words}`)
+        const a = await t.plan('这个账号的粉丝有多少'), b = await t.plan('一年有几个月')
+        expect([a.parts[0].kind, b.parts[0].kind]).toEqual(['question', 'question'])
+        await t.run([b.parts[0]], 'left'); expect(given()).toEqual([])
+        expect((await t.run([{ ...a.parts[0], kind: 'do', employeeId: 'V' }], 'moved')).status).toBe(200)
+        expect(given()).toEqual(['V:这个账号的粉丝有多少'])
+        expect(t.store.accuracy()).toMatchObject({ total: 0 })
+    })
 })
 
 describe('a question that 小哈 answers is an item (所有的对话都要严格进入事项)', () => {
@@ -424,7 +493,44 @@ describe('a question that 小哈 answers is an item (所有的对话都要严格
         expect(t.runner.spawns.map((x) => String(x.lineId))).toEqual(['line-main-X', item])
         expect(toXiaoha()).toBe(before)
     })
-    test('closed or accepted, the item lets go of its quick hold (two closed items kept it)', async () => {
+    test('answered, nothing waits for a session; the page still has the question; who goes on gets question, answer and the new words in one round', async () => {
+        const t = await app(), { item, askId } = await ask(t), pending = () => t.count(`line_queue WHERE destination_line_id = '${item}' AND status = 'pending'`)
+        const said = async () => { const r = await t.get(`/lines/${item}/messages`); return (r.items as { text: string }[]).map((m) => m.text.split('\n')[0]) }
+        const memory = () => t.count("outbox WHERE topic = 'memory.ingest'")
+        const question = await said()
+        expect(question).toHaveLength(1)
+        await t.s.deliver(xiaoha(t), { requestId: 'a1', answerTo: askId, text: '上周新增 120 个用户' })
+        expect(pending()).toBe(0)
+        expect(await said()).toEqual(question)
+        const before = memory()
+        await t.s.post({ kind: 'user' }, { requestId: 'more', to: [item], kind: 'message', text: '按渠道拆一下', workLineId: item })
+        expect(await said()).toEqual([...question, '按渠道拆一下'])
+        expect(memory()).toBe(before + 1) // the new words only
+        await t.s.tick(); await t.s.drain()
+        const sid = t.s.line(item)!.current_session_id!
+        await getLinesRuntime(t.v2.kernel).sessionOnline(sid); await t.s.drain()
+        const items = t.runner.lastRound(sid).items
+        expect(items.map((i) => i.kind)).toEqual(['trigger', 'result', 'message'])
+        expect(items[0]!.text).toContain(question[0]!)
+        expect([items[1]!.text, items[2]!.text.split('\n')[0]]).toEqual(['上周新增 120 个用户', '按渠道拆一下'])
+        // Once only.
+        await t.s.post({ kind: 'user' }, { requestId: 'more2', to: [item], kind: 'message', text: '再细一点', workLineId: item })
+        expect(pending()).toBe(1)
+    })
+    test('answered, closed, opened again: the employee still hears the question and the answer', async () => {
+        const t = await app(), { item, askId } = await ask(t)
+        await t.s.deliver(xiaoha(t), { requestId: 'a1', answerTo: askId, text: '上周新增 120 个用户' })
+        for (const action of ['close', 'reopen'] as const) await t.s.update({ kind: 'user' }, { requestId: action, lineId: item, action })
+        await t.s.post({ kind: 'user' }, { requestId: 'more', to: [item], kind: 'message', text: '按渠道拆一下', workLineId: item })
+        expect(t.db.query("SELECT kind FROM line_queue WHERE destination_line_id = ? AND status = 'pending' ORDER BY created_at, rowid").all(item)).toEqual([{ kind: 'trigger' }, { kind: 'result' }, { kind: 'message' }])
+    })
+    test('answered, then given to an employee: that one gets both too', async () => {
+        const t = await app(), { item, askId } = await ask(t)
+        await t.s.deliver(xiaoha(t), { requestId: 'a1', answerTo: askId, text: '上周新增 120 个用户' })
+        await t.s.assignItem({ kind: 'user' }, { requestId: 'give', lineId: item, employeeId: 'W', mainLineId: 'line-main-W' })
+        expect(t.db.query("SELECT kind FROM line_queue WHERE destination_line_id = ? AND status = 'pending' ORDER BY created_at, rowid").all(item)).toEqual([{ kind: 'trigger' }, { kind: 'result' }])
+    })
+    test('closed or accepted, the item lets go of its quick hold', async () => {
         const t = await app(), quick = (id: string) => t.count(`line_pause_holds WHERE line_id = '${id}' AND reason = 'quick' AND released_at IS NULL`)
         const a = await ask(t)
         await t.s.update({ kind: 'user' }, { requestId: 'c', lineId: a.item, action: 'close', force: true })

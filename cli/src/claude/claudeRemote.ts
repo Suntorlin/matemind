@@ -149,6 +149,10 @@ export async function claudeRemote(opts: {
         fallbackModel: initialMode.fallbackModel,
         customSystemPrompt,
         appendSystemPrompt,
+        // Claude Code keeps the system prompt a conversation began with, and sends that one after every resume. So a rule the user
+        // added later never reached the conversations of an employee. With the identity from the hub, the one of this launch counts.
+        // Without it (a launch the hub gave none) the kept one stays: better the old identity than none.
+        systemPromptSnapshot: !pureContextMode && initialMode.appendSystemPrompt ? 'off' : undefined,
         allowedTools: initialMode.allowedTools ? initialMode.allowedTools.concat(opts.allowedTools) : opts.allowedTools,
         disallowedTools: initialMode.disallowedTools,
         canCallTool: (toolName: string, input: unknown, options: { signal: AbortSignal }) => opts.canCallTool(toolName, input, mode, options),
@@ -203,6 +207,31 @@ export async function claudeRemote(opts: {
         ? null
         : opts.nextMessage(userWait.signal);
     nextUserMessage?.catch(() => {});
+    // Promise.race would hang one more reaction on the pending user wait for every message Claude sends, and each
+    // reaction holds its message until the user speaks (hours, for a session with background work). So the user
+    // wait gets exactly one reaction, which wakes whoever is waiting now.
+    let watched: typeof nextUserMessage = null;
+    let userSettled = false;
+    let wake: (() => void) | null = null;
+    const firstOf = async (sdk: Promise<IteratorResult<SDKMessage>>, user: NonNullable<typeof nextUserMessage>) => {
+        if (watched !== user) {
+            watched = user;
+            userSettled = false;
+            const settled = () => { if (watched === user) { userSettled = true; wake?.(); } };
+            user.then(settled, settled);
+        }
+        let sdkSettled = false;
+        await new Promise<void>((resolve) => {
+            wake = resolve;
+            const settled = () => { sdkSettled = true; resolve(); };
+            sdk.then(settled, settled);
+            if (userSettled) resolve();
+        });
+        wake = null;
+        return sdkSettled
+            ? { source: 'sdk' as const, result: await sdk }
+            : { source: 'user' as const, next: await user };
+    };
     // Set when the user queue asks us to stop (mode change / shutdown) while
     // Claude is mid-turn: finish the running turn first, then exit.
     let exitAfterTurn = false;
@@ -215,10 +244,7 @@ export async function claudeRemote(opts: {
                 nextSdkMessage.catch(() => {});
             }
             const event = nextUserMessage
-                ? await Promise.race([
-                    nextSdkMessage.then((result) => ({ source: 'sdk' as const, result })),
-                    nextUserMessage.then((next) => ({ source: 'user' as const, next })),
-                ])
+                ? await firstOf(nextSdkMessage, nextUserMessage)
                 : { source: 'sdk' as const, result: await nextSdkMessage };
 
             // Push next message

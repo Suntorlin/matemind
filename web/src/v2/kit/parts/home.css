@@ -29,6 +29,7 @@ textarea.m-inline { display: block; padding-block: 12px; margin-block: -12px; re
 .m-now:has(.m-now__f) { flex-wrap: wrap; } .m-now__more { display: flex; flex: none; margin-inline: -8px; } .m-now__more .m-iconbtn svg { width: 16px; height: 16px; color: var(--fg-secondary); }
 .m-ago { min-width: 52px; text-align: end; font-variant-numeric: tabular-nums; }
 .m-chip { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: var(--radius-full); corner-shape: round; background: var(--bg-fill); color: var(--fg-primary); font-size: 13px; font-weight: 500; }
+.m-chip--mark { height: 22px; padding: 0 8px; font-size: 12px; }
 a.m-row:hover .m-chip { background: var(--bg-fill-hover); }
 
 .m-plan { min-height: 0; overflow: auto; overscroll-behavior: contain; }
@@ -82,14 +83,14 @@ ul.m-heard__m { padding-inline-start: 52px; list-style: disc; } .m-heard__m li::
   .m-app .m-page:has(> .m-prompt) { padding-bottom: 88px; }
   body:has(.m-prompt) .m-toast { bottom: calc(120px + env(safe-area-inset-bottom)); }
   /* The open box can be tall: the toast goes to the top then, so it never covers the words. */
-  body:has(.m-prompt[data-open]):not(:has(.m-over)) .m-toast { top: calc(12px + env(safe-area-inset-top)); bottom: auto; }
+  body:has(.m-prompt[data-open]):not(:has(.m-over)) .m-toast { top: calc(12px + var(--safe-top) / var(--app-font-scale, 1)); bottom: auto; }
   body:has(.m-over) .m-toast { bottom: calc(72px + env(safe-area-inset-bottom)); }
   /* The night shares the first line with 问小哈, so the title under it needs no free place for the icon. */
   .m-askentry + .m-page .m-cols > aside > .m-brief { margin-inline-end: 40px; padding-inline: 12px; } .m-main:has(.m-cols > aside > .m-brief) > .m-askentry { top: 18px; }
   .m-askentry + .m-page .m-cols:has(> aside > .m-brief) .m-barhead::after { content: none; }
   /* Options that do not fit side by side take another line; no label is cut. */
   .m-now { flex-wrap: wrap; gap: 8px 12px; } .m-now .m-opts { order: 1; flex: 1 0 100%; flex-wrap: wrap; } .m-now .m-opt { flex: 1 0 auto; min-width: 0; max-width: 100%; }
-  .m-row--tall .m-chip { display: none; } .m-ago { min-width: 36px; } .m-row__end:has(.m-ago) { gap: 8px; }
+  .m-row--tall .m-chip:not(.m-chip--mark) { display: none; } .m-ago { min-width: 36px; } .m-row__end:has(.m-ago) { gap: 8px; }
   .m-plan__c { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .m-said { padding-top: 0; }
   .m-over:has(.m-plan) .m-over__bar { grid-template-columns: auto minmax(0, 1fr) auto; } .m-plan__h { padding-inline-start: 12px; } .m-plan__h .m-title { font-size: 15px; line-height: 20px; }

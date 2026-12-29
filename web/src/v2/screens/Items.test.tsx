@@ -17,13 +17,24 @@ const withItems = (items: Item[], more: Partial<DataSource> = {}): DataSource =>
 describe('ItemsPage', () => {
     it('groups by what each thing needs, leaves out empty groups and keeps 做完的 closed', async () => {
         renderPage(<ItemsPage />)
-        expect(await screen.findByRole('region', { name: '要你的' })).toBeTruthy()
+        expect(await screen.findByRole('region', { name: '要你定的' })).toBeTruthy()
+        expect(within(screen.getByRole('region', { name: '卡住了的' })).getByRole('button', { name: '放开它' })).toBeTruthy()
+        expect(screen.getByRole('region', { name: '交给你看的' })).toBeTruthy()
         expect(screen.getByRole('region', { name: '在做的' })).toBeTruthy()
         expect(screen.queryByRole('region', { name: '暂停的' })).toBeNull()
         const done = screen.getByRole('region', { name: '做完的' })
         expect(within(done).queryByRole('list')).toBeNull()
         fireEvent.click(within(done).getByText('列出来 ›'))
         expect(within(done).getByRole('list')).toBeTruthy()
+    })
+
+    it('不用你看的 is a shut group of its own: still open, and not under 做完的', async () => {
+        renderPage(<ItemsPage />, withItems([{ ...many(1)[0]!, id: 's', title: '看过那件', side: 'seen', state: 'done' }]))
+        const shelf = await screen.findByRole('region', { name: '不用你看的' })
+        expect(within(shelf).queryByRole('list')).toBeNull()
+        fireEvent.click(within(shelf).getByText('列出来 ›'))
+        expect(within(shelf).getByText('看过那件')).toBeTruthy()
+        expect(screen.queryByRole('region', { name: '做完的' })).toBeNull()
     })
 
     it('a row opens the item itself', async () => {
@@ -175,6 +186,8 @@ describe('the list on its own page (a window below 1280)', () => {
         fireEvent.scroll(page())
         fireEvent.click(screen.getByText('第 33 件记下的事'))
         await waitFor(() => expect(router.state.location.pathname).toBe('/items/n33'))
+        // The page of the item has taken the place of the list.
+        await waitFor(() => expect(screen.queryByRole('list', { name: '先记下的' })).toBeNull())
         router.history.back()
         await screen.findByRole('list', { name: '先记下的' })
         expect(rows('先记下的')).toHaveLength(40)
@@ -233,7 +246,7 @@ describe('the list on its own page (a window below 1280)', () => {
 
     it('↓ and ↑ walk the rows, over the groups', async () => {
         renderPage(<ItemsPage />)
-        await screen.findByRole('region', { name: '要你的' })
+        await screen.findByRole('region', { name: '要你定的' })
         const all = [...document.querySelectorAll<HTMLElement>('.m-rows a, .m-rows .m-bunch__b')]
         all[0]!.focus()
         for (let n = 0; n < 3; n++) fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
@@ -356,12 +369,12 @@ describe('words that say what is wrong', () => {
 describe('一件事 in several hands: one row', () => {
     const g = { id: 'g', title: '官网改版', lineIds: ['a', 'b'], summaryLineId: null as string | null, createdAt: 1, closedAt: null }
     const it_ = (id: string, more: Partial<Item>): Item => ({ id, title: id, status: '在做', employeeId: 'ds', state: 'busy', side: 'team', updatedAt: 1, group: null, ...more })
-    const two = (more: Partial<Item>[] = [], group = g) => [it_('a', { title: '首页重排', status: '交了，等你看', side: 'you', state: 'wait', handedIn: true, group, ...more[0] }), it_('b', { title: '写文案', employeeId: 'mk', group, ...more[1] })]
+    const two = (more: Partial<Item>[] = [], group = g) => [it_('a', { title: '首页重排', status: '交了，等你看', side: 'given', state: 'wait', handedIn: true, group, ...more[0] }), it_('b', { title: '写文案', employeeId: 'mk', group, ...more[1] })]
     const head = () => screen.findByRole('button', { name: /官网改版/, expanded: false })
 
     it('stands where the one that needs the user stands, with how many are in; a click goes to that one, the button at its end opens it, the summary first', async () => {
         renderPage(<ItemsPage />, withItems([...two([], { ...g, summaryLineId: 's' }), it_('s', { title: '官网改版：汇总', employeeId: 'zg', group: { ...g, summaryLineId: 's' } }), it_('x', { title: '别的' })]))
-        const shelf = await screen.findByRole('region', { name: '要你的' }), row = await within(shelf).findByRole('link', { name: /官网改版/ })
+        const shelf = await screen.findByRole('region', { name: '交给你看的' }), row = await within(shelf).findByRole('link', { name: /官网改版/ })
         expect(screen.queryByText('写文案')).toBeNull()
         expect(within(screen.getByRole('region', { name: '在做的' })).getAllByRole('listitem')).toHaveLength(1)
         expect(within(row).getByRole('img', { name: '做完或交了 1/2' })).toBeTruthy()
@@ -377,9 +390,9 @@ describe('一件事 in several hands: one row', () => {
         const href = async (...x: Parameters<typeof two>) => { cleanup(); renderPage(<ItemsPage />, withItems([...two(...x), it_('s', { title: '汇总', employeeId: 'zg', group: x[1] ?? null })])); return (await screen.findByRole('link', { name: /官网改版/ })).getAttribute('href') }
         const sum = { ...g, summaryLineId: 's' }
         expect(await href()).toBe('/items/a')
-        expect(await href([{}, { side: 'you', state: 'wait' }], sum)).toBe('/items/b')
+        expect(await href([{}, { side: 'ask', state: 'wait' }], sum)).toBe('/items/b')
         expect(await href([{}, { state: 'stuck' }], sum)).toBe('/items/b')
-        expect(await href([{}, { side: 'you', state: 'wait', handedIn: true }], sum)).toBe('/items/s')
+        expect(await href([{}, { side: 'given', state: 'wait', handedIn: true }], sum)).toBe('/items/s')
     })
 
     it('all over: with 做完的. One whose others are gone is a row of its own', async () => {
@@ -452,7 +465,7 @@ describe('一件事 in several hands: one row', () => {
         fireEvent.click(screen.getByRole('button', { name: '看里面几份：官网改版' }))
         fireEvent.click(tick('写文案'))
         expect(tick(/^官网改版/).getAttribute('aria-checked')).toBe('mixed')
-        fireEvent.click(within(screen.getByRole('region', { name: '要你的' })).getByText('全选'))
+        fireEvent.click(within(screen.getByRole('region', { name: '交给你看的' })).getByText('全选'))
         expect(tick('写文案').getAttribute('aria-checked')).toBe('true')
         fireEvent.click(screen.getByRole('button', { name: '合成一件事' }))
         expect(await screen.findByText('它们已经是一件事了：「官网改版」')).toBeTruthy()

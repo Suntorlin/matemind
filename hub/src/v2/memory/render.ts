@@ -12,7 +12,7 @@ const MATURITY_TITLE: Array<[string, string]> = [['principle', '原则'], ['expe
  * Body: the resident block of @employee:<id> by maturity, then the domains this employee works in.
  */
 export function renderEmployeeMemory(service: MemoryService, employee: { id: string; name: string }, now = Date.now()): string {
-    const { store } = service
+    const { store } = service, settings = service.settings()
     const layers = listLayers(store.db)
     const employeeLayer = layers.find((layer) => layer.key === 'employee')
     const atEmployee = store.listMatching({ line: null, statuses: ['active'] })
@@ -31,7 +31,7 @@ export function renderEmployeeMemory(service: MemoryService, employee: { id: str
         const group = resident.filter((entry) => entry.maturity === maturity)
         if (group.length === 0) continue
         lines.push('', `## ${title}`)
-        for (const entry of group) lines.push(`- ${entry.pinned ? '📌 ' : ''}${entry.text} <!-- m:${entry.id} -->`)
+        for (const entry of group) lines.push(`- ${entry.pinned ? '📌 ' : ''}${service.readable(entry, settings)} <!-- m:${entry.id} -->`)
     }
     const domains = new Map<string, number>()
     for (const entry of atEmployee) {

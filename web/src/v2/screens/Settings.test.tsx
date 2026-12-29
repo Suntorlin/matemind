@@ -23,13 +23,13 @@ describe('设置', () => {
     it('the groups are links to their own address; without one the first is open', async () => {
         open()
         const nav = await screen.findByRole('navigation', { name: '设置分组' })
-        expect(within(nav).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['general', 'accounts', 'machines', 'work', 'data', 'about'].map((g) => `/me/settings?g=${g}`))
+        expect(within(nav).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['general', 'accounts', 'machines', 'work', 'data', 'backup', 'about'].map((g) => `/me/settings?g=${g}`))
         expect(within(nav).getByRole('link', { name: '通用' }).getAttribute('aria-current')).toBe('page')
     })
     it('on a phone the groups are a page, and a group is a page with a way back to them', async () => {
         vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('760px'), addEventListener() {}, removeEventListener() {} }))
         open()
-        expect(within(await screen.findByRole('list', { name: '设置分组' })).getAllByRole('link')).toHaveLength(6)
+        expect(within(await screen.findByRole('list', { name: '设置分组' })).getAllByRole('link')).toHaveLength(7)
         cleanup()
         open('about')
         await screen.findByRole('heading', { level: 1, name: '关于' })
@@ -213,7 +213,7 @@ describe('用量和报告', () => {
     const part = (provider: string, available: boolean) => ({ provider, available, roots: [], filesScanned: 3, parseErrors: 0, eventCount: 1, last30DaysEventCount: 1, allTime: totals(35_680_963_678), last30Days: totals(20_000), estimatedCost: { last30DaysUsd: 12.4, allTimeUsd: 1234 } })
     it('big numbers in words; a tool that was never used is left out; the address goes back to the old one', async () => {
         const updateReportDomainSettings = vi.fn(async (_p: object) => ({ settings: { value: 'https://b.example', source: 'default', envOverride: false } }))
-        open('data', { getUsageOverview: async () => ({ success: true, overview: { generatedAt: 1, windowDays: 30, claude: part('claude', true), codex: part('codex', false) } }), getReportDomainSettings: async () => ({ settings: { value: 'https://a.example', source: 'file', envOverride: false } }), updateReportDomainSettings })
+        open('data', { getCleanup: () => new Promise(() => {}), getUsageOverview: async () => ({ success: true, overview: { generatedAt: 1, windowDays: 30, claude: part('claude', true), codex: part('codex', false) } }), getReportDomainSettings: async () => ({ settings: { value: 'https://a.example', source: 'file', envOverride: false } }), updateReportDomainSettings })
         const table = await screen.findByRole('table', { name: '用量' })
         expect(within(table).getAllByRole('cell').map((c) => c.textContent)).toEqual(['$12', '2 万', '$1,234', '356.8 亿'])
         const address = await screen.findByLabelText('分享报告的网址开头')

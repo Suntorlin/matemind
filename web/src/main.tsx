@@ -12,11 +12,13 @@ import { getTelegramWebApp, isTelegramEnvironment, loadTelegramSdk } from './hoo
 import { queryClient } from './lib/query-client'
 import { watchTyping, whenNothingIsLost } from './lib/app-update'
 import { installRecovery } from './lib/recover'
+import { watchGateLogin } from './lib/gate-login'
 import { createAppRouter } from './router'
 import { I18nProvider } from './lib/i18n-context'
 import { installIOSViewportFit } from './lib/ios-viewport'
 import { hydratePersistedQueries, installQueryPersistence } from './lib/query-cache-persist'
 import { oldSession } from './v2/oldAddresses'
+import { restOfPages } from './v2/pages'
 
 function isSafariEngine(): boolean {
     const ua = window.navigator.userAgent
@@ -120,7 +122,7 @@ function keepAppNew() {
     })
     navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL }).then((registration) => {
         void registration.update()
-        setInterval(() => void registration.update().catch(() => undefined), 5 * 60_000)
+        setInterval(() => { if (document.visibilityState !== 'hidden') void registration.update().catch(() => undefined) }, 5 * 60_000)
     }).catch((error) => console.error('SW registration error:', error))
 }
 
@@ -155,12 +157,15 @@ async function bootstrap() {
     }
     watchTyping()
     installRecovery(queryClient)
+    watchGateLogin(queryClient)
 
     const history = isTelegram
         ? createMemoryHistory({ initialEntries: [getInitialPath()] })
         : undefined
     const router = createAppRouter(history)
 
+    // After the first page has what it needs.
+    if (!companionOnly) setTimeout(() => void restOfPages(), 6_000)
     ReactDOM.createRoot(document.getElementById('root')!).render(
         <React.StrictMode>
             <I18nProvider>

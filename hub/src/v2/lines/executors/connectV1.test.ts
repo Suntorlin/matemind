@@ -3,7 +3,8 @@ import { Database } from 'bun:sqlite'
 import { bootV2 } from '../../boot'
 import { VirtualClock } from '../../kernel/clock'
 import { getLinesRuntime, linesModule } from '../module'
-import { connectLinesToV1, type V1SyncEngineLike } from './connectV1'
+import { connectLinesToV1, toolCallData, type V1SyncEngineLike } from './connectV1'
+import { EVENT_DATA_MAX_BYTES } from '@matemind/protocol/v2'
 
 describe('connectLinesToV1', () => {
     test('a group @ reaches the mentioned line as a chat round; a line writing to the group shows on the timeline', async () => {
@@ -54,11 +55,28 @@ describe('connectLinesToV1', () => {
         facts!.toolCall('sess-e', 'Bash', 'git push', 'm9:0')
         facts!.toolCall('sess-e', 'Bash', 'git push', 'm9:0')
         facts!.approvalWait('sess-e', 'req1', 'Bash')
-        facts!.accountState('sess-e', 'acc1', 'quota', 'm10')
+        facts!.accountState('sess-e', 'acc1', 'quota', 'm10', 1800000000000)
         facts!.machineState('mac', false, 1)
+        // A long Chinese command: written, cut to what an event holds.
+        const long = `git commit -m "${'给菜单加上过敏提示，'.repeat(40)}"`
+        facts!.toolCall('sess-e', 'Bash', long, 'm11:0')
+        const kept = JSON.parse(db.query<{ data: string }, []>(`SELECT data FROM line_events WHERE dedupe_key = 'tool_call:m11:0'`).get()!.data) as { command: string }
+        expect(kept.command.length).toBeGreaterThan(100)
+        expect(long.startsWith(kept.command)).toBe(true)
+        db.query(`DELETE FROM line_events WHERE dedupe_key = 'tool_call:m11:0'`).run()
         const types = db.query<{ type: string; line_id: string | null }, []>(`SELECT type, line_id FROM line_events WHERE type IN ('tool_call','approval_wait','account_state','machine_state') ORDER BY id`).all()
         expect(types.map((t) => t.type)).toEqual(['tool_call', 'approval_wait', 'account_state', 'machine_state'])
+        expect(JSON.parse(db.query<{ data: string }, []>(`SELECT data FROM line_events WHERE type = 'account_state'`).get()!.data)).toEqual({ accountId: 'acc1', state: 'quota', resetsAt: 1800000000000 })
         expect(types[0]!.line_id).toBe(rt.scheduler.store.lineBySession('sess-e')!.id)
+
+        // Words for a session that ended (notes on a report): they go to its line, which goes on with its conversation.
+        expect(await sink!.tellLine!('sess-e', 'two notes')).toBe(true)
+        expect(db.query<{ text: string; destination_line_id: string }, []>(`SELECT text, destination_line_id FROM line_queue ORDER BY created_at DESC, rowid DESC LIMIT 1`).get()).toEqual({ text: 'two notes', destination_line_id: types[0]!.line_id! })
+        expect(await sink!.tellLine!('sess-nobody', 'x')).toBe(false)
+        // Only a session its line has left is one nobody may start beside it.
+        expect([sink!.leftByLine!('sess-e'), sink!.leftByLine!('sess-nobody')]).toEqual([false, false])
+        db.query(`INSERT INTO line_bindings (id, line_id, session_id, version, reason, bound_at, unbound_at) VALUES ('b0', ?, 'sess-old', 0, 'open', 1, 2)`).run(types[0]!.line_id!)
+        expect(sink!.leftByLine!('sess-old')).toBe(true)
 
         // Eve answers in the group.
         const actor = rt.scheduler.actorForSession('sess-e')!
@@ -67,6 +85,39 @@ describe('connectLinesToV1', () => {
         // A group Eve is in but was never mentioned in: she can still write there.
         await rt.usages.chatSay(actor, { requestId: 'r2', groupId: 'g2', text: 'hello g2' })
         await expect(rt.usages.chatSay(actor, { requestId: 'r3', groupId: 'g3', text: 'no' })).rejects.toMatchObject({ code: 'forbidden' })
+    })
+})
+
+describe('toolCallData', () => {
+    const SID = '11111111-2222-4333-8444-555555555555'
+    const bytes = (v: unknown) => Buffer.byteLength(JSON.stringify(v))
+
+    test('a short command stays as it is; a long one keeps 200 characters', () => {
+        expect(toolCallData(SID, 'Bash', 'git push origin main')).toEqual({ sessionId: SID, tool: 'Bash', command: 'git push origin main' })
+        expect(toolCallData(SID, 'Bash', 'x'.repeat(5000)).command).toBe('x'.repeat(200))
+        expect(toolCallData(SID, 'Bash', '').command).toBe('')
+    })
+
+    test.each([
+        ['Chinese', '给菜单加上过敏提示，'],
+        ['emoji', '🚀👩‍💻'],
+        ['quotes and backslashes', '"\\"'],
+        ['line breaks and control characters', '\n\t\u0001'],
+        ['a mix', 'echo "修复🚀"\n'],
+    ])('%s: the whole JSON fits, the room is used, no character is cut in half', (_name, piece) => {
+        const command = piece.repeat(500)
+        for (const tool of ['Bash', 'mcp__matemind__line_deliver', '工具'.repeat(300)]) {
+            const data = toolCallData(SID, tool, command)
+            expect(bytes(data)).toBeLessThanOrEqual(EVENT_DATA_MAX_BYTES)
+            expect(command.startsWith(data.command)).toBe(true)
+            // Half a surrogate pair does not survive UTF-8.
+            for (const kept of [data.command, data.tool]) expect(Buffer.from(kept).toString()).toBe(kept)
+            expect(data.command.length >= 195 || bytes(data) > EVENT_DATA_MAX_BYTES - 12).toBe(true)
+        }
+    })
+
+    test('an emoji on the 200th character is left out, not halved', () => {
+        expect(toolCallData(SID, 'Bash', 'x'.repeat(199) + '🚀').command).toBe('x'.repeat(199))
     })
 })
 
@@ -99,11 +150,15 @@ describe('connectLinesToV1 gives sessions their lines', () => {
         }
         connectLinesToV1(v2.kernel, engine, { adoptDelayMs: 5 })
         const rt = getLinesRuntime(v2.kernel)
-        for (const sid of ['main1', 'plain1', 'worker1']) sink!.sessionAlive(sid, false)
+        // It handed its item over a moment ago and says its last words.
+        owners.leaving1 = { ...owners.plain1! }
+        v2.kernel.outbox.enqueue('lines.archive', { topic: 'lines.archive', agent: 'claude', sessionId: 'leaving1' }, { delayMs: 30_000 })
+        for (const sid of ['main1', 'plain1', 'worker1', 'leaving1']) sink!.sessionAlive(sid, false)
         await new Promise((r) => setTimeout(r, 30))
         expect(rt.scheduler.store.lineBySession('main1')?.kind).toBe('main')
         expect(rt.scheduler.store.lineBySession('plain1')?.kind).toBe('session')
         expect(rt.scheduler.store.lineBySession('worker1')).toBeNull()
+        expect(rt.scheduler.store.lineBySession('leaving1')).toBeNull()
         expect(rt.usages.resolve({ kind: 'user' }, 'employee/E')).toBe(rt.scheduler.store.lineBySession('main1')!.id)
         // Keep-alives repeat: nothing new is opened.
         sink!.sessionAlive('main1', false)

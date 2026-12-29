@@ -27,9 +27,13 @@ export const SLEEP = {
     idleMs: 6 * 60 * MIN,
     /** The same for work that is handed in. */
     deliveredMs: 60 * MIN,
-    /** More sessions than this on one machine: from manyIdleMs on, longest idle first. */
+    /**
+     * More sessions than this on one machine: from manyIdleMs on, longest idle first. An hour, as long as the prompt cache holds: one
+     * woken sooner may write its whole conversation to the cache again. Work that is
+     * handed in sleeps after deliveredMs anyway, so this is for the work that is still open.
+     */
     maxAwake: 15,
-    manyIdleMs: 30 * MIN,
+    manyIdleMs: 60 * MIN,
     /** Short of memory above highPct: from this long on, longest idle first, down to lowPct. */
     pressureIdleMs: 10 * MIN,
     highPct: 80,

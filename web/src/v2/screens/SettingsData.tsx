@@ -4,12 +4,13 @@ import type { ApiClient } from '@/api/client'
 import { hubSays } from '@/lib/claudeAccounts'
 import type { UsageProviderOverview } from '@/types/api'
 import { Empty, Fail, Figures, InlineEdit, Load, Rows, Section, SetLine, TextButton, toast, useOptionalApi } from '../kit'
+import { Cleanup } from './SettingsCleanup'
 
 /** 用量和报告: what the work costs, and the address of a shared report. */
 export function DataSettings() {
     const api = useOptionalApi()
     if (!api) return <Empty title="登录后才能看用量" />
-    return <><Usage api={api} /><Domain api={api} /></>
+    return <><Usage api={api} /><Domain api={api} /><Cleanup api={api} /></>
 }
 
 const amount = (n: number) => (inEnglish() ? n.toLocaleString('en', { notation: 'compact', maximumFractionDigits: 1 }) : n >= 1e8 ? `${Number((n / 1e8).toFixed(1)).toLocaleString()} 亿` : n >= 1e4 ? `${Math.round(n / 1e4).toLocaleString()} 万` : n.toLocaleString())

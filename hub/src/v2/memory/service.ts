@@ -1,15 +1,24 @@
 import type { Database } from 'bun:sqlite'
 
-import type { CoordinateSet, EmbeddingPort, FacetTags, JudgePort, MemoryHit, MemorySearchInput, MemoryStatus, MemoryWriteOutcome } from '@matemind/protocol/v2'
+import type { CoordinateSet, EmbeddingPort, FacetTags, JudgePort, JudgeQuestion, MemoryHit, MemorySearchInput, MemoryStatus, MemoryWriteOutcome } from '@matemind/protocol/v2'
 
+import type { Reach } from './quoted'
+import { listDomains } from './tree'
+import { answerText, readAnswer, worthKeeping, type Answer } from './answer'
 import { buildMemoryPack, type StatePackMemory } from './inject'
-import { mergeRules, type RulesFile } from './rules'
+import { mergeRules, sameRule, type RulesFile } from './rules'
 import { JUDGE } from './judge'
 import { usedDomainKeys } from './tree'
-import { conflictDecision, mergeTags, MemoryPipeline, type WriteRequest } from './pipeline'
+import { conflictDecision, CONFLICTS_KEY, conflictsDecision, conflictsSource, holdsWherever, mergeTags, MemoryPipeline, pairKey, usersOwn, type WriteRequest } from './pipeline'
+import { isOneSentence } from './extractor'
 import { SentenceSplitter, type ExtractorPort, type InboxPut, type MemoryInboxPort, type ReportPort } from './ports'
 import { listFacets, listLayers, normalizeCoordinates, type FacetRow } from './registry'
+import type { AtHand } from './projects'
+import { asRead, standingOf } from './permission'
+import { aboutOf, relatedTo } from './related'
+import { rulesNews, type RuleNews } from './news'
 import { publicEntry, searchMemories } from './search'
+import { hasProjects, hasRelated, isLean, leanStart, LOOK_UP, lookUpProjects, NO_CONFIG, type StartConfig } from './start'
 import { newId } from '../kernel/ids'
 import { addressKey, MemoryV2Store, type MemoryChange, type StoredEntry, type UndoOp } from './store'
 
@@ -22,10 +31,22 @@ export type MemoryServiceDeps = {
     extractor?: ExtractorPort
     inbox: MemoryInboxPort
     reports?: ReportPort | null
+    /** Read at every start. */
+    startConfig?: () => StartConfig
+    /** The projects of an employee (projects.ts). null: nobody knows. */
+    projects?: (employee: string, about?: string) => AtHand | null
+    /** The projects a text of the user is about, anybody's. */
+    projectsIn?: (text: string) => string[]
+    /** The same for a note that is written down: among all projects on the list, also one that has no memory yet, and no path counts as a name. */
+    projectsNamed?: (text: string, from: { employee: string; lineId: string | null }) => string[]
+    /** The name of a project as a person says it. */
+    projectName?: (key: string) => string
 }
 
 /** Experience with this much support or use is offered to the user as a principle. */
 export const PRINCIPLE_AT = 5
+/** Most memories the judge is asked about at one delivery. */
+const JUDGED = 30
 
 /** The memory context's one entry point for the line scheduler, the MCP tools and the memory page API. */
 export class MemoryService {
@@ -36,8 +57,16 @@ export class MemoryService {
     private judge: JudgePort
     private readonly model: boolean
     private embedder: EmbeddingPort | null
+    private readonly startConfig: () => StartConfig
+    private readonly projects: (employee: string, about?: string) => AtHand | null
+    private readonly projectsIn: (text: string) => string[]
+    private readonly projectName: (key: string) => string
 
     constructor(deps: MemoryServiceDeps) {
+        this.startConfig = deps.startConfig ?? (() => NO_CONFIG)
+        this.projects = deps.projects ?? (() => null)
+        this.projectsIn = deps.projectsIn ?? (() => [])
+        this.projectName = deps.projectName ?? ((key) => key)
         this.store = new MemoryV2Store(deps.db, deps.namespace, deps.now)
         this.judge = deps.judge
         this.model = deps.extractor?.model === true
@@ -46,7 +75,8 @@ export class MemoryService {
         this.reports = deps.reports ?? null
         this.pipeline = new MemoryPipeline({
             store: this.store, judge: deps.judge, embedder: this.embedder,
-            extractor: deps.extractor ?? new SentenceSplitter(), inbox: deps.inbox
+            extractor: deps.extractor ?? new SentenceSplitter(), inbox: deps.inbox,
+            projectIn: (text, from) => { const named = deps.projectsNamed?.(text, from) ?? []; return named.length === 1 ? named[0]! : null }
         })
     }
 
@@ -85,18 +115,46 @@ export class MemoryService {
     /**
      * A decision is raw material (decision_records). It becomes a memory only when the judge says it holds
      * from now on (lasting >= 0.6, asked by the pipeline for origin=decision); that memory gets a source
-     * edge to decision:<id>. A one-time choice stays a record only.
+     * edge to decision:<id>. A one-time choice stays a record only, and so does an answer that is neither an option nor
+     * a plain yes or no (answer.ts): null then, and no judge is asked. note: what the user wrote beside the option.
      */
-    async recordDecision(input: { question: string; options: string[]; choice: string; decidedBy: 'user' | 'employee' | 'rule'; coordinates: CoordinateSet; sourceRef?: string | null; actor?: string }): Promise<{ decisionId: string; outcome: MemoryWriteOutcome }> {
+    async recordDecision(input: { question: string; options: string[]; choice: string; note?: string | null; decidedBy: 'user' | 'employee' | 'rule'; coordinates: CoordinateSet; sourceRef?: string | null; actor?: string }): Promise<{ decisionId: string; outcome: MemoryWriteOutcome | null }> {
         const at = this.store.now()
         const decisionId = newId('dec', at)
         this.store.db.query('INSERT INTO decision_records (id, namespace, question, options, choice, decided_by, coordinates, source_ref, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
             .run(decisionId, this.store.namespace, input.question, JSON.stringify(input.options), input.choice, input.decidedBy, JSON.stringify(input.coordinates), input.sourceRef ?? null, at)
-        const outcome = await this.pipeline.writeOne({
-            text: `${input.question.trim()} —— 选了：${input.choice.trim()}`, origin: 'decision', coordinates: input.coordinates,
-            sourceRefs: [`decision:${decisionId}`, ...(input.sourceRef ? [input.sourceRef] : [])], actor: input.actor ?? input.decidedBy
+        const outcome = await this.writeAnswer(readAnswer(input), {
+            coordinates: input.coordinates, sourceRefs: [`decision:${decisionId}`, ...(input.sourceRef ? [input.sourceRef] : [])], actor: input.actor ?? input.decidedBy
         })
         return { decisionId, outcome }
+    }
+
+    /** What the user answered, as a memory: what they picked or agreed to, or their own words when these hold from now on. Null: nothing to keep. */
+    /** The projects on the list. What only some memory has where the project should stand (「主管」) is none. */
+    projectList(): { key: string; label: string; aliases: string[] }[] {
+        const listed = new Set((this.store.db.query('SELECT name FROM domains WHERE namespace = ?').all(this.store.namespace) as { name: string }[]).map((row) => row.name))
+        return listDomains(this).filter(({ key }) => listed.has(key))
+    }
+
+    /** The one project a note is about: the one it names, else the only one at hand for this employee and this thing (about). None, or several: null. */
+    projectOf(coordinates: CoordinateSet, about: string, name: string | null): string | null {
+        const all = this.projectList(), low = (text: string) => text.toLowerCase()
+        if (name) return all.find((one) => [one.key, one.label, ...one.aliases].some((word) => low(word) === low(name)))?.key ?? null
+        const here = (coordinates.domain ? [coordinates.domain] : coordinates.employee ? this.projects(coordinates.employee, about)?.carry ?? [] : []).filter((key) => all.some((one) => one.key === key))
+        return here.length === 1 ? here[0]! : null
+    }
+
+    /** What an employee noted with the user's words under it, found among his messages (quoted.ts): kept as it is written, and it holds at once. */
+    async writeQuoted(request: Pick<WriteRequest, 'text' | 'coordinates' | 'sourceRefs' | 'actor'>, reach: Reach): Promise<MemoryWriteOutcome> {
+        const outcome = await this.pipeline.writeOne({ ...request, origin: 'user_said', quoted: true })
+        // Not carried to the others yet. On record, so it can be.
+        if (reach === 'all' && 'id' in outcome) this.store.change(outcome.id, 'kept_own', request.actor, { text: request.text, why: 'meant for everybody', would: 'all' })
+        return outcome
+    }
+
+    async writeAnswer(answer: Answer, request: Pick<WriteRequest, 'coordinates' | 'sourceRefs' | 'actor'>): Promise<MemoryWriteOutcome | null> {
+        if (!worthKeeping(answer)) return null
+        return this.pipeline.writeOne({ ...request, text: answerText(answer), origin: 'decision', answer })
     }
 
     /** A user-made, undirected link between two memories: one edge, from the smaller id. */
@@ -125,16 +183,107 @@ export class MemoryService {
     }
 
     /** For the line scheduler: the memory part of the state pack. */
-    statePack(input: { lineId: string | null; coordinates: CoordinateSet; query?: string | null; budget?: number; maxChars?: number; preview?: boolean; rulesOnly?: boolean; relatedLimit?: number }): Promise<StatePackMemory> {
-        return buildMemoryPack({ store: this.store, embedder: this.embedder }, input)
+    statePack(input: { lineId: string | null; coordinates: CoordinateSet; query?: string | null; budget?: number; maxChars?: number; preview?: boolean; rulesOnly?: boolean; relatedLimit?: number; inFile?: (head: string) => boolean; about?: string }): Promise<StatePackMemory> {
+        return buildMemoryPack({ store: this.store, embedder: this.embedder }, input.rulesOnly ? { config: this.startConfig(), projects: input.coordinates.employee ? this.projects(input.coordinates.employee, input.about)?.carry ?? null : null, ...input } : input)
     }
 
     /** What a session of this line starts with: its standing rules, each said once, and how many memories it can look up. */
-    async startRules(input: { lineId: string | null; coordinates: CoordinateSet; preview?: boolean }, file: RulesFile | null): Promise<{ markdown: string; count: number; more: number }> {
-        const pack = await this.statePack({ ...input, rulesOnly: true, relatedLimit: 0 })
-        const carried = this.store.getMany(pack.blocks.flatMap((block) => block.entries.map((entry) => entry.id)))
-        const known = this.store.listMatching({ line: input.coordinates, statuses: ['active', 'archived'] })
-        return { ...mergeRules(file, carried, known), more: pack.more }
+    async startRules(input: { lineId: string | null; coordinates: CoordinateSet; preview?: boolean; /** What the thing is about (aboutOf): a project it names has its rules here too. */ about?: string }, file: RulesFile | null): Promise<{ markdown: string; count: number; more: number; leftOut: number; fromFile: string[]; rest: StoredEntry[] }> {
+        const ruled = (file?.text ?? '').split('\n').map((line) => line.replace(/^\s*[-*]\s+/, ''))
+        const pack = await this.statePack({ ...input, rulesOnly: true, relatedLimit: 0, inFile: (head) => ruled.some((rule) => sameRule(rule, head)) })
+        const config = this.startConfig(), { employee } = input.coordinates
+        const carried = this.store.getMany(pack.blocks.flatMap((block) => block.entries.map((entry) => entry.id))).map((entry) => this.noted(entry, config))
+        // One that waits for the user's word must not take the place of a rule in the file either.
+        const known = this.store.listMatching({ line: input.coordinates, statuses: ['active', 'archived'] }).filter((entry) => entry.status !== 'active' || !this.isHint(entry, config))
+        const { markdown, count, fromFile, rest: carriedAlone } = mergeRules(file, carried, known)
+        const rest = employee && !input.coordinates.domain && hasProjects(config, employee) ? this.projects(employee, input.about)?.rest ?? [] : []
+        const note = isLean(config, employee) ? [rest.length ? lookUpProjects(rest.map(this.projectName)) : '', pack.more ? LOOK_UP : ''].filter(Boolean).join('\n') : pack.leftOut ? `另有 ${pack.leftOut} 条没带上，用 memory_search 搜。` : ''
+        return { markdown: note ? `${markdown}\n\n${note}` : markdown, count, more: pack.more, leftOut: pack.leftOut, fromFile, rest: carriedAlone }
+    }
+
+    /** What a session that has `had`, since `since`, must hear before the night (news.ts). Books no use. */
+    async startNews(input: { lineId: string | null; coordinates: CoordinateSet; about?: string; had: string; since: number }, file: RulesFile | null): Promise<RuleNews> {
+        const { fromFile, rest } = await this.startRules({ lineId: input.lineId, coordinates: input.coordinates, about: input.about, preview: true }, file)
+        const config = this.startConfig()
+        return rulesNews({
+            store: this.store, fromFile, carried: rest, file, had: input.had, since: input.since,
+            known: this.store.listMatching({ line: input.coordinates, statuses: ['active', 'archived', 'superseded'] }),
+            withheld: (entry) => config.hold.has(entry.id) || this.isHint(entry, config)
+        })
+    }
+
+    /** With the words of the user it rests on, and a remark on it, if there are any. */
+    private noted(entry: StoredEntry, config: StartConfig): StoredEntry {
+        const note = config.notes.get(entry.id), text = asRead(entry.text, standingOf(this.store, entry, config))
+        return note || text !== entry.text ? { ...entry, text: note ? `${text}（${note}）` : text } : entry
+    }
+
+    /** start-memory.json as it is now. Read it once for many notes. */
+    settings(): StartConfig {
+        return this.startConfig()
+    }
+
+    /** Reads as a permission, and no word of the user is behind it (permission.ts). */
+    isHint(entry: Pick<StoredEntry, 'id' | 'text' | 'origin' | 'pinned' | 'coordinates'>, config: StartConfig): boolean {
+        return standingOf(this.store, entry, config) === 'hint'
+    }
+
+    /** The text as an employee reads it: marked as a hint, or with the words of the user behind it. */
+    readable(entry: Pick<StoredEntry, 'id' | 'text' | 'origin' | 'pinned' | 'coordinates'>, config: StartConfig): string {
+        return asRead(entry.text, standingOf(this.store, entry, config))
+    }
+
+    /** The rules of the user about these projects, each said once, as a lean start has them. */
+    projectRules(coordinates: CoordinateSet, projects: readonly string[]): StoredEntry[] {
+        const config = this.startConfig(), { employee } = coordinates
+        if (!projects.length || !employee) return []
+        const under = projects.flatMap((domain) => this.store.listMatching({ line: { ...coordinates, domain }, statuses: ['active'] }).filter((entry) => entry.coordinates.domain === domain && (entry.origin !== 'agent' || entry.pinned || config.also.has(entry.id))))
+        const kept = this.store.listMatching({ line: coordinates, statuses: ['active'] }).filter((entry) => { const only = config.only.get(entry.id); return !!only?.project && projects.includes(only.project) })
+        // A rule another one stands for: that one is in the rules file or among these. Asked of a project alone, the file counts as there.
+        return leanStart([...under, ...kept].filter((entry) => !this.isHint(entry, config)), config, employee, () => true, projects).sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)).map((entry) => this.noted(entry, config))
+    }
+
+    /** The rules of the projects a query names. */
+    rulesNamed(coordinates: CoordinateSet, query: string): StoredEntry[] {
+        return this.projectRules(coordinates, this.projectsIn(query))
+    }
+
+    /**
+     * The user turned to another project in the middle of a dialogue: its rules, for the round that carries those words, each once in a
+     * dialogue. The same round has the same ones, also when it is sent again. What the start of this session brought is there already;
+     * a session taken up again may still read its first rules, so what was booked since then does not count.
+     */
+    roundRules(line: { id: string; coordinates: CoordinateSet }, roundId: string, words: string): StoredEntry[] {
+        const { employee } = line.coordinates, { db } = this.store
+        if (!employee || line.coordinates.domain || !words.trim() || !hasProjects(this.startConfig(), employee)) return []
+        const rules = this.projectRules(line.coordinates, this.projectsIn(words))
+        if (!rules.length) return []
+        const at = db.query("SELECT memory_id FROM memory_recalls WHERE line_id = ? AND mode = 'hook' AND query = ?").all(line.id, `round:${roundId}`) as { memory_id: string }[]
+        if (at.length) return rules.filter((entry) => at.some((row) => row.memory_id === entry.id))
+        const bound = db.query('SELECT session_id, bound_at FROM line_bindings WHERE line_id = ? AND unbound_at IS NULL').get(line.id) as { session_id: string } | null
+        const first = bound ? (db.query('SELECT min(bound_at) AS at FROM line_bindings WHERE line_id = ? AND session_id = ?').get(line.id, bound.session_id) as { at: number }).at : 0
+        const before = bound ? (db.query('SELECT max(unbound_at) AS at FROM line_bindings WHERE line_id = ? AND session_id <> ?').get(line.id, bound.session_id) as { at: number | null }).at ?? 0 : 0
+        const had = new Set((db.query(`SELECT DISTINCT memory_id FROM memory_recalls WHERE line_id = ?1 AND ((mode = 'hook' AND created_at >= ?2) OR (mode = 'inject' AND created_at >= ?3 AND created_at <= ?2 + 60000))`).all(line.id, first, before) as { memory_id: string }[]).map((row) => row.memory_id))
+        const fresh = rules.filter((entry) => !had.has(entry.id))
+        fresh.forEach((entry, index) => this.store.recall(entry.id, line.id, 'hook', `round:${roundId}`, index + 1))
+        return fresh
+    }
+
+    /**
+     * Notes about the thing at hand, for the first message of its session. Never one that already came with the rules, never one that waits
+     * (hold) or that another stands for, and only what an employee wrote: the user's words are rules.
+     */
+    async startRelated(input: { lineId: string | null; coordinates: CoordinateSet; title: string | null; brief: string | null; /** As for startRules. */ projects?: string; preview?: boolean }): Promise<StoredEntry[]> {
+        const { employee } = input.coordinates, config = this.startConfig()
+        if (!employee || !hasRelated(config, employee)) return []
+        const about = aboutOf(input.title, input.brief)
+        if (!about) return []
+        const carried = new Set((await this.statePack({ lineId: input.lineId, coordinates: input.coordinates, preview: true, rulesOnly: true, relatedLimit: 0, about: input.projects ?? about })).blocks.flatMap((block) => block.entries.map((entry) => entry.id as string)))
+        const own = this.store.listMatching({ line: input.coordinates, statuses: ['active'] })
+        const ofProjects = input.coordinates.domain ? [] : (this.projects(employee, input.projects ?? about)?.carry ?? []).flatMap((domain) => this.store.listMatching({ line: { ...input.coordinates, domain }, statuses: ['active'] }).filter((entry) => entry.coordinates.domain === domain))
+        const found = relatedTo(about, [...own, ...ofProjects].filter((entry) => entry.origin === 'agent' && !carried.has(entry.id) && !config.hold.has(entry.id) && !config.replaced.has(entry.id) && !this.isHint(entry, config)), employee)
+        if (!input.preview) found.forEach((entry, index) => this.store.recall(entry.id, input.lineId, 'inject', about.slice(0, 200), index + 1))
+        return found.map((entry) => this.noted(entry, config))
     }
 
     get(id: string): StoredEntry | null {
@@ -184,7 +333,7 @@ export class MemoryService {
 
     /** The 5 kinds of decisions waiting for the user, computed from the data (domain changes come with the weekly clustering). */
     decisions() {
-        const conflicts = this.store.openConflicts()
+        const conflicts = this.store.openConflicts().filter(({ fromId, toRef }) => { const a = this.store.get(fromId), b = this.store.get(toRef); return !!a && !!b && this.forUser(a, b) })
         const promote = this.store.listMatching({ line: null, statuses: ['active'] })
             .filter((entry) => entry.maturity === 'experience' && (entry.support >= PRINCIPLE_AT || entry.usedCount >= PRINCIPLE_AT))
         const { layers, facets } = this.registries()
@@ -197,16 +346,13 @@ export class MemoryService {
      * Put every decision the data shows into the inbox (the only gate, ARCHITECTURE §3.6). dedupeKey =
      * source, so an open card is counted, not repeated. A card the user answered or dismissed in the last
      * 7 days is not asked again (for example "later" on a trial facet value). Returns how many were put.
+     * Conflicts are not here: they are looked at again first (checkConflicts) and asked at most once a week (postConflicts).
+     * No card for 「升为原则？」. Nothing waits for it: a lesson works as a lesson, no rule is made without the
+     * user, and 「置顶」 on the memory page makes every start carry it. The morning report says how many are used a lot.
      */
     postDecisions(): number {
         const decisions = this.decisions()
         const cards: InboxPut[] = [
-            ...decisions.conflicts.flatMap((conflict) => {
-                const a = this.store.get(conflict.fromId)
-                const b = this.store.get(conflict.toRef)
-                return a && b ? [conflictDecision(a, b)] : []
-            }),
-            ...decisions.promote.map((entry) => promoteDecision(entry)),
             ...decisions.facetValues.map((item) => facetValueDecision(item.facet, item.value)),
             ...decisions.newLayers.map((layer) => newLayerDecision(layer))
         ]
@@ -218,6 +364,140 @@ export class MemoryService {
             put += 1
         }
         return put
+    }
+
+    /** Pairs the judge found to exclude each other. A restart only asks it again. */
+    private readonly exclusive = new Set<string>()
+    private checking = false
+
+    /**
+     * A second look at every conflict nobody was asked about yet: can both memories stand? (Ask only when they exclude
+     * each other.) The question of the write pipeline, 「does it contradict」, says yes to any two notes about near things: most
+     * are an exception, a later step or another subject. Both stand: the conflict is taken off, on
+     * record and with an undo. No answer, or a doubt: it stays a conflict, and the user is asked. Returns how many now stand side by side.
+     */
+    async checkConflicts(): Promise<number> {
+        if (this.checking) return 0
+        this.checking = true
+        let kept = 0
+        try {
+            // userSaysNow counts from the first run of this code.
+            this.store.db.query('INSERT OR IGNORE INTO event_cursors (consumer, cursor, updated_at) VALUES (?, ?, ?)').run(NEWER_SINCE, this.store.now(), this.store.now())
+            for (const { a, b } of this.unasked().filter(({ a, b }) => !this.exclusive.has(pairKey(a.id, b.id)) && !this.partedByUser(a.id, b.id)).slice(0, CONFLICTS.checkAtOnce)) {
+                const [answer] = await this.judge.ask([exclusiveQuestion(a.text, b.text)])
+                const excludes = answer?.probabilities.excludes
+                if (agentsOwn(a, b)) {
+                    if (excludes === undefined) continue
+                    if (excludes >= CONFLICTS.newerFrom && this.newerCovers(a, b)) this.replaceOlder(a, b, excludes, 'agent_newer')
+                    else if (this.standTogether(a.id, b.id, excludes)) kept += 1
+                    continue
+                }
+                if (excludes !== undefined && excludes >= CONFLICTS.newerFrom && this.userSaysNow(a, b)) { this.replaceOlder(a, b, excludes); continue }
+                if (excludes === undefined || excludes >= CONFLICTS.askFrom) { this.exclusive.add(pairKey(a.id, b.id)); continue }
+                if (this.standTogether(a.id, b.id, excludes)) kept += 1
+            }
+        } catch { /* no judge, no budget: they stay conflicts, and postConflicts asks */ } finally { this.checking = false }
+        return kept
+    }
+
+    /**
+     * The user said the new one themselves, and later than the old one: then it holds, and there is nothing to ask. origin user_said is not the claim of an agent: memory_write
+     * checks it against their messages and choices (tools.ts userSaid). An old memory of several sentences says more than what is
+     * replaced, so that one is asked about, and so is an old one that holds for more than the new one does: what the user told one
+     * employee must not take a rule away from all the others. Only memories written since this rule is there.
+     */
+    private userSaysNow(a: StoredEntry, b: StoredEntry): boolean {
+        const since = (this.store.db.query('SELECT cursor FROM event_cursors WHERE consumer = ?').get(NEWER_SINCE) as { cursor: number }).cursor
+        return a.origin === 'user_said' && a.createdAt >= since && this.newerCovers(a, b) && !this.partedByUser(a.id, b.id)
+    }
+
+    /** a is later than b, holds wherever b holds, and b says one thing only: nothing else goes with it. */
+    private newerCovers(a: StoredEntry, b: StoredEntry): boolean {
+        return a.createdAt > b.createdAt && !b.pinned && holdsWherever(a, b) && isOneSentence(b.text.trim())
+    }
+
+    /** agent_newer: a note of an agent takes the place of another one and stands where that stood; it gets no surer by it. */
+    private replaceOlder(a: StoredEntry, b: StoredEntry, excludes: number, action: 'user_newer' | 'agent_newer' = 'user_newer'): void {
+        this.store.removeEdge(a.id, b.id, 'conflicts')
+        this.store.update(a.id, { status: action === 'user_newer' ? 'active' : b.status })
+        this.store.update(b.id, { status: 'superseded', validTo: this.store.now() })
+        this.store.addEdge(a.id, b.id, 'supersedes')
+        this.store.change(a.id, action, 'system:memory', { text: a.text, other: b.id, otherText: b.text, excludes, from: a.sourceRefs }, { op: 'reconflict', a: a.id, b: b.id, aStatus: a.status, bStatus: b.status })
+    }
+
+    /** The user took back that both stand (from the morning report): then they decide it, not the judge again. */
+    private partedByUser(a: string, b: string): boolean {
+        return !!this.store.db.query("SELECT 1 FROM memory_changes WHERE namespace = ? AND memory_id = ? AND action IN ('conflict_stands','user_newer','agent_newer') AND undone_at IS NOT NULL AND json_extract(detail, '$.other') = ? LIMIT 1").get(this.store.namespace, a, b)
+    }
+
+    /** Two notes of agents are not: nobody but them wrote either, and checkConflicts settles them. One that the user took back is theirs to decide. */
+    private forUser(a: StoredEntry, b: StoredEntry): boolean {
+        return !agentsOwn(a, b) || this.partedByUser(a.id, b.id)
+    }
+
+    /** Conflicts without a card: not open now, not answered or put away in the last 7 days. */
+    private unasked(): { a: StoredEntry; b: StoredEntry }[] {
+        const cards = this.conflictCards()
+        return this.store.openConflicts().flatMap(({ fromId, toRef }) => {
+            const a = this.store.get(fromId), b = this.store.get(toRef)
+            return a && b && !cards.has(pairKey(a.id, b.id)) ? [{ a, b }] : []
+        })
+    }
+
+    /** The pairs on a card of their own that is open, and those on any card the user closed in the last 7 days. */
+    private conflictCards(): Set<string> {
+        const out = new Set<string>()
+        try {
+            const rows = this.store.db.query(`SELECT json_extract(payload, '$.source') AS source, status FROM inbox_items WHERE namespace = ?1 AND kind = 'decision' AND json_valid(payload)
+                AND json_extract(payload, '$.source') LIKE 'memory:conflict%' AND (status IN ('open','seen') OR updated_at >= ?2)`).all(this.store.namespace, this.store.now() - 7 * 24 * 3600_000) as { source: string; status: string }[]
+            for (const { source, status } of rows) {
+                const open = status === 'open' || status === 'seen'
+                if (!source.startsWith(`${CONFLICTS_KEY}:`)) out.add(source.split(':').slice(2).sort().join(':'))
+                // The open card takes the new ones in, so its own pairs are asked again with them.
+                else if (!open) for (const [x, y] of pairsOf(source)) out.add(pairKey(x, y))
+            }
+        } catch { /* no inbox: nothing was asked */ }
+        return out
+    }
+
+    /** The last card about conflicts, open or not, is not a week old. */
+    private askedThisWeek(): boolean {
+        return !!this.store.db.query("SELECT 1 FROM inbox_items WHERE namespace = ? AND dedupe_key LIKE 'memory:conflict%' AND created_at > ? LIMIT 1").get(this.store.namespace, this.store.now() - CONFLICTS.everyMs)
+    }
+
+    /**
+     * What is left goes on one card, at most once a week; until then the pairs wait and the older memory of each holds. An open
+     * card takes the new pairs in.
+     */
+    postConflicts(): number {
+        const pairs = this.unasked().filter(({ a, b }) => this.forUser(a, b)).slice(0, CONFLICTS.onOneCard)
+        const open = this.store.db.query("SELECT json_extract(payload, '$.source') AS source FROM inbox_items WHERE namespace = ? AND dedupe_key = ? AND status IN ('open','seen')").get(this.store.namespace, CONFLICTS_KEY) as { source: string } | null
+        if (!pairs.length) {
+            // Settled on the memory page, or by newer versions: nothing on it is left to decide.
+            if (open) this.inbox.settle?.(CONFLICTS_KEY)
+            return 0
+        }
+        const source = conflictsSource(pairs)
+        if (open ? open.source === source : this.askedThisWeek()) return 0
+        // One pair keeps the plain card, but not beside an open card.
+        this.inbox.put(pairs.length === 1 && !open ? conflictDecision(pairs[0]!.a, pairs[0]!.b, this.writerOf(pairs[0]!.a.id)) : conflictsDecision(pairs))
+        return pairs.length
+    }
+
+    /** The employee whose line wrote a memory that now holds for more than them. */
+    private writerOf(id: string): string | null {
+        return (this.store.db.query("SELECT json_extract(detail, '$.from.employee') AS e FROM memory_changes WHERE namespace = ? AND memory_id = ? AND action = 'widen' LIMIT 1").get(this.store.namespace, id) as { e: string | null } | null)?.e ?? null
+    }
+
+    /** Both stay as they would be without the conflict: what an agent noted waits as a candidate, as any note of an agent. */
+    private standTogether(a: string, b: string, excludes: number): boolean {
+        const first = this.store.get(a), second = this.store.get(b)
+        if (!first || !second) return false
+        this.store.removeEdge(a, b, 'conflicts')
+        const natural = first.origin === 'agent' && first.maturity !== 'fact' ? first.status : 'active'
+        if (first.status !== natural) this.store.update(a, { status: natural })
+        this.store.change(a, 'conflict_stands', 'system:memory', { text: first.text, other: b, otherText: second.text, excludes }, { op: 'reconflict', a, b, aStatus: first.status, bStatus: second.status })
+        return true
     }
 
     /** Open memory decision cards in the inbox (read-only on inbox_items, AD-21). This is what the page shows. */
@@ -285,11 +565,12 @@ export class MemoryService {
         return true
     }
 
-    setStatus(id: string, status: 'active' | 'archived', actor = 'user'): boolean {
+    /** reason: why, in words. Kept with the change. */
+    setStatus(id: string, status: 'active' | 'archived', actor = 'user', reason: string | null = null): boolean {
         const old = this.store.get(id)
         if (!old || old.status === status || old.status === 'superseded') return false
         this.store.update(id, { status, ...(status === 'active' ? { lastSeenAt: this.store.now() } : {}) })
-        this.store.change(id, status === 'archived' ? 'archive' : 'activate', actor, { text: old.text }, { op: 'restore', id, status: old.status, tier: old.tier })
+        this.store.change(id, status === 'archived' ? 'archive' : 'activate', actor, { text: old.text, ...(reason ? { reason } : {}) }, { op: 'restore', id, status: old.status, tier: old.tier })
         return true
     }
 
@@ -304,7 +585,7 @@ export class MemoryService {
         return true
     }
 
-    /** The user settles a conflict: `keepId` stays active and supersedes the other; or both stay. */
+    /** The user settles a conflict: `keepId` stays active and supersedes the other; or both stay. Both stay too when the kept one holds for fewer than the other. */
     resolveConflict(keepId: string, a: string, b: string, actor = 'user'): boolean {
         const first = this.store.get(a)
         const second = this.store.get(b)
@@ -312,7 +593,7 @@ export class MemoryService {
         this.store.removeEdge(a, b, 'conflicts')
         this.store.removeEdge(b, a, 'conflicts')
         const undo: UndoOp = { op: 'reconflict', a, b, aStatus: first.status, bStatus: second.status }
-        if (keepId === 'both') {
+        if (keepId === 'both' || !(keepId === a ? holdsWherever(first, second) : holdsWherever(second, first))) {
             this.store.update(a, { status: 'active' })
             this.store.update(b, { status: 'active' })
             this.store.change(a, 'resolve_conflict', actor, { kept: 'both', other: b }, undo)
@@ -391,21 +672,30 @@ export class MemoryService {
 
     /**
      * At delivery: which injected or found memories shaped the result. With `usedIds` the caller says it;
-     * otherwise the judge is asked one yes/no per recalled memory (one request). A candidate used once is promoted.
+     * otherwise the judge is asked one yes/no per recalled memory (one request, JUDGED at most). A candidate used once is promoted.
+     * What the agent looked up goes first: the rules every session starts with are 30 and more, and they would take all the
+     * places. What nobody judged stays open (used IS NULL): it is not 「not used」.
      */
     async markUsed(lineId: string, input: { usedIds?: string[]; resultText?: string }): Promise<string[]> {
-        const recalledIds = [...new Set(this.store.recallsOfLine(lineId).map((recall) => recall.memoryId))]
-        let used: string[] = input.usedIds?.filter((id) => recalledIds.includes(id)) ?? []
-        if (!input.usedIds && input.resultText && recalledIds.length > 0) {
-            const entries = this.store.getMany(recalledIds).slice(0, 30)
+        const recalls = this.store.recallsOfLine(lineId), recalledIds = [...new Set(recalls.map((recall) => recall.memoryId))]
+        let used: string[] = [], judged: string[] = []
+        if (input.usedIds) {
+            used = input.usedIds.filter((id) => recalledIds.includes(id))
+            judged = recalledIds
+        } else if (input.resultText && recalledIds.length > 0) {
+            const found = new Set(recalls.filter((recall) => recall.mode !== 'inject').map((recall) => recall.memoryId)), open = new Set(recalls.filter((recall) => recall.used === null).map((recall) => recall.memoryId))
+            // Of those looked up, first what no delivery judged yet. A stable sort: the rest keeps the order in which it was recalled.
+            const rank = (id: string) => (found.has(id) ? 0 : 2) + (open.has(id) ? 0 : 1)
+            const entries = this.store.getMany([...recalledIds].sort((a, b) => rank(a) - rank(b))).slice(0, JUDGED)
             const answers = await this.judge.ask(entries.map((entry) => ({
                 id: entry.id, type: 'yes_no' as const, candidate: input.resultText!.slice(0, 4000),
                 instructions: `\`candidate\` is the result an agent delivered. Did this memory visibly shape the result: «${entry.text}»?`
             })))
             used = answers.filter((answer) => (answer.probabilities.yes ?? 0) >= JUDGE.sure).map((answer) => answer.id)
+            judged = answers.filter((answer) => answer.probabilities.yes !== undefined).map((answer) => answer.id)
         }
         const now = this.store.now()
-        for (const id of recalledIds) this.store.markRecallUsed(lineId, id, used.includes(id))
+        for (const id of judged) this.store.markRecallUsed(lineId, id, used.includes(id))
         for (const id of used) {
             const entry = this.store.get(id)
             if (!entry) continue
@@ -429,6 +719,20 @@ export class MemoryService {
             if (choice === 'both') return this.resolveConflict('both', a, b, actor)
             const keep = choice.startsWith('keep:') ? choice.slice(5) : null
             return keep === a || keep === b ? this.resolveConflict(keep, a, b, actor) : false
+        }
+        if (kind === 'conflicts' && rest.length >= 2 && rest.length % 2 === 0) {
+            const waiting = new Set(this.store.openConflicts().map((c) => pairKey(c.fromId, c.toRef)))
+            // Settled in the meantime, on the memory page or by a newer version: nothing to do for that pair.
+            const pairs = pairsOf(source).filter(([x, y]) => waiting.has(pairKey(x, y)))
+            // Cards of single pairs, from 「一组一组定」 that was taken back: the pair is settled here.
+            if (choice !== 'apart') for (const [x, y] of pairs) this.inbox.settle?.(`memory:conflict:${pairKey(x, y)}`)
+            if (choice === 'new' || choice === 'both') return pairs.map(([x, y]) => this.resolveConflict(choice === 'new' ? x : 'both', x, y, actor)).every(Boolean)
+            if (choice !== 'apart') return false
+            for (const [x, y] of pairs) {
+                const a = this.store.get(x), b = this.store.get(y)
+                if (a && b) this.inbox.put(conflictDecision(a, b, this.writerOf(a.id)))
+            }
+            return true
         }
         if (kind === 'promote' && rest.length === 1) {
             if (choice === 'promote') return this.promoteToPrinciple(rest[0]!, actor)
@@ -465,6 +769,18 @@ export class MemoryService {
         return 'done'
     }
 
+    /**
+     * The user took an answer back: a memory that held because of it is a candidate again, one it put away is back, and one it replaced
+     * holds again. Newest first; what was changed since stays.
+     */
+    undoAnswer(sourceRef: string): void {
+        const rows = this.store.db.query("SELECT id FROM memory_changes WHERE namespace = ? AND action IN ('merge_promote','not_adopted','supersede') AND undo IS NOT NULL AND undone_at IS NULL AND json_extract(detail, '$.source') = ? ORDER BY rowid DESC").all(this.store.namespace, sourceRef) as { id: string }[]
+        for (const change of rows.map((row) => this.store.getChange(row.id)!)) {
+            const want = change.action === 'not_adopted' ? 'archived' : 'active'
+            if (this.store.get(change.memoryId!)?.status === want) this.undo(change.id)
+        }
+    }
+
     private stillStands(change: MemoryChange): boolean {
         const status = (id: string) => this.store.get(id)?.status
         const op = change.undo!
@@ -476,6 +792,30 @@ export class MemoryService {
             case 'registry': return registryStatus(this.store, op.table, op.key, op.value) === (change.detail as { status: string }).status
             case 'retag': return status(op.id) === 'active' && this.store.get(op.id)!.maturity === 'principle'
             default: return !change.memoryId || status(change.memoryId) === 'active'
+        }
+    }
+}
+
+const NEWER_SINCE = 'memory.userNewer'
+/** Two lessons or facts that agents wrote. A principle is a rule, whoever wrote it, and what is pinned was pinned by the user. */
+const agentsOwn = (a: StoredEntry, b: StoredEntry) => [a, b].every((e) => !usersOwn(e) && e.maturity !== 'principle' && !e.pinned)
+/** newerFrom: as sure as this before the user's own newer words replace the older ones without a question. askFrom: from this probability on that two memories exclude each other, the user is asked. Low: a doubt is a question. */
+export const CONFLICTS = { askFrom: 0.4, newerFrom: 0.8, checkAtOnce: 5, onOneCard: 8, everyMs: 7 * 24 * 3600_000 } as const
+
+/** memory:conflicts:<new>:<old>:<new>:<old>… */
+export function pairsOf(source: string): [string, string][] {
+    const ids = source.slice(CONFLICTS_KEY.length + 1).split(':')
+    return Array.from({ length: Math.floor(ids.length / 2) }, (_, i) => [ids[2 * i]!, ids[2 * i + 1]!])
+}
+
+export function exclusiveQuestion(newer: string, older: string): JudgeQuestion {
+    return {
+        id: 'exclusive', type: 'choice', candidate: `NEW: ${newer}\nOLD: ${older}`,
+        instructions: '`candidate` holds two notes from the long-term memory of one developer and the AI agents that work for them. An agent will read both. Can both stand side by side?',
+        options: {
+            excludes: { covers: 'No. They say opposite things about the same matter in the same situation: an order against the opposite order, or a fact against the opposite fact. Who follows one breaks the other, and the words do not tell when each holds.' },
+            scoped: { covers: 'Yes. One is an exception, a special case, a later stage, or for one project, page, product or person, while the other is the general rule. The words tell when each holds.' },
+            different: { covers: 'Yes. They are about different matters, or about different sides of one matter. Who follows one can follow the other too.' }
         }
     }
 }

@@ -6,7 +6,7 @@ import { MATEMIND_TOOL_NAMES } from '@matemind/protocol/matemindProtocol'
 const hub = vi.hoisted(() => ({
     calls: [] as Array<{ path: string; body?: unknown }>,
     whoami: null as null | { tools: string[] } | Error,
-    guard: null as null | Error
+    guard: null as null | Error,
 }))
 
 const { HubProtocolErrorMock } = vi.hoisted(() => ({
@@ -31,6 +31,7 @@ vi.mock('@/api/hubHttp', async () => {
                 return { ok: true }
             }
             if (path === '/api/schedules') return { schedule: { id: 's1', name: 'n', spec: { kind: 'manual' }, timezone: 'UTC', enabled: true } }
+            if (path.startsWith('/api/reports')) return { report: { id: 'R1', publicShareUrl: `https://r.example.com/share/r/${'a'.repeat(24)}` } }
             return {}
         }
     }
@@ -59,8 +60,8 @@ const fakeClient = {
     sendClaudeSessionMessage: () => {}
 }
 
-async function connect() {
-    const server = await startHappyServer(fakeClient as any)
+async function connect(on = {}) {
+    const server = await startHappyServer(fakeClient as any, on)
     const client = new Client({ name: 'test', version: '1.0.0' }, { capabilities: {} })
     await client.connect(new StreamableHTTPClientTransport(new URL(server.url)))
     return { server, client }
@@ -96,6 +97,17 @@ describe('Matemind MCP server', () => {
         const { tools } = await client.listTools()
         // The v2 line tools stay whatever the v1 role list says: the hub checks them by line.
         expect(tools.map((tool) => tool.name).sort()).toEqual([...new Set(['report_create', ...V2_LINE_TOOLS])].sort())
+    })
+
+    it('says that a report was made or changed, with its link', async () => {
+        const made: Array<string | null> = []
+        const { server, client } = await connect({ onReport: (url: string | null) => made.push(url) })
+        open.push(server)
+        for (const [name, args] of [['report_create', { title: 't', markdown: 'x' }], ['report_update', { report_id: 'R1', markdown: 'y' }]] as const) {
+            await client.callTool({ name, arguments: args })
+        }
+        await client.callTool({ name: 'report_create_share', arguments: { report_id: 'R1' } })
+        expect(made).toEqual([1, 2].map(() => `https://r.example.com/share/r/${'a'.repeat(24)}`))
     })
 
     it('passes a v2 refusal on with its code', async () => {

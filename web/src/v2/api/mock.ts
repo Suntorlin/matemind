@@ -1,3 +1,4 @@
+import type { EmployeePlugin } from '@matemind/protocol/v2'
 import { AGENTS, DEFAULT_MODEL, MODELS_OF } from '@matemind/protocol/v2'
 import type {
     Attachment,
@@ -22,9 +23,10 @@ import { SourceError, noSuch, type DataSource } from './source'
 import { draftFromSentence } from './draft'
 import { localZone, nextWords, scheduleWhen, ONCE } from './scheduleTime'
 import { nextTiming } from '@matemind/protocol/schedules'
-import { arrangeStaff, counted } from './model'
+import { arrangeStaff, counted, isYours } from './model'
 import { createDeskMock, DESK_REPORTS } from './deskMock'
 import { demoPicture } from './picturesMock'
+import { formatSize } from './size'
 import { BACKGROUND_MARK, type ItemGroup } from '@matemind/protocol/v2'
 import { cutBackground, withGroups } from './together'
 
@@ -163,7 +165,7 @@ function seed(): State {
 
     const items: ItemDetail[] = [
         {
-            id: 'i-x', title: '读书会第一期', status: '等你选地方', employeeId: 'qh', state: 'wait', side: 'you', updatedAt: t0 - 24 * HOUR,
+            id: 'i-x', title: '读书会第一期', status: '等你选地方', employeeId: 'qh', state: 'wait', side: 'ask', updatedAt: t0 - 24 * HOUR,
             summary: '下周一晚上办第一期。两个地方已经对比完，等你选用哪个。',
             now: { id: 'n-x', employeeId: 'qh', state: 'wait', title: '橱窗编辑问你：第一期在哪里办？', when: '等了 1 天', context: '二楼 24 个座、近 30 天上座率 81%；院子宽敞，但下周可能下雨。它建议用二楼，周一晚上 7 点开始。', decision: dAccount, link: { label: '看对比报告', to: { kind: 'report', id: 'r-x-account' } } },
             conversations: [{ id: 'c-qh', employeeId: 'qh', state: 'wait', say: '读书会准备：两个地方对比完了', ctx: '最后一句：第一期用二楼，下雨也不怕', when: '1 天前' }],
@@ -171,7 +173,7 @@ function seed(): State {
             memories: [{ id: 'm-x1', text: '第一次办活动，先选下雨也能用的地方', src: '经验' }, { id: 'm-x2', text: '读书会时间：晚上 7 点来的人最多', src: '经验' }],
         },
         {
-            id: 'i-chip', title: '云朵桌面版上线', status: '卡在 Vercel 权限', employeeId: 'ch', state: 'stuck', side: 'you', updatedAt: t0 - 2 * HOUR,
+            id: 'i-chip', title: '云朵桌面版上线', status: '卡在 Vercel 权限', employeeId: 'ch', state: 'stuck', side: 'stuck', hangs: { line: 'i-chip', why: 'quiet', since: t0 - 2 * HOUR }, updatedAt: t0 - 2 * HOUR,
             summary: '目标是这周上线。预览版已经做好，现在卡在 Vercel 权限，已经等了 2 小时。',
             now: {
                 id: 'n-chip', employeeId: 'ch', state: 'stuck', title: 'Cloudy 等你确认计划，第 1 步要你动手', when: '2 小时前', context: '',
@@ -201,7 +203,7 @@ function seed(): State {
             memories: [{ id: 'm-w1', text: '书讯周四 18:00 前交', src: '习惯' }],
         },
         {
-            id: 'i-home', title: 'Matemind 新首页', status: '等你看这一版', employeeId: 'ds', state: 'wait', side: 'you', updatedAt: t0 - 1.5 * HOUR,
+            id: 'i-home', title: 'Matemind 新首页', status: '等你看这一版', employeeId: 'ds', state: 'wait', side: 'ask', updatedAt: t0 - 1.5 * HOUR,
             summary: '首页按你的意见改完了，其余页面一页一页在交。',
             now: { id: 'n-home', employeeId: 'ds', state: 'wait', title: '店面设计师请你看 Matemind 新首页', when: '09:10', context: '7 个页面，375 和 1440 各一张。首页按你的意见改完了。', decision: dHome },
             conversations: [{ id: 'c-ds', employeeId: 'ds', state: 'wait', say: 'Matemind 新首页：按首页风格做其余页面', ctx: '新首页可以定稿吗？', when: '09:10' }],
@@ -223,7 +225,7 @@ function seed(): State {
 
     // One thing in the hands of two: one half is with the user, the other is still at work.
     items.push(
-        { id: 'i-site', title: '官网首页改版', status: '交了第一版，等你看', employeeId: 'ds', state: 'wait', side: 'you', handedIn: true, updatedAt: t0 - 0.6 * HOUR, last: '第一屏只留一个按钮，其余往下排', when: '36 分钟前', summary: '', now: null, conversations: [], deliveries: [], memories: [] },
+        { id: 'i-site', title: '官网首页改版', status: '交了第一版，等你看', employeeId: 'ds', state: 'wait', side: 'given', handedIn: true, updatedAt: t0 - 0.6 * HOUR, last: '第一屏只留一个按钮，其余往下排', when: '36 分钟前', summary: '', now: null, conversations: [], deliveries: [], memories: [] },
         { id: 'i-site-words', title: '官网文案重写', status: '在写第二屏', employeeId: 'mk', state: 'busy', side: 'team', updatedAt: t0 - 0.3 * HOUR, last: '第一屏的标题定成 9 个字', when: '18 分钟前', summary: '', now: null, conversations: [], deliveries: [], memories: [] },
     )
     const groups: ItemGroup[] = [{ id: 'g-site', title: '官网改版', lineIds: ['i-site', 'i-site-words'], summaryLineId: null, createdAt: t0 - 5 * HOUR, closedAt: null }]
@@ -463,7 +465,8 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
     const ms = options.latency ?? 120
     const ok = <T,>(v: T) => delay(clone(v), ms)
 
-    const files: Record<string, EmployeeConfig['files']> = {}, setups: Record<string, EmployeeSetup> = {}
+    const files: Record<string, EmployeeConfig['files']> = {}, setups: Record<string, EmployeeSetup> = {}, plugins: Record<string, EmployeePlugin[]> = {}
+    const pluginsOf = (id: string): EmployeePlugin[] => plugins[id] ?? [{ id: 'dispatch', name: '只对话、分发、合并', what: '先回你的话，长活交给对的同事或分身，收回来核对后合成一份给你', on: s.employees.find((e) => e.id === id)?.position !== 'overseer', level: 'short', levels: [{ value: 'short', label: '短活自己做', what: '超时就派出去' }, { value: 'strict', label: '只派活', what: '和旧版一样' }] }]
     const empById = (id: string | null) => s.employees.find((e) => e.id === id)
     const itemById = (id: string) => {
         const it = s.items.find((i) => i.id === id)
@@ -521,8 +524,8 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
             const pausedConvs = new Set(s.conversations.filter((c) => c.itemId && pausedIds.has(c.itemId)).map((c) => c.id))
             const open = s.inbox.filter((e) => !(e.decision?.answer && e.group !== 'done'))
                 .filter((e) => !(e.to?.kind === 'item' && pausedIds.has(e.to.id)) && !(e.to?.kind === 'conversation' && pausedConvs.has(e.to.id)))
-            const top = s.items.find((i) => i.now?.decision && !i.now.decision.answer && i.side === 'you' && !i.paused)
-            const following = s.items.filter((i) => i.side === 'you' || i.side === 'team')
+            const top = s.items.find((i) => i.now?.decision && !i.now.decision.answer && isYours(i) && !i.paused)
+            const following = s.items.filter((i) => isYours(i) || i.side === 'team')
             const decided = [...s.undo.keys()].filter((id) => findDecision(id)).reverse().slice(0, 2).map((id) => {
                 const d = findDecision(id)!
                 const owner = s.items.find((i) => i.now?.decision?.id === id)?.employeeId ?? s.inbox.find((e) => e.decision?.id === id)?.employeeId ?? null
@@ -537,11 +540,11 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
                 itemCount: following.length,
             })
         },
+        async openItems() { return ok(withGroups(s.items.filter((i) => i.side !== 'done'), s.groups)) },
         async items() {
-            const you = s.items.filter((i) => i.side === 'you')
-            const team = s.items.filter((i) => i.side === 'team')
+            const n = (side: Item['side']) => s.items.filter((i) => i.side === side && !i.paused).length
             return ok({
-                summary: `${you.length} 件要你动手 · ${team.length} 件在做`,
+                summary: `${n('ask')} 件要你定 · ${n('stuck')} 件卡住 · ${n('given')} 件交给你看 · ${n('team')} 件在做`,
                 items: withGroups(s.items, s.groups),
                 doneCount: s.items.filter((i) => i.side === 'done').length,
             })
@@ -833,6 +836,8 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
             s.undo.delete(decisionId)
             await delay(null, ms)
         },
+        async dangers() { return ok([]) },
+        async notAsked() { return ok([]) },
         async dismissInbox(id) {
             const at = s.inbox.findIndex((e) => e.id === id), gone = s.inbox[at]
             if (gone) {
@@ -850,7 +855,7 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
         },
         async reopenItem(itemId) {
             const i = s.items.find((x) => x.id === itemId)
-            if (i) Object.assign(i, { side: 'you', state: 'wait', status: '答完了，等你说', reopens: undefined })
+            if (i) Object.assign(i, { side: 'given', state: 'wait', status: '答完了，等你说', reopens: undefined })
             await delay(null, ms)
         },
         async discardNote(itemId) {
@@ -863,7 +868,7 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
             await delay(null, ms)
         },
         async markItems(ids, mark) {
-            for (const it of s.items) if (ids.includes(it.id)) { if (mark.pinned !== undefined) it.pinned = typeof mark.pinned === 'number' ? mark.pinned : mark.pinned ? Date.now() : undefined; if (mark.snoozedUntil !== undefined) it.snoozedUntil = mark.snoozedUntil ?? undefined }
+            for (const it of s.items) if (ids.includes(it.id)) { if (mark.pinned !== undefined) it.pinned = typeof mark.pinned === 'number' ? mark.pinned : mark.pinned ? Date.now() : undefined; if (mark.snoozedUntil !== undefined) it.snoozedUntil = mark.snoozedUntil ?? undefined; if (mark.seen !== undefined && (it.side === 'given' || it.side === 'seen')) it.side = mark.seen === null ? 'given' : 'seen' }
             await delay(null, ms)
         },
         async modelList() { return { items: AGENTS.flatMap((a) => MODELS_OF[a].map((m) => ({ ...m }))), default: DEFAULT_MODEL, machines: { codex: ['Mac mini', 'vm-1'], gemini: ['Mac mini'] } } },
@@ -883,6 +888,7 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
             await delay(null, ms)
         },
         async stopWork() { await delay(null, ms) },
+        async releaseWork() { await delay(null, ms) },
         async pauseItem(itemId, paused) {
             const t = s.tree.find((x) => x.itemId === itemId)
             if (t) {
@@ -957,6 +963,12 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
                 issues: e.role ? [{ id: `is-${id}`, text: '预览站偶尔要刷新两次才出图，原因还没找到。先记着，下次遇到再查一遍日志。', count: 3, when: '昨天' }] : [], month: { delivered: e.role ? 12 : 0, corrected: e.role ? 2 : 0 },
             })
         },
+        async employeePlugins(id) { await delay(null, ms); return pluginsOf(id) },
+        async setEmployeePlugin(id, plugin, patch) {
+            plugins[id] = pluginsOf(id).map((p) => (p.id === plugin ? { ...p, ...patch } : p))
+            await delay(null, ms)
+            return plugins[id]!
+        },
         async setEmployeeSetup(id, patch) {
             setups[id] = { ...setups[id], ...patch }
             await delay(null, ms)
@@ -974,6 +986,7 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
             if (change.prompt) x.prompt = change.prompt
             if (change.timezone) x.timezone = change.timezone
             if (change.employeeId !== undefined) x.employeeId = change.employeeId ?? ''
+            if (change.reports !== undefined) { x.reports = !!change.reports; x.reportsChosen = change.reports !== null }
             if (change.paused !== undefined) { x.paused = change.paused; x.section = change.paused ? 'off' : 'later' }
             const at = x.cron ? nextTiming(x.cron, x.timezone ?? localZone(), Date.now()) : null
             x.next = x.paused ? '打开后才排' : at ? nextWords(at, x.timezone ?? localZone()) : x.next
@@ -1020,7 +1033,7 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
         },
         async createSchedule(draft) {
             await delay(null, ms)
-            const x: Schedule = { id: nextId('s'), employeeId: draft.employeeId ?? 'mk', state: 'done', when: draft.whenLine, what: draft.whoLine.replace(/^[^：]*：/, '').split('\n')[0]!, last: '还没做过', next: '打开后才排', paused: true, section: 'off', kind: draft.cron?.startsWith('@once') ? 'once' : 'repeat', cron: draft.cron, timezone: draft.timezone, prompt: draft.prompt ?? draft.text, files: draft.attachments?.map((f) => ({ name: f.name, size: formatSize(f.size) })) }
+            const x: Schedule = { id: nextId('s'), employeeId: draft.employeeId ?? 'mk', state: 'done', when: draft.whenLine, what: draft.whoLine.replace(/^[^：]*：/, '').split('\n')[0]!, last: '还没做过', next: '打开后才排', paused: true, reports: draft.reports ?? true, reportsChosen: draft.reports !== undefined, section: 'off', kind: draft.cron?.startsWith('@once') ? 'once' : 'repeat', cron: draft.cron, timezone: draft.timezone, prompt: draft.prompt ?? draft.text, files: draft.attachments?.map((f) => ({ name: f.name, size: formatSize(f.size) })) }
             s.schedules.push(x)
             return clone(x)
         },
@@ -1038,12 +1051,6 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
     }
     ;(source as DataSource & { reset(): void }).reset = () => { s = seed() }
     return source
-}
-
-export function formatSize(n: number): string {
-    if (n < 1024) return `${n} B`
-    if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`
-    return `${(n / 1024 / 1024).toFixed(1)} MB`
 }
 
 export type { Attachment, DispatchInput }

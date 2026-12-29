@@ -39,6 +39,16 @@ describe('Menu stays at its trigger', () => {
     })
 })
 
+describe('Menu on the home screen of a phone', () => {
+    afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); height = 300; document.querySelector('.m-app')?.remove() })
+    it('a tall one stops under the clock, where the page starts', () => {
+        const page = document.createElement('div')
+        page.className = 'm-app'; page.style.paddingTop = '62px'; document.body.append(page)
+        height = 740
+        expect(open(100).style.top).toBe('78px') // 62 + 16, not 800 - 740 - 16
+    })
+})
+
 describe('Menu when the page moves under it', () => {
     afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
     const moved = (touch: boolean) => {

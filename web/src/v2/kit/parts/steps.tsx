@@ -36,7 +36,21 @@ export function DoneSteps(props: { say: string; steps: StepLine[] }) {
     )
 }
 
-/** What an employee had with the others for this question: one line, their words on a click (as a step of the work, not as pages). */
+/** What was said after the answer, when helpers handed something in: one line with the newest of it, all of it on a click, right here. */
+export function LaterWords(props: { say: string; newest: string; children: ReactNode }) {
+    const [open, setOpen] = useState(false), id = useId()
+    return (
+        <div className="m-later">
+            <button type="button" className="m-link m-stepsum" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}><span className="m-later__n">{props.say}</span>{open ? null : <span className="m-note m-clamp1">{props.newest}</span>}<IconDown className={open ? 'm-chev m-chev--up' : 'm-chev'} /></button>
+            {open ? <div id={id} role="group" aria-label={props.say}>{props.children}</div> : null}
+        </div>
+    )
+}
+
+/** The way to one that stands whole further down. */
+export const LaterGo = (props: { say: string; onGo: () => void }) => <div className="m-later"><button type="button" className="m-link m-stepsum" onClick={props.onGo}><span className="m-later__n">要看的一条</span><span className="m-note m-clamp1">{props.say}</span><span className="m-later__go">看 ›</span></button></div>
+
+/** What an employee had with the others for this question: one line, their words on a click. */
 export function PeerSteps(props: { say: string; words: { key: string; lead: string; text: string }[] }) {
     const [open, setOpen] = useState(false), id = useId()
     return (

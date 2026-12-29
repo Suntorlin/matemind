@@ -6,6 +6,7 @@
 import { LINE_KIND_REGISTRY, type Actor } from '@matemind/protocol/v2'
 import type { V2Kernel } from '../kernel/ports'
 import { getLinesRuntime } from './runtime'
+import { tellSchedule } from './schedules'
 import type { LineRow } from './store'
 
 const USER: Actor = { kind: 'user' }
@@ -50,9 +51,6 @@ export class LineLeave {
 
     async hand(itemId: string, to: string, requestId: string): Promise<void> {
         await this.s.assignItem(USER, { requestId: `${requestId}:hand:${itemId}`, lineId: itemId, employeeId: to, mainLineId: this.mainOf(to), keepHolds: true })
-        // A question about this item goes on, under the new owner.
-        const tree = this.s.store.subtree(itemId).map((l) => l.id)
-        this.kernel.db.query(`UPDATE inbox_items SET employee_id = ? WHERE namespace = ? AND status IN ('open','seen') AND line_id IN (SELECT value FROM json_each(?))`).run(to, this.kernel.namespace, JSON.stringify(tree))
     }
 
     async close(lineId: string, requestId: string): Promise<void> {
@@ -82,6 +80,7 @@ export class LineLeave {
                 .query(`UPDATE schedules SET employee_id = ?, owner_line_id = ?, target_line_id = CASE WHEN mode = 'main' THEN ? ELSE target_line_id END,
                         enabled = CASE WHEN ? THEN 0 ELSE enabled END, next_run_at = CASE WHEN ? THEN NULL ELSE next_run_at END, updated_at = ? WHERE id = ?`)
                 .run(to, main, main, stop ? 1 : 0, stop ? 1 : 0, now, id)
+            tellSchedule(this.kernel, id)
         }
         return rows.length
     }
@@ -101,6 +100,11 @@ export class LineLeave {
             }
             // A closed line in a group would make every later message to the group fail.
             for (const m of db.query<{ line_id: string }, [string]>(`SELECT line_id FROM line_members WHERE member_line_id = ? AND left_at IS NULL`).all(home)) this.s.removeMember(m.line_id, home)
+            // Work it sent out that the user gave to somebody else since goes on, under the one who does it.
+            for (const l of store.subtree(home)) {
+                const owner = l.parent_id === home && LINE_KIND_REGISTRY[l.kind].holdsSession ? store.spec(l.id)?.employee_id : null
+                if (owner && owner !== employeeId && this.mainOf(owner)) await this.hand(l.id, owner, requestId)
+            }
             await this.close(home, requestId)
         }
     }

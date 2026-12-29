@@ -12,6 +12,7 @@ import { useTranslation, type Locale } from '@/lib/use-translation'
 import { useMe } from '../api/hooks'
 import { A, BarHead, Body, Button, dictationLang, P, Page, Pick, Row, Rows, Section, Segments, setDictationLang, SetFrame, SetLine, Sheet, TextButton, toast, useOptionalApi, usePhone } from '../kit'
 import { AccountSettings } from './SettingsAccounts'
+import { BackupSettings } from './SettingsBackup'
 import { DataSettings } from './SettingsData'
 import { MachineSettings } from './SettingsMachines'
 import { WorkSettings } from './SettingsWork'
@@ -23,6 +24,7 @@ const GROUPS: { key: string; label: string; show: () => ReactNode }[] = [
     { key: 'machines', label: '机器', show: () => <MachineSettings /> },
     { key: 'work', label: '员工开工', show: () => <WorkSettings /> },
     { key: 'data', label: '用量和报告', show: () => <DataSettings /> },
+    { key: 'backup', label: '备份', show: () => <BackupSettings /> },
     { key: 'about', label: '关于', show: () => <About /> },
 ]
 

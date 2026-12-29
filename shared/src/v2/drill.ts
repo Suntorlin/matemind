@@ -53,4 +53,6 @@ export interface SchedulerPort {
 export type SessionPresence = 'idle' | 'busy' | 'offline'
 export interface LivenessPort {
     presence(sessionId: SessionId): SessionPresence
+    /** Since when it says busy without a break. null: it does not say so now. Not given: not known, and busy is believed. */
+    busySince?(sessionId: SessionId): number | null
 }

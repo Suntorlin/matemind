@@ -79,8 +79,8 @@ export class GeminiPermissionHandler extends BasePermissionHandler<PermissionRes
         session: ApiSessionClient,
         private readonly backend: AgentBackend,
         private readonly getPermissionMode: () => GeminiPermissionMode | undefined,
-        /** The main session of a digital employee: requests that do work are refused at once, without asking. */
-        private readonly dispatchOnly = false
+        /** A session that only hands work out: requests that do work are refused at once, without asking. Asked each time, as it can change between rounds. */
+        private readonly dispatchOnly: () => boolean = () => false
     ) {
         super(session);
         this.backend.onPermissionRequest((request) => this.handlePermissionRequest(request));
@@ -95,7 +95,7 @@ export class GeminiPermissionHandler extends BasePermissionHandler<PermissionRes
         const toolInput = deriveToolInput(request);
         const mode = this.getPermissionMode() ?? 'default';
 
-        if (this.dispatchOnly && isWorkRequest(request, toolName)) {
+        if (this.dispatchOnly() && isWorkRequest(request, toolName)) {
             void this.autoReject(request, toolName, toolInput);
             return;
         }

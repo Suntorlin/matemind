@@ -5,7 +5,7 @@ import { bootV2 } from '../boot'
 import { inboxModule } from '../inbox/module'
 import { VirtualClock } from '../kernel/clock'
 import { getLinesRuntime, linesModule } from './module'
-import { TAKEN_CLOSE_MS, UNSAID_MARK, UNSAID_QUIET_MS } from './scheduler'
+import { HANDED_IN_MS, UNSAID_MARK, UNSAID_QUIET_MS } from './scheduler'
 import { FakeRunner } from './testkit'
 import { renderRound } from './render'
 import { FOLLOW_UPS } from './talk'
@@ -52,31 +52,54 @@ describe('answered, and not handed in', () => {
         expect(t.given(c)).toHaveLength(1)
         expect((t.db.query("SELECT count(*) AS n FROM line_commands WHERE request_id LIKE 'unsaid:%'").get() as { n: number }).n).toBe(1)
     })
-    test('an hour after its result was taken a clone is over; the one the user gave stays', async () => {
-        const t = await app(), c = await t.clone()
-        await t.says(c, '好', () => t.s.deliver(t.as(c), { requestId: 'd', text: '结果' }))
-        await t.says(t.parent, '收到，做完了', () => t.s.deliver(t.as(t.parent), { requestId: 'p', text: '给用户' }))
-        await t.settle(); await t.says(t.parent, '看过分身的了')
-        await t.settle(TAKEN_CLOSE_MS / 2); expect(t.s.line(c)!.status).toBe('delivered')
-        await t.settle(TAKEN_CLOSE_MS)
-        expect([t.s.line(c)!.status, t.s.line(t.parent)!.status]).toEqual(['closed', 'delivered'])
-        // Through command() (its request id) and with an event; the user can take it up again (reopen).
-        expect((t.db.query("SELECT count(*) AS n FROM line_commands WHERE request_id LIKE ?").get(`taken:${c}:%`) as { n: number }).n).toBe(1)
-        expect((t.db.query("SELECT count(*) AS n FROM line_events WHERE line_id = ? AND type = 'line_status' AND json_extract(data, '$.to') = 'closed'").get(c) as { n: number }).n).toBe(1)
-        await t.s.update({ kind: 'user' }, { requestId: 'again', lineId: c, action: 'reopen' })
-        expect(t.s.line(c)!.status).toBe('running')
-    })
-
-    test('a clone whose result was taken but that still has a clone of its own open is not closed', async () => {
-        const t = await app(), c = await t.clone()
-        const k = (await t.s.open(t.as(c), { kind: 'clone', requestId: 'kid', title: 'k', brief: 'k', message: { text: 'k' } })).lineId; await t.settle()
-        await t.says(c, '先交一版', () => t.s.deliver(t.as(c), { requestId: 'd2', text: '一版' }))
-        // Its own clone ran a round and waits (blocked on nothing here, just open): nothing is queued anywhere any more.
-        await t.says(k, '还在查', () => t.s.update(t.as(k), { requestId: 'kb', lineId: k, action: 'block', reason: 'waiting' } as never).catch(() => undefined))
-        await t.settle(); await t.says(t.parent, '收到'); await t.settle(); await t.says(t.parent, '看过分身的了')
-        await t.settle(TAKEN_CLOSE_MS); await t.settle(TAKEN_CLOSE_MS)
-        expect(t.s.line(c)!.status).toBe('delivered')
-        expect(t.s.line(k)!.status).not.toBe('closed')
+    describe('a clone that waits is not over', () => {
+        const HOUR = 60 * 60_000
+        const waits = (t: Awaited<ReturnType<typeof app>>, c: string, minutes = 720) => async () => {
+            expect((await t.v2.mcp.call('waiting_on', t.as(c), { who: '上线时段', what: '15:00 后上线', minutes, request_id: `w${minutes}` })).status).toBe(200)
+        }
+        /** Who sent it out reads all that came, so nothing is queued any more. */
+        const read = async (t: Awaited<ReturnType<typeof app>>) => {
+            const open = () => (t.db.query("SELECT count(*) AS n FROM line_queue WHERE destination_line_id = ? AND status IN ('pending','enqueued','running')").get(t.parent) as { n: number }).n
+            for (let i = 0; i < 5 && open(); i++) { await t.says(t.parent, '好'); await t.settle() }
+            expect(open()).toBe(0)
+        }
+        const handsIn = (t: Awaited<ReturnType<typeof app>>, c: string) => t.s.deliver(t.as(c), { requestId: 'own', text: '全部做完并验证' })
+        test('sent back to work, it marks what it waits for: nothing is handed in, it is not closed, its own result comes hours later', async () => {
+            const t = await app(), c = await t.clone()
+            // Its progress was handed in for it, its upstream sent it on, waiting_on, the round is over.
+            await t.says(c, '合并好了，15:00 之后上线'); await t.settle(UNSAID_QUIET_MS)
+            expect(t.given(c)).toHaveLength(1); await t.settle(5000)
+            await t.s.update(t.as(t.parent), { requestId: 'go on', lineId: c, action: 'rework', text: '这是进度，不是交付' }); await t.settle()
+            await t.says(c, '确认挂好了，15:02 叫醒我', waits(t, c))
+            // It must not be handed in again, nor closed with its timer.
+            await t.settle(UNSAID_QUIET_MS + 5000); await read(t)
+            await t.settle(HOUR); await t.settle(HOUR)
+            expect([t.given(c).length, t.s.line(c)!.status]).toEqual([1, 'running'])
+            await handsIn(t, c); await t.settle()
+            expect(t.given(c).at(-1)).toBe('全部做完并验证')
+            expect(t.s.line(c)!.status).toBe('delivered')
+        })
+        test('the time it gave is over, or it went on and only said it: handed in as before', async () => {
+            const t = await app(), a = await t.clone(), b = await t.clone()
+            await t.says(a, '等上线', waits(t, a, 30))
+            await t.says(b, '等上线', waits(t, b))
+            await t.s.post(t.as(t.parent), { requestId: 'up', to: [b], kind: 'message', text: '上线了', workLineId: b }); await t.settle()
+            await t.says(b, '验证过了'); await t.settle(UNSAID_QUIET_MS)
+            expect([t.given(a), t.given(b)]).toEqual([[], [`${UNSAID_MARK}\n\n验证过了`]])
+            await t.settle(HOUR / 2)
+            expect(t.given(a)).toEqual([`${UNSAID_MARK}\n\n等上线`])
+        })
+        test('helpers of its own in the background and no mark: its words are handed in as a draft, and it is still there for its own result', async () => {
+            const t = await app(), c = await t.clone()
+            await t.says(c, '前半份已经写完。两位帮手还在后台写，回来后我合并并交付。')
+            await t.settle(UNSAID_QUIET_MS); await read(t)
+            expect(t.given(c)).toHaveLength(1)
+            // They may take over an hour. Then the line was closed, and the background work with it.
+            await t.settle(HOUR); await t.settle(HOUR)
+            expect(t.s.line(c)!.status).toBe('delivered')
+            await handsIn(t, c); await t.settle()
+            expect(t.got().at(-1)).toContain('全部做完并验证')
+        })
     })
     test('handed in by itself, still waiting for a clone of its own, or work of the user: left alone', async () => {
         const t = await app(), a = await t.clone(), b = await t.clone()
@@ -94,6 +117,65 @@ describe('answered, and not handed in', () => {
         await t.settle(UNSAID_QUIET_MS)
         expect(t.s.line(lineId)!.status).toBe('closed')
         expect(t.got().join()).toContain('一个就够')
+    })
+
+    describe('an ask, and other words for the same colleague right behind it', () => {
+        /** B hears the ask; a word about something else waits behind it and is the next round. */
+        const asked = async () => {
+            const t = await app(), B = t.main('B')
+            const { lineId } = await t.rt.usages.ask(t.as(t.parent), { requestId: 'ask', to: 'employee/B', text: '两份菜单差在哪里？' })
+            await t.settle()
+            const sid = t.s.line(B)!.current_session_id!, first = t.runner.lastRound(sid).roundId
+            await t.s.post({ kind: 'user' }, { requestId: 'other', to: [B], kind: 'message', text: '另外三件事', workLineId: B })
+            const next = async (text: string) => { expect(t.runner.lastRound(sid).roundId).not.toBe(first); await t.says(B, text) }
+            const helper = async () => { const { lineId: k } = await t.s.open(t.as(B), { kind: 'clone', requestId: 'k', title: 'k', brief: 'k', message: { text: 'k' } }); await t.s.drain(); return k }
+            return { ...t, B, ask: lineId, next, helper, status: () => t.s.line(lineId)!.status }
+        }
+        test('its own words are handed in, not those of the next round, however soon they come', async () => {
+            const t = await asked()
+            await t.says(t.B, '差在价格')
+            await t.next('三件都不大，我自己做。')
+            await t.settle(UNSAID_QUIET_MS)
+            expect(t.given(t.ask)).toEqual([`${UNSAID_MARK}\n\n差在价格`])
+        })
+        test('a clone sent out for it is still at it: nothing is handed in; when its result was read, the words about that are', async () => {
+            const t = await asked()
+            let k = ''
+            await t.says(t.B, '派了分身去查', async () => { k = await t.helper() })
+            await t.next('三件都不大，我自己做。')
+            await t.settle(UNSAID_QUIET_MS); await t.settle(UNSAID_QUIET_MS)
+            expect([t.given(t.ask), t.status()]).toEqual([[], 'running'])
+            await t.says(k, '交好了', () => t.s.deliver(t.as(k), { requestId: 'kd', text: '差在价格和配图' })); await t.settle()
+            await t.s.update(t.as(t.B), { requestId: 'ka', lineId: k, action: 'accept' })
+            // Taken, but B is still at the round that read it: its own answer may come any moment.
+            await t.settle(UNSAID_QUIET_MS)
+            expect(t.given(t.ask)).toEqual([])
+            await t.says(t.B, '查完了：差在价格和配图')
+            await t.settle(UNSAID_QUIET_MS); await t.settle(UNSAID_QUIET_MS)
+            expect(t.given(t.ask)).toEqual([`${UNSAID_MARK}\n\n查完了：差在价格和配图`])
+            expect(t.status()).toBe('closed')
+        })
+        test('its result was read and nobody accepted it: the answer goes out after an hour, not when the clone is archived', async () => {
+            const t = await asked()
+            let k = ''
+            await t.says(t.B, '派了分身去查', async () => { k = await t.helper() })
+            await t.next('三件都不大，我自己做。')
+            await t.says(k, '交好了', () => t.s.deliver(t.as(k), { requestId: 'kd', text: '差在价格和配图' })); await t.settle()
+            await t.says(t.B, '查完了：差在价格和配图')
+            await t.settle(HANDED_IN_MS / 2)
+            expect([t.given(t.ask), t.status()]).toEqual([[], 'running'])
+            await t.settle(HANDED_IN_MS / 2 + UNSAID_QUIET_MS)
+            expect([t.given(t.ask), t.status(), t.s.line(k)!.status]).toEqual([[`${UNSAID_MARK}\n\n查完了：差在价格和配图`], 'closed', 'delivered'])
+        })
+        test('the clone ended without a result: the first words are not passed off as the answer', async () => {
+            const t = await asked()
+            let k = ''
+            await t.says(t.B, '派了分身去查', async () => { k = await t.helper() })
+            await t.next('三件都不大，我自己做。')
+            await t.s.update(t.as(t.B), { requestId: 'kc', lineId: k, action: 'close', force: true })
+            await t.settle(UNSAID_QUIET_MS); await t.settle(UNSAID_QUIET_MS)
+            expect(t.given(t.ask)).toEqual([])
+        })
     })
 })
 
@@ -126,16 +208,14 @@ describe('asked again after the hand-in: at most FOLLOW_UPS times without the us
         await t.s.post(t.as(t.parent), { requestId: `more${i}`, to: [c], kind: 'message', text: `再改一次 ${i}`, workLineId: c }); await t.settle()
         await t.says(c, null, () => t.s.deliver(t.as(c), { requestId: `d${i + 1}`, text: `第 ${i + 1} 版` }))
     }
-    test('the 7th time is refused, the user gets one decision card; the hand-in side is never stopped', async () => {
+    test('the 7th time is refused and the user gets no card; the hand-in side is never stopped', async () => {
         const t = await app(), c = await t.clone()
         await t.says(c, null, () => t.s.deliver(t.as(c), { requestId: 'd0', text: '第 0 版' }))
         for (let i = 0; i < FOLLOW_UPS; i++) await again(t, c, i)
         expect(t.given(c)).toHaveLength(FOLLOW_UPS + 1)
-        await expect(t.s.post(t.as(t.parent), { requestId: 'more-x', to: [c], kind: 'message', text: '还是不行', workLineId: c })).rejects.toMatchObject({ code: 'rate_limited' })
-        expect(cards(t)).toEqual([`A追问自己的分身 ${FOLLOW_UPS} 次，还没定`])
-        // Refused again: still one card.
+        await expect(t.s.post(t.as(t.parent), { requestId: 'more-x', to: [c], kind: 'message', text: '还是不行', workLineId: c })).rejects.toMatchObject({ code: 'rate_limited', next: expect.stringContaining('Take its last delivery') })
         await expect(t.s.post(t.as(t.parent), { requestId: 'more-y', to: [c], kind: 'message', text: '再来', workLineId: c })).rejects.toMatchObject({ code: 'rate_limited' })
-        expect(cards(t)).toHaveLength(1)
+        expect(cards(t)).toEqual([])
         // A retry of one that went through gets its first answer again.
         await expect(t.s.post(t.as(t.parent), { requestId: 'more0', to: [c], kind: 'message', text: '再改一次 0', workLineId: c })).resolves.toBeTruthy()
     })
@@ -148,7 +228,7 @@ describe('asked again after the hand-in: at most FOLLOW_UPS times without the us
         }
         expect(t.given(c)).toHaveLength(FOLLOW_UPS + 1)
         for (const go of [u.tell, u.ask]) await expect(go.call(u, t.as(t.parent), { requestId: `x${go.name}`, to: `line/${c}`, text: '再换' })).rejects.toMatchObject({ code: 'rate_limited' })
-        expect(cards(t)).toHaveLength(1)
+        expect(cards(t)).toEqual([])
         await expect(u.tell(t.as(t.parent), { requestId: 't0', to: `line/${c}`, text: '换一种水果' })).resolves.toBeTruthy()
     })
     test('rework is a follow-up too, and post, send and rework count together', async () => {
@@ -167,7 +247,7 @@ describe('asked again after the hand-in: at most FOLLOW_UPS times without the us
         expect(t.given(c)).toHaveLength(FOLLOW_UPS + 1)
         await expect(t.s.update(t.as(t.parent), { requestId: 'r-x', lineId: c, action: 'rework', text: '再返工' })).rejects.toMatchObject({ code: 'rate_limited' })
         expect(t.s.line(c)!.status).toBe('delivered')
-        expect(cards(t)).toHaveLength(1)
+        expect(cards(t)).toEqual([])
         // The user may still send it back.
         await expect(t.s.update({ kind: 'user' }, { requestId: 'r-user', lineId: c, action: 'rework', text: '用户要返工' })).resolves.toBeTruthy()
     })

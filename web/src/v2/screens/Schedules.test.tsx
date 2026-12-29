@@ -5,12 +5,13 @@ import type { Schedule, ScheduleChange, ScheduleRun, ScheduleWas } from '../api/
 import { SourceError, type DataSource } from '../api/source'
 import { forgetKept } from '../kit'
 import { renderAt } from '../testing/renderPage'
+import { runParts } from './ScheduleDetail'
 
 const plan = (id: string, over: Partial<Schedule> = {}): Schedule => ({ id, employeeId: 'qh', state: 'done', when: '每天 09:00', what: `任务 ${id}`, name: `12-19 · 任务 ${id}`, last: '还没做过', next: '明天 09:00', paused: false, section: 'later', kind: 'repeat', cron: '0 9 * * *', timezone: 'Asia/Tokyo', prompt: `完整内容 ${id}`, ...over })
 /** A small hub: a change is in the list right after it. */
 function hub(list: Schedule[], over: Partial<DataSource> = {}) {
     let rows = [...list], gone: Schedule[] = []
-    const editSchedule = vi.fn(async (id: string, c: ScheduleChange) => { rows = rows.map((s) => (s.id === id ? { ...s, ...c, what: c.name ?? s.what, employeeId: c.employeeId === undefined ? s.employeeId : c.employeeId ?? '' } : s)); return rows.find((s) => s.id === id)! })
+    const editSchedule = vi.fn(async (id: string, c: ScheduleChange) => { rows = rows.map((s) => (s.id === id ? { ...s, ...c, reports: c.reports ?? s.reports, what: c.name ?? s.what, employeeId: c.employeeId === undefined ? s.employeeId : c.employeeId ?? '' } : s)); return rows.find((s) => s.id === id)! })
     const deleteSchedule = vi.fn(async (id: string) => { gone = [...gone, ...rows.filter((s) => s.id === id)]; rows = rows.filter((s) => s.id !== id) })
     const restoreSchedule = vi.fn(async (id: string) => { const s = gone.find((x) => x.id === id)!; rows = [...rows, s]; return s })
     return { editSchedule, deleteSchedule, restoreSchedule, scheduleRuns: vi.fn(async () => [] as ScheduleRun[]), schedules: async () => ({ summary: '', failed: null, schedules: rows }), ...(over as object) }
@@ -18,6 +19,43 @@ function hub(list: Schedule[], over: Partial<DataSource> = {}) {
 const opened = async (id: string) => { fireEvent.click(await screen.findByText(`任务 ${id}`)); return screen.findByRole('dialog', { name: `任务 ${id}` }) }
 const menuOf = async (id: string) => { fireEvent.contextMenu(await screen.findByText(`任务 ${id}`)); return screen.findByRole('menu') }
 const undo = async () => fireEvent.click(await screen.findByRole('button', { name: '撤回' }))
+
+describe('要汇报 or not', () => {
+    it('one press on the line turns it, says what it means, and 撤回 turns it back; how many nobody chose for stands on top', async () => {
+        const h = hub([plan('a', { reports: false }), plan('b', { reports: true, reportsChosen: true })])
+        renderAt('/me/schedules', h)
+        expect(await screen.findByText(/^1 个还没选要不要汇报/)).toBeInTheDocument()
+        fireEvent.click(screen.getByRole('button', { name: '任务 a：还没选' }))
+        await waitFor(() => expect(h.editSchedule).toHaveBeenLastCalledWith('a', { reports: true }, {}))
+        await screen.findByText('要汇报：做完放进收件箱')
+        await undo()
+        // Back to not chosen: 不用汇报 would take its results off the home page.
+        await waitFor(() => expect(h.editSchedule).toHaveBeenLastCalledWith('a', { reports: null }, {}))
+    })
+    it('several at once, and in the window of one', async () => {
+        const h = hub([plan('a', { reports: true, reportsChosen: true }), plan('b', { reports: true, reportsChosen: true })])
+        renderAt('/me/schedules', h)
+        fireEvent.click(within(await opened('a')).getByRole('button', { name: /^做完后/ }))
+        fireEvent.click(screen.getByRole('option', { name: /^不用汇报/ }))
+        await waitFor(() => expect(h.editSchedule).toHaveBeenLastCalledWith('a', { reports: false }, {}))
+        fireEvent.click(screen.getByRole('button', { name: '关上' }))
+        fireEvent.click(within(await menuOf('b')).getByRole('menuitem', { name: '多选' }))
+        fireEvent.click(screen.getByRole('checkbox', { name: /任务 a/ }))
+        fireEvent.click(within(screen.getByRole('toolbar')).getByRole('button', { name: '不用汇报' }))
+        await waitFor(() => expect(h.editSchedule).toHaveBeenLastCalledWith('b', { reports: false }, {}))
+    })
+    it('runs that went well one after the other are one line that opens; the others stand alone', async () => {
+        const r = (id: string, fine: boolean, over: Partial<ScheduleRun> = {}): ScheduleRun => ({ id, state: 'done', when: `今天 0${id}:00`, words: '做完了', summary: `结果 ${id}`, byHand: false, fine, to: { kind: 'item', id: `l${id}` }, ...over })
+        const list = [r('9', true), r('8', true), r('7', true), r('6', false, { state: 'stuck', words: '没做成：额度用完了', summary: undefined }), r('5', true), r('4', true)]
+        expect(runParts(list).map((p) => p.map((x) => x.id).join(''))).toEqual(['987', '6', '5', '4'])
+        renderAt('/me/schedules', hub([plan('a')], { scheduleRuns: vi.fn(async () => list) }))
+        const box = await opened('a')
+        expect(await within(box).findByText('连续 3 次正常')).toBeInTheDocument()
+        expect(within(box).getByText('最近一次：结果 9')).toBeInTheDocument()
+        expect(within(within(box).getByRole('list', { name: '连续 3 次正常', hidden: true })).getAllByRole('listitem', { hidden: true })).toHaveLength(3)
+        expect(within(box).getByText('没做成：额度用完了')).toBeInTheDocument()
+    })
+})
 
 describe('one schedule, changed where it stands', () => {
     it('name, words, time, clock and employee; each says when it runs next, and 撤回 puts the stored value back', async () => {
@@ -113,7 +151,7 @@ describe('what the runs came to', () => {
     it('from the hub: notes of the machine become words, and none of its words show', async () => {
         const run = (id: string, over: object) => ({ id, status: 'failed', byHand: false, plannedAt: 1, at: Date.now() - 60_000, endedAt: null, lineId: 'l1', reportId: null, note: null, summary: null, ...over })
         const items = [run('1', { note: 'LineRefusal: Employee x has no main line.' }), run('2', { note: 'closed' }), run('3', { status: 'skipped', note: 'paused' }), run('4', { note: 'TypeError: x is undefined' }), run('5', { note: '额度用完了' }), run('6', { status: 'done', summary: '**好了**', reportId: 'rep' })]
-        vi.stubGlobal('fetch', async (url: string) => new Response(JSON.stringify(url.endsWith('/runs') ? { items } : { items: [{ id: 'm', mode: 'main' }] })))
+        vi.stubGlobal('fetch', async (url: string) => new Response(JSON.stringify(/\/runs\b/.test(url) ? { items } : { items: [{ id: 'm', mode: 'main' }] })))
         const src = createHubSource({ url: (p) => `http://hub${p}`, token: () => null })
         const got = await src.scheduleRuns('s')
         expect(got.map((r) => r.words)).toEqual(['没做成：那位员工已经不在了', '没做成：中途关了', '这次跳过：员工暂停着', '没做成：没能开工', '没做成：额度用完了', '做完了'])
@@ -284,7 +322,7 @@ describe('changed on another page meanwhile', () => {
         const editSchedule = vi.fn(async (_: string, c: ScheduleChange, was: ScheduleWas = {}) => {
             const cur = { name: now.name, prompt: now.prompt, cron: now.cron, timezone: now.timezone, employeeId: now.employeeId }
             if (Object.entries(was).some(([k, v]) => cur[k as keyof typeof cur] !== v)) throw new SourceError('内容刚在别处改过', 'conflict')
-            return (now = { ...now, ...c, what: c.name ?? now.what, employeeId: c.employeeId ?? now.employeeId })
+            return (now = { ...now, ...c, reports: c.reports ?? now.reports, what: c.name ?? now.what, employeeId: c.employeeId ?? now.employeeId })
         })
         return { h: { ...hub([]), editSchedule, schedules: async () => ({ summary: '', failed: null, schedules: [now] }) }, elsewhere: (o: Partial<Schedule>) => { now = { ...now, ...o } }, get now() { return now } }
     }

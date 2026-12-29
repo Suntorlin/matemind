@@ -19,7 +19,7 @@ describe('rule table', () => {
         await app.kernel.db.query('SELECT 1').get()
         const { seedRules } = await import('./rules')
         seedRules(db, T0 + 1)
-        expect(JSON.parse((db.query("SELECT params FROM monitor_rules WHERE key = 'patrol.queue_wait'").get() as { params: string }).params)).toEqual({ waitMs: 1 })
+        expect(JSON.parse((db.query("SELECT params FROM monitor_rules WHERE key = 'patrol.queue_wait'").get() as { params: string }).params)).toEqual({ waitMs: 1, inboxGroup: 'line_stuck' })
     })
 })
 
@@ -77,7 +77,7 @@ describe('core rules', () => {
         await app.tick(clock.advance(21 * MIN))
         expect(outbox(db, 'line.remind')).toBe(1)
         await app.tick(clock.advance(15 * MIN))
-        const items = db.query("SELECT employee_id, kind FROM inbox_items WHERE dedupe_key = 'rule:patrol.stuck:line:A'").all()
+        const items = db.query("SELECT employee_id, kind FROM inbox_items WHERE dedupe_key = 'rule:line_stuck:line:A'").all()
         expect(items).toEqual([{ employee_id: 'emp1', kind: 'fault' }])
         expect(count(db, "SELECT COUNT(*) AS n FROM line_events WHERE type = 'rule_hit' AND line_id = 'B'")).toBe(0)
         // cooldown: no second remind within the hour
@@ -154,7 +154,7 @@ describe('core rules', () => {
         db.query("INSERT INTO schedules (id, namespace, name, cron, mode, prompt, created_at, updated_at) VALUES ('s1', 'default', '晨报', '0 8 * * *', 'isolated', 'p', 0, 0)").run()
         db.query("INSERT INTO schedule_runs (id, schedule_id, slot_at, status, created_at, updated_at) VALUES ('run1', 's1', ?, 'claimed', ?, ?)").run(T0, T0, T0)
         await app.tick(clock.advance(6 * MIN))
-        const item = db.query("SELECT title FROM inbox_items WHERE dedupe_key = 'rule:watch.run_watchdog:run:run1'").get() as { title: string }
+        const item = db.query("SELECT title FROM inbox_items WHERE dedupe_key = 'rule:watch.run_watchdog:schedule:s1'").get() as { title: string }
         expect(item.title).toContain('晨报')
     })
 })
@@ -210,6 +210,22 @@ describe('guards on executor events (contract .7)', () => {
         expect(titles).toEqual(['会话在等你批准：Bash', '危险命令：推送代码（git push）'])
     })
 
+    test('one card for a line and a kind of command: it counts, and lists them; each stays on record as an event', async () => {
+        const { app, db, clock } = await bootMonitor()
+        const call = (lineId: string, command: string) => app.kernel.events.append({ type: 'tool_call', lineId: lineId as never, data: { sessionId: 's', tool: 'Bash', command }, actor: `line:${lineId}` })
+        line(db, 'A', { kind: 'clone' }); line(db, 'B', { kind: 'clone' })
+        call('A', 'git push origin one'); call('A', 'git push origin two'); call('A', 'npm publish')
+        call('B', 'git push -o header="bearer abcd1234"')
+        await app.tick(clock.advance(1000))
+        call('A', 'git push origin three')
+        await app.tick(clock.advance(1000))
+        const cards = db.query("SELECT line_id AS line, title, count, json_extract(payload, '$.detail') AS detail FROM inbox_items ORDER BY line_id, title").all() as { line: string; title: string; count: number; detail: string }[]
+        expect(cards.map((c) => [c.line, c.title, c.count])).toEqual([['A', '危险命令：发布包', 1], ['A', '危险命令：推送代码（git push）', 3], ['B', '危险命令：推送代码（git push）', 1]])
+        expect(cards[1]!.detail.split('\n').map((l) => l.replace(/^\S+ \S+ /, ''))).toEqual(['git push origin three', 'git push origin two', 'git push origin one'])
+        expect(cards[2]!.detail).not.toContain('abcd1234')
+        expect(count(db, "SELECT COUNT(*) AS n FROM line_events WHERE type = 'rule_hit' AND json_extract(data, '$.ruleKey') = 'guard.danger_command'")).toBe(5)
+    })
+
     test('machine offline for 5 minutes alerts once per hour', async () => {
         const { app, db, clock } = await bootMonitor()
         app.kernel.events.append({ type: 'machine_state', lineId: null, data: { machineId: 'm1', online: true }, actor: 'system:socket' })
@@ -252,6 +268,18 @@ describe('plan §12 rows added without lines code (rows 4, 7, 13, 14, 17, 18)', 
         await app.tick(clock.advance(17 * MIN))
         expect(db.query("SELECT json_extract(payload, '$.lineId') AS l FROM outbox WHERE topic = 'line.remind'").all()).toEqual([{ l: 'R1' }])
         expect(inbox(db, 'rule:watch.run_no_result:run:x2')).toBe(1)
+    })
+
+    test('a run that handed in is not asked why it stands still; its line is put away, unless it works or the user went on in it', async () => {
+        const { app, db, clock } = await bootMonitor()
+        db.query("INSERT INTO schedules (id, namespace, name, cron, mode, prompt, created_at, updated_at) VALUES ('s1', 'default', '晨报', '0 8 * * *', 'isolated', 'p', 0, 0)").run()
+        const add = (n: number, id: string, status: string) => { line(db, id, { kind: 'run', status: 'delivered' }); db.query("INSERT INTO schedule_runs (id, schedule_id, slot_at, line_id, status, created_at, updated_at) VALUES (?, 's1', ?, ?, ?, ?, ?)").run(`x${n}`, n, id, status, T0, T0) }
+        add(1, 'A', 'started'); add(2, 'Over', 'done'); add(3, 'Works', 'done'); add(4, 'Talks', 'done')
+        round(db, 'r', 'Works', 'running', T0)
+        queueItem(db, 'q', 'Talks', 'completed', T0)
+        for (let i = 0; i < 5; i++) await app.tick(clock.advance(20 * MIN))
+        expect(db.query("SELECT json_extract(payload, '$.lineId') AS l FROM outbox WHERE topic = 'line.remind' AND payload LIKE '%晨报%'").all()).toEqual([])
+        expect(db.query("SELECT DISTINCT json_extract(payload, '$.lineId') AS l FROM outbox WHERE topic = 'line.close'").all()).toEqual([{ l: 'Over' }])
     })
 
     test('row 13: a line past its deadline goes to the inbox once', async () => {
@@ -316,7 +344,7 @@ describe('chaos M1: reminders do not pile up', () => {
         round(db, 'rb', 'B', 'running', T0)
         for (let i = 0; i < 73 * 6; i++) await app.tick(clock.advance(10 * MIN))
         expect(outbox(db, 'line.remind')).toBe(1)
-        expect(count(db, "SELECT count AS n FROM inbox_items WHERE dedupe_key = 'rule:patrol.stuck:line:B'")).toBe(1)
+        expect(count(db, "SELECT count AS n FROM inbox_items WHERE dedupe_key = 'rule:line_stuck:line:B'")).toBe(1)
         app.kernel.events.append({ type: 'user_message', lineId: 'B' as never, data: { messageId: 'm' }, actor: 'user' })
         for (let i = 0; i < 4; i++) await app.tick(clock.advance(10 * MIN))
         expect(outbox(db, 'line.remind')).toBe(2)
@@ -330,7 +358,7 @@ describe('chaos M1: reminders do not pile up', () => {
         MACHINE_DOWN(app, 'm3')
         for (let i = 0; i < 73 * 6; i++) await app.tick(clock.advance(10 * MIN))
         expect(outbox(db, 'line.remind')).toBe(0)
-        expect(count(db, "SELECT COUNT(*) AS n FROM inbox_items WHERE dedupe_key = 'rule:patrol.stuck:line:C'")).toBe(0)
+        expect(count(db, "SELECT COUNT(*) AS n FROM inbox_items WHERE dedupe_key = 'rule:line_stuck:line:C'")).toBe(0)
         expect(count(db, "SELECT COUNT(*) AS n FROM inbox_items WHERE dedupe_key = 'rule:watch.machine_offline:machine:m3'")).toBe(1)
     })
 })
@@ -355,7 +383,7 @@ describe('chaos re-test: M1 reminders that enqueue, M2 heal loop', () => {
         queueItem(db, 'q1', 'Q', 'pending', T0)
         for (let i = 0; i < 73 * 6; i++) await app.tick(clock.advance(10 * MIN))
         expect(outbox(db, 'line.revive')).toBe(1)
-        expect(count(db, "SELECT count AS n FROM inbox_items WHERE dedupe_key = 'rule:patrol.queue_wait:line:Q'")).toBe(1)
+        expect(count(db, "SELECT count AS n FROM inbox_items WHERE dedupe_key = 'rule:line_stuck:line:Q'")).toBe(1)
         expect(count(db, "SELECT COUNT(*) AS n FROM line_events WHERE type = 'heal'")).toBe(1)
         // A new problem on the same line (a newer oldest message) is healed again.
         db.query("UPDATE line_queue SET status = 'completed' WHERE id = 'q1'").run()
@@ -461,7 +489,7 @@ describe('auth alerts from the v2 deploy', () => {
         expect(p).toEqual({ state: 'auth_failed', inboxGroup: 'account_auth', custom: 1 })
         db.query("UPDATE monitor_rules SET params = '{\"waitMs\":1}' WHERE key = 'patrol.queue_wait'").run()
         seedRules(db, T0 + 2)
-        expect(JSON.parse((db.query("SELECT params FROM monitor_rules WHERE key = 'patrol.queue_wait'").get() as { params: string }).params)).toEqual({ waitMs: 1 })
+        expect(JSON.parse((db.query("SELECT params FROM monitor_rules WHERE key = 'patrol.queue_wait'").get() as { params: string }).params)).toEqual({ waitMs: 1, inboxGroup: 'line_stuck' })
     })
 })
 
@@ -482,7 +510,27 @@ describe('auth sweep: unknown and stale accounts', () => {
     })
 })
 
-describe('inbox items carry the employee and the line', () => {
+describe('inbox items carry the employee and the line (v2-web)', () => {
+    test('the same issue told twice, also by two employees, has one card; one that has its own card keeps it', async () => {
+        const { app, db, clock } = await bootMonitor()
+        const issue = (id: string, employee: string, text: string, at: number) => db.query("INSERT INTO issues (id, namespace, employee_id, text, status, source, created_at, updated_at) VALUES (?, 'default', ?, ?, 'open', 'log', ?, ?)").run(id, employee, text, at, at)
+        const cards = () => db.query("SELECT dedupe_key AS k, count FROM inbox_items WHERE status = 'open' AND dedupe_key LIKE 'rule:patrol.issue_escalate:%' ORDER BY k").all()
+        issue('a', 'e1', '本机日历授权（example cli）已过期，需用户重跑 example login。', T0)
+        issue('b', 'e2', '日历读不了：本机 example cli 授权过期，需 sam 跑 example login', T0 + 1)
+        issue('c', 'e1', '首页菜单打开后偏到一边', T0 + 2)
+        await app.tick(clock.advance(3 * 24 * 60 * MIN + MIN))
+        expect(cards()).toEqual([{ k: 'rule:patrol.issue_escalate:issue:a', count: 2 }, { k: 'rule:patrol.issue_escalate:issue:c', count: 1 }])
+        // From before cards were shared: it stays.
+        app.kernel.inbox.put({ kind: 'fault', title: '遗留问题', lineId: null, employeeId: 'e2', dedupeKey: 'rule:patrol.issue_escalate:issue:b', payload: { ruleKey: 'patrol.issue_escalate', target: 'issue:b', detail: 'x' } })
+        await app.tick(clock.advance(10 * MIN))
+        await app.tick(clock.advance(10 * MIN))
+        expect(cards()).toHaveLength(3)
+        // The oldest is solved: its card goes.
+        db.query("UPDATE issues SET status = 'closed' WHERE id IN ('a','b')").run()
+        await app.tick(clock.advance(10 * MIN))
+        expect(cards()).toEqual([{ k: 'rule:patrol.issue_escalate:issue:c', count: 1 }])
+    })
+
     test('issue_escalate fills employeeId from the issue, lineId from a source that names a line', async () => {
         const { app, db, clock } = await bootMonitor()
         line(db, 'L1', { kind: 'clone', employee: 'emp-a' })
@@ -498,5 +546,189 @@ describe('inbox items carry the employee and the line', () => {
             { dedupe_key: 'rule:patrol.issue_escalate:issue:i-log', employee_id: 'emp-a', line_id: 'L1' },
             { dedupe_key: 'rule:patrol.issue_escalate:issue:i-mig', employee_id: 'emp-b', line_id: null },
         ])
+    })
+})
+
+describe('one stuck line, one card, in words of a person', () => {
+    const cards = (db: import('bun:sqlite').Database) => db.query("SELECT title, status, count, json_extract(payload, '$.detail') AS detail FROM inbox_items WHERE line_id = 'S' ORDER BY rowid").all() as { title: string; status: string; count: number; detail: string }[]
+    const setup = async () => {
+        const t = await bootMonitor()
+        t.db.exec("CREATE TABLE IF NOT EXISTS employees (id TEXT PRIMARY KEY, name TEXT)")
+        t.db.query("INSERT INTO employees (id, name) VALUES ('sn', '小文')").run()
+        line(t.db, 'S', { kind: 'main', employee: 'sn' })
+        const go = async (min: number) => { for (let i = 0; i < min; i++) await t.app.tick(t.clock.advance(MIN)) }
+        const step = () => t.app.kernel.events.append({ type: 'tool_call', lineId: 'S' as never, data: { sessionId: 's', tool: 'Bash' } as never, actor: 'system:v1' })
+        return { ...t, go, step }
+    }
+
+    test('a turn that hangs with words behind it: one card, its time goes on, and it closes by itself', async () => {
+        const t = await setup()
+        round(t.db, 'r', 'S', 'running', T0)
+        queueItem(t.db, 'q', 'S', 'pending', T0)
+        await t.go(60)
+        expect(cards(t.db)).toHaveLength(1)
+        expect(cards(t.db)[0]).toMatchObject({ title: '小文卡住 60 分钟了，1 条消息在等', status: 'open' })
+        expect(cards(t.db)[0]!.detail).toContain('放开它')
+        await t.go(330)
+        expect(cards(t.db)).toHaveLength(1)
+        expect(cards(t.db)[0]!.title).toBe('小文卡住 6 小时了，1 条消息在等')
+        t.db.query("UPDATE line_rounds SET status = 'aborted'").run()
+        t.db.query("UPDATE line_queue SET status = 'completed'").run()
+        await t.go(2)
+        expect(cards(t.db).map((c) => c.status)).toEqual(['done'])
+        expect(JSON.stringify(cards(t.db))).not.toMatch(/line-|revive|注入|自愈|patrol/)
+    })
+
+    test('let go and hung again within the hour: a second card at once, not after the 6 hours', async () => {
+        const t = await setup()
+        round(t.db, 'r', 'S', 'running', T0)
+        await t.go(40)
+        t.db.query("UPDATE line_rounds SET status = 'aborted'").run()
+        t.db.query("UPDATE inbox_items SET status = 'done' WHERE line_id = 'S'").run() // what 放开它 does
+        await t.go(2)
+        round(t.db, 'r2', 'S', 'running', t.clock.now())
+        await t.go(40)
+        expect(cards(t.db).map((c) => c.status)).toEqual(['done', 'open'])
+    })
+
+    test('words behind a turn that goes on are no problem: no card, no heal', async () => {
+        const t = await setup()
+        round(t.db, 'r', 'S', 'running', T0)
+        queueItem(t.db, 'q', 'S', 'pending', T0)
+        for (let i = 0; i < 12; i++) { await t.go(10); t.step() }
+        expect(cards(t.db)).toEqual([])
+        expect(outbox(t.db, 'line.revive')).toBe(0)
+    })
+
+    test('nobody takes the words up: woken once, then a card that says so', async () => {
+        const t = await setup()
+        queueItem(t.db, 'q', 'S', 'pending', T0)
+        await t.go(25)
+        expect(outbox(t.db, 'line.revive')).toBe(1)
+        expect(cards(t.db).map((c) => c.title)).toEqual(['小文有 1 条消息等了 25 分钟，还没开始看'])
+    })
+
+    test('a card from before the rules shared one closes too', async () => {
+        const t = await setup()
+        t.app.kernel.inbox.put({ kind: 'fault', title: '线 line-main-x 已 35 分钟没有进展', lineId: 'S' as never, employeeId: 'sn', dedupeKey: 'rule:patrol.stuck:line:S', payload: { ruleKey: 'patrol.stuck', target: 'line:S', detail: 'x' } })
+        await t.go(2)
+        expect(cards(t.db).map((c) => c.status)).toEqual(['done'])
+    })
+})
+
+describe('one card for one schedule, however many of its runs went wrong', () => {
+    const KEY = 'rule:watch.run_watchdog:schedule:'
+    const HOUR = 60 * MIN
+    async function hourly() {
+        const { app, db, clock } = await bootMonitor()
+        const schedule = (id: string, name: string, max = 30) => db.query("INSERT INTO schedules (id, namespace, name, cron, mode, prompt, enabled, max_minutes, employee_id, created_at, updated_at) VALUES (?, 'default', ?, '0 * * * *', 'isolated', 'p', 1, ?, 'E', 0, 0)").run(id, name, max)
+        const run = (id: string, status = 'started', s = 's1') => {
+            const at = clock.now(), up = status === 'started'
+            if (up) line(db, `L-${id}`, { kind: 'run', at })
+            db.query('INSERT INTO schedule_runs (id, schedule_id, slot_at, line_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, s, at, up ? `L-${id}` : null, status, at, at)
+        }
+        const over = (id: string, status = 'done', note: string | null = null) => db.query('UPDATE schedule_runs SET status = ?, note = ?, updated_at = ? WHERE id = ?').run(status, note, clock.now(), id)
+        const cards = (s = 's1') => db.query("SELECT id, title, line_id AS line, status, count FROM inbox_items WHERE dedupe_key = ? ORDER BY created_at, id").all(KEY + s) as { id: string; title: string; line: string | null; status: string; count: number }[]
+        const open = (s = 's1') => cards(s).filter((c) => c.status === 'open')
+        const wait = (minutes: number) => app.tick(clock.advance(minutes * MIN))
+        const dismiss = (id: string) => app.router['handlers'].get('inboxAct')!({ params: { id }, body: { action: 'dismiss' }, query: undefined, raw: new Request('http://x') } as never)
+        schedule('s1', '巡检')
+        return { app, db, clock, schedule, run, over, cards, open, wait, dismiss }
+    }
+
+    test('three too long in a row: the same card says 3 and opens the newest; another schedule has its own', async () => {
+        const t = await hourly()
+        t.schedule('s2', '巡检')
+        t.run('a'); t.run('z', 'started', 's2'); await t.wait(31)
+        expect(t.open()).toMatchObject([{ title: '定时「巡检」超过 30 分钟还没结束', line: 'L-a' }])
+        await t.wait(29); t.run('b'); await t.wait(31)
+        await t.wait(29); t.run('c'); await t.wait(31)
+        const [card] = t.cards()
+        expect(t.cards()).toHaveLength(1)
+        expect(card).toMatchObject({ title: '连续 3 次出问题：定时「巡检」超过 30 分钟还没结束', line: 'L-c', status: 'open' })
+        expect(t.open('s2')).toMatchObject([{ title: '定时「巡检」超过 30 分钟还没结束', line: 'L-z' }])
+        expect(t.db.query("SELECT json_extract(payload, '$.target') AS t FROM inbox_items WHERE id = ?").get(card!.id)).toEqual({ t: 'run:c' })
+    })
+
+    test('one that goes well closes the card and starts the count anew', async () => {
+        const t = await hourly()
+        t.run('a'); await t.wait(60); t.run('b'); await t.wait(31)
+        expect(t.open()[0]!.title).toStartWith('连续 2 次')
+        await t.wait(29); t.run('c'); await t.wait(5)
+        expect(t.open()).toHaveLength(1)
+        t.over('c'); await t.wait(1)
+        expect(t.cards()).toMatchObject([{ status: 'done' }])
+        await t.wait(54); t.run('d'); await t.wait(31)
+        expect(t.open()).toMatchObject([{ title: '定时「巡检」超过 30 分钟还没结束', line: 'L-d' }])
+    })
+
+    test('late, failed and never up all count; not over yet, skipped and closed by somebody do not', async () => {
+        const t = await hourly()
+        t.run('late'); await t.wait(40); t.over('late'); await t.wait(1)
+        expect(t.open()).toHaveLength(0)
+        t.run('skip', 'skipped'); await t.wait(1); t.run('shut'); await t.wait(1); t.over('shut', 'failed', 'closed')
+        t.run('fail'); await t.wait(1); t.over('fail', 'failed', 'line_failed'); await t.wait(1)
+        expect(t.open()).toMatchObject([{ title: '连续 2 次出问题：定时「巡检」没做成', line: 'L-fail' }])
+        t.run('going'); await t.wait(1); t.run('down', 'claimed'); await t.wait(6)
+        expect(t.open()).toMatchObject([{ title: '连续 3 次出问题：定时「巡检」6 分钟没起来', line: null }])
+        // Switched off: no run will come that closes it.
+        t.over('down', 'skipped'); t.over('going'); t.db.query("DELETE FROM schedule_runs WHERE id = 'going'").run()
+        t.db.query("UPDATE schedules SET enabled = 0 WHERE id = 's1'").run(); await t.wait(1)
+        expect(t.open()).toHaveLength(0)
+    })
+
+    test('failed at once: a card with the reason, also of one that runs only once; it stays until one goes well', async () => {
+        const t = await hourly()
+        t.db.query("UPDATE schedules SET cron = '@once 2027-01-01T00:00:00.000Z', enabled = 0 WHERE id = 's1'").run()
+        t.run('a'); await t.wait(1); t.over('a', 'failed', '额度用完了'); await t.wait(1); await t.wait(60)
+        expect(t.open()).toMatchObject([{ title: '定时「巡检」没做成', line: 'L-a' }])
+        expect(t.db.query("SELECT json_extract(payload, '$.detail') AS d FROM inbox_items WHERE status = 'open' AND dedupe_key LIKE '%:schedule:s1'").get()).toEqual({ d: '额度用完了' })
+        t.run('b'); await t.wait(1); t.over('b'); await t.wait(1)
+        expect(t.open()).toHaveLength(0)
+    })
+
+    test('asked again hours after it had handed in: no card', async () => {
+        const t = await hourly()
+        for (const id of ['c', 'd']) {
+            t.run(id); await t.wait(2)
+            t.db.query("INSERT INTO deliveries (id, namespace, line_id, kind, text, created_at) VALUES (?, 'default', ?, 'result', 'x', ?)").run(id, `L-${id}`, t.clock.now())
+            t.clock.advance(HOUR); t.over(id); await t.wait(1)
+        }
+        expect(t.cards()).toHaveLength(0)
+    })
+
+    test('知道了: the same run stays away, also after days; the next bad one is told at once, with the new count', async () => {
+        const t = await hourly()
+        t.run('a'); await t.wait(31)
+        await t.dismiss(t.open()[0]!.id)
+        for (let i = 0; i < 20; i++) await t.wait(12 * 60)
+        expect(t.open()).toHaveLength(0)
+        t.run('b'); await t.wait(31)
+        await t.dismiss(t.open()[0]!.id)
+        // Within the hour of the last one: the cooldown of a run is its own.
+        t.run('c'); await t.wait(31)
+        expect(t.open()).toMatchObject([{ title: '连续 3 次出问题：定时「巡检」超过 30 分钟还没结束', line: 'L-c' }])
+        await t.wait(1)
+        expect(t.cards()).toHaveLength(3)
+    })
+
+    test('it came up late, its card closed by itself, then it ran too long: told again', async () => {
+        const t = await hourly()
+        t.run('a', 'claimed'); await t.wait(6)
+        expect(t.open()).toHaveLength(1)
+        line(t.db, 'L-a', { kind: 'run' }); t.over('a', 'started'); t.db.query("UPDATE schedule_runs SET line_id = 'L-a' WHERE id = 'a'").run(); await t.wait(1)
+        expect(t.open()).toHaveLength(0)
+        await t.wait(31)
+        expect(t.open()).toMatchObject([{ title: '定时「巡检」超过 30 分钟还没结束', line: 'L-a' }])
+    })
+
+    test('the cards from before, one for each run, close; what still runs too long gets the new one', async () => {
+        const t = await hourly()
+        t.run('a'); t.clock.advance(31 * MIN)
+        for (const id of ['a', 'gone']) t.app.kernel.inbox.put({ kind: 'fault', title: 't', lineId: null, employeeId: null, dedupeKey: `rule:watch.run_watchdog:run:${id}`, payload: { ruleKey: 'watch.run_watchdog', target: `run:${id}`, detail: 'd' } } as never)
+        t.db.query("INSERT INTO monitor_cooldowns (rule_key, target, until_at) VALUES ('watch.run_watchdog', 'run:a', ?)").run(t.clock.now() + HOUR)
+        await t.wait(1); await t.wait(1)
+        expect(count(t.db, "SELECT COUNT(*) AS n FROM inbox_items WHERE dedupe_key LIKE 'rule:watch.run_watchdog:run:%' AND status IN ('open','seen')")).toBe(0)
+        expect(t.open()).toHaveLength(1)
     })
 })

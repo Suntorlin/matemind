@@ -1,22 +1,27 @@
 /**
  * How much employees may talk among themselves: one employee starts at most 20 messages to others in an hour,
- * and two lines that went back and forth 6 times without the user stop there; the user then gets the question.
- * What the user says in one of the two lines, also as the answer to that question, starts the count again.
+ * and two lines that asked each other 6 times without the user stop asking. The one who asks then decides it.
+ * The user gets no card about it: it asked them to referee work they had not seen.
+ * A question that only they can answer still goes to them, in its own words, with ask_user.
+ * Only asks count for that. A tell, and an @ in a
+ * group (nobody can say if it asks something), have a limit of their own that stops an echo.
+ * What the user says in one of the two lines starts both counts again.
  */
 import { actorKey, type Actor } from '@matemind/protocol/v2'
 import type { V2Kernel } from '../kernel/ports'
-import { safeLine } from './conclusion'
 import { refuse } from './errors'
 
 export const TALK_PER_HOUR = 20
-/** 小哈 asks everybody, and everybody tells 小哈: more, but not without end (replies to replies filled a group of 47). */
+/** 小哈 asks everybody, and everybody tells 小哈: more, but not without end (replies to replies can fill a group). */
 export const TALK_PER_HOUR_XIAOHA = 60
 export const TALK_ROUNDS = 6
+/** Tells and @ between two lines in 24 hours without the user. */
+export const TALK_NOTES = 30
 const HOUR = 3_600_000
 
 /** Called before an ask, a tell or an @ in a group is written; throws the refusal. */
 /** already: how many others the same message goes to before this one (they are not written yet, and count). */
-export function checkTalk(kernel: V2Kernel, actor: Actor, input: { to: string; text: string; requestId: string; already?: number }): void {
+export function checkTalk(kernel: V2Kernel, actor: Actor, input: { to: string; text: string; requestId: string; ask: boolean; already?: number }): void {
     if (actor.kind !== 'line') return
     const { db, namespace: ns } = kernel, now = kernel.clock.now(), from = String(actor.lineId), to = input.to
     const who = (id: string) => db.query('SELECT s.employee_id AS id, r.position FROM line_specs s LEFT JOIN employee_roles r ON r.employee_id = s.employee_id AND r.namespace = s.namespace WHERE s.line_id = ? AND s.namespace = ?').get(id, ns) as { id: string | null; position: string | null } | null
@@ -35,31 +40,25 @@ export function checkTalk(kernel: V2Kernel, actor: Actor, input: { to: string; t
     if (xiaoha) return
 
     const since = (db.query(`SELECT coalesce(max(created_at), 0) AS at FROM line_queue WHERE destination_line_id IN (?, ?) AND sender_line_id IS NULL AND kind IN ('message','trigger')`).get(from, to) as { at: number }).at
-    const pair = db.query(`SELECT count(*) AS n FROM line_queue q WHERE ${SAID} AND q.created_at >= ? AND ((q.sender_line_id = ? AND q.destination_line_id = ?) OR (q.sender_line_id = ? AND q.destination_line_id = ?))`)
-        .get(ns, Math.max(since, now - 24 * HOUR), from, to, to, from) as { n: number }
-    if (pair.n < TALK_ROUNDS) return
-    const nameA = nameOf(kernel, a.id) ?? '一位员工', nameB = nameOf(kernel, b.id) ?? '另一位员工'
-    const title = (db.query('SELECT title FROM line_specs WHERE line_id = ?').get(from) as { title: string | null } | null)?.title
-    db.transaction(() => kernel.inbox.put({
-        kind: 'decision', title: `${nameA}和${nameB}来回问了 ${pair.n} 次，还没定`, lineId: from as never, employeeId: a.id as never, dedupeKey: `talk:${[from, to].sort().join(':')}:${since}`,
-        payload: {
-            question: `${nameA}和${nameB}${title ? `为「${safeLine(title, 40)}」` : ''}来回问了 ${pair.n} 次，还没定。最后一句是：${safeLine(input.text, 80)}`,
-            options: [{ id: 'go', label: '让他们接着商量' }, { id: 'own', label: '不用再问，按自己的判断做' }], source: `talk:${from}`,
-        },
-    } as never))()
-    refuse('rate_limited', `You and ${nameB} went back and forth ${pair.n} times without the user. Matemind has asked the user now.`, 'Do not ask again. Go on with what does not depend on it; the answer of the user comes to this line.')
+    // The two kinds do not touch each other: a full count of asks stops no tell, and the other way round.
+    const n = (db.query(`SELECT count(*) AS n FROM line_queue q WHERE ${SAID} AND q.kind ${input.ask ? '=' : '<>'} 'ask' AND q.created_at >= ? AND ((q.sender_line_id = ? AND q.destination_line_id = ?) OR (q.sender_line_id = ? AND q.destination_line_id = ?))`)
+        .get(ns, Math.max(since, now - 24 * HOUR), from, to, to, from) as { n: number }).n
+    if (n < (input.ask ? TALK_ROUNDS : TALK_NOTES)) return
+    const nameB = nameOf(kernel, b.id) ?? '另一位员工'
+    if (!input.ask) refuse('rate_limited', `You and ${nameB} sent each other ${n} messages in 24 hours without the user; ${TALK_NOTES} is the limit. This one was not sent.`, 'Do not send it again. Go on with your own work. Only if you cannot go on without an answer, use kind=ask.')
+    refuse('rate_limited', `You and ${nameB} asked each other ${n} times without the user; ${TALK_ROUNDS} is the limit. This question was not sent.`, 'Do not ask again. Decide it yourself with what you know, go on, and write in your hand-in what you decided and why. Only if nobody but the user can decide it, ask that question itself with ask_user.')
 }
 
 /**
- * a delivered clone can deliver again after one more word. Its own employee's lines may ask it again at most
- * FOLLOW_UPS times since the user last spoke in either line; the next one is refused and the user gets the question. Only the
- * asking side is stopped: a refused hand-in would hang its report nowhere.
+ * A delivered clone can deliver again after one more word. Its own employee's lines may ask it again at most
+ * FOLLOW_UPS times since the user last spoke in either line; the next one is refused. The user gets no card about it (see
+ * above). Only the asking side is stopped: a refused hand-in would hang its report nowhere.
  */
 export const FOLLOW_UPS = 6
 export function checkFollowUp(kernel: V2Kernel, actor: Actor, input: { to: string; text: string; requestId: string }): void {
     if (actor.kind !== 'line') return
     const { db, namespace: ns } = kernel, now = kernel.clock.now(), from = String(actor.lineId), to = input.to
-    const dest = db.query(`SELECT w.kind, w.status, s.employee_id AS emp, s.title FROM work_lines w JOIN line_specs s ON s.line_id = w.id WHERE w.id = ? AND w.namespace = ?`).get(to, ns) as { kind: string; status: string; emp: string | null; title: string | null } | null
+    const dest = db.query(`SELECT w.kind, w.status, s.employee_id AS emp FROM work_lines w JOIN line_specs s ON s.line_id = w.id WHERE w.id = ? AND w.namespace = ?`).get(to, ns) as { kind: string; status: string; emp: string | null } | null
     if (!dest || dest.kind !== 'clone' || dest.status !== 'delivered' || !dest.emp) return
     const own = db.query('SELECT employee_id AS emp FROM line_specs WHERE line_id = ? AND namespace = ?').get(from, ns) as { emp: string | null } | null
     if (own?.emp !== dest.emp) return
@@ -69,15 +68,7 @@ export function checkFollowUp(kernel: V2Kernel, actor: Actor, input: { to: strin
     if (!first) return
     const n = (db.query(`SELECT count(*) AS n FROM line_queue WHERE sender_line_id = ? AND destination_line_id = ? AND created_at >= ? AND kind IN ('message','ask','tell')`).get(from, to, first) as { n: number }).n
     if (n < FOLLOW_UPS) return
-    const name = nameOf(kernel, dest.emp) ?? '一位员工'
-    db.transaction(() => kernel.inbox.put({
-        kind: 'decision', title: `${name}追问自己的分身 ${n} 次，还没定`, lineId: from as never, employeeId: dest.emp as never, dedupeKey: `followup:${from}:${to}:${since}`,
-        payload: {
-            question: `${name}${dest.title ? `为「${safeLine(dest.title, 40)}」` : ''}追问自己的分身 ${n} 次，分身每次都重新交了。最后一句是：${safeLine(input.text, 80)}`,
-            options: [{ id: 'go', label: '让它接着改' }, { id: 'own', label: '不用再问，用最后一版' }], source: `followup:${from}`,
-        },
-    } as never))()
-    refuse('rate_limited', `You asked this clone ${n} times after it handed in, without the user. Matemind has asked the user now.`, 'Do not ask it again. Use its last delivery; the answer of the user comes to this line.')
+    refuse('rate_limited', `You asked this clone ${n} times after it handed in, without the user; ${FOLLOW_UPS} is the limit. This was not sent.`, 'Do not ask it again. Take its last delivery and finish what is left yourself. If much is left, open one new clone with everything that is still wrong in one brief. Do not ask the user about this.')
 }
 
 /** The employees table is v1's: an instance without it has no names. */

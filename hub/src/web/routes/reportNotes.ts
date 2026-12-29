@@ -43,6 +43,13 @@ export function createReportNotesRoutes(options: {
         }
 
         let sessionId = report.sessionId
+        const text = `用户在报告「${report.title}」的页面上写了批注和选择，请逐条处理：\n\n${parsed.data.text}`
+        // It ended, or its line works in a newer session: the line takes the notes and goes on with its conversation.
+        if (!engine.getSession(sessionId)?.active) {
+            const taken = await engine.tellLine(sessionId, text).catch((error: unknown) => error instanceof Error ? error : new Error(String(error)))
+            if (taken instanceof Error) return c.json({ error: taken.message, code: 'refused' }, 409)
+            if (taken) return c.json({ ok: true, sessionId })
+        }
         if (!engine.getSession(sessionId)?.active) {
             const resumed = await engine.resumeSession(sessionId, namespace)
             if (resumed.type === 'error') {
@@ -52,7 +59,7 @@ export function createReportNotesRoutes(options: {
         }
 
         await engine.sendMessage(sessionId, {
-            text: `用户在报告「${report.title}」的页面上写了批注和选择，请逐条处理：\n\n${parsed.data.text}`,
+            text,
             sentFrom: 'webapp'
         })
         return c.json({ ok: true, sessionId })

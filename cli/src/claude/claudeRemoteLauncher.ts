@@ -1,9 +1,10 @@
-import React from "react";
+import type React from "react";
 import { ManagedClaudeRemote } from './accounts/managedRemote';
+import { isAccountRefusal } from './accounts/handoff';
+import { SpentAccounts } from './accounts/spent';
 import { loadAccounts } from './accounts/profiles';
 import { configuration } from '@/configuration';
 import { Session } from "./session";
-import { RemoteModeDisplay } from "@/ui/ink/RemoteModeDisplay";
 import { claudeRemote } from "./claudeRemote";
 import { PermissionHandler } from "./utils/permissionHandler";
 import { Future } from "@/utils/future";
@@ -43,8 +44,10 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
         this.session = session;
     }
 
-    protected createDisplay(context: RemoteLauncherDisplayContext): React.ReactElement {
-        return React.createElement(RemoteModeDisplay, context);
+    protected async createDisplay(context: RemoteLauncherDisplayContext): Promise<React.ReactElement> {
+        // The default export: in the pack (scripts/build-bundle.ts) a CommonJS module has no other.
+        const [react, { RemoteModeDisplay }] = await Promise.all([import('react'), import('@/ui/ink/RemoteModeDisplay')]);
+        return react.default.createElement(RemoteModeDisplay, context);
     }
 
     private async abort(): Promise<void> {
@@ -101,7 +104,8 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
             const selected = process.env.MATEMIND_CLAUDE_ACCOUNT || config.initialAccount;
             if (!config.profiles.some(p => p.id === selected && p.enabled !== false)) throw new Error('所选账号不存在或已停用');
             managed = new ManagedClaudeRemote({ ...config, initialAccount: selected,
-                autoSwitch: process.env.MATEMIND_CLAUDE_ACCOUNT_AUTO ? process.env.MATEMIND_CLAUDE_ACCOUNT_AUTO === '1' : config.autoSwitch });
+                autoSwitch: process.env.MATEMIND_CLAUDE_ACCOUNT_AUTO ? process.env.MATEMIND_CLAUDE_ACCOUNT_AUTO === '1' : config.autoSwitch },
+                undefined, undefined, new SpentAccounts(configuration.happyHomeDir));
         }
         // rate_limit_event only carries one representative window; poll the oauth
         // usage API for the full set (weekly + model-scoped buckets like Fable).
@@ -128,8 +132,17 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                 // above on first verify or handoff — refresh for the active dir.
                 lastUsagePoll = 0;
                 pollUsage(0);
+            },
+            onTurnHeld: () => session.client.holdReady(),
+            onTurnResumed: () => { session.client.releaseReady(); },
+            onTurnRefused: ({ reason, resetsAt }) => {
+                session.client.releaseReady();
+                session.client.sendSessionEvent({ type: 'ready', outcome: 'failed', ...(reason === 'quota' ? { quota: { resetsAt } } : {}) });
             } }, () => session.thinking || !!session.getRunningAgent())
             : claudeRemote(options);
+
+        // This hook comes before the refused turn itself. The result that follows says what becomes of the turn (managedRemote).
+        if (managed) session.setStopFailureListener((failure) => { if (isAccountRefusal(failure)) session.client.holdReady(); });
 
         this.setupAbortHandlers(session.client.rpcHandlerManager, {
             onAbort: () => this.handleAbortRequest(),
@@ -488,6 +501,8 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
                     this.abortFuture?.resolve(undefined);
                     this.abortFuture = null;
                     logger.debug('[remote]: launch done');
+                    // Broken off between two accounts: nobody else will end the round. Words still in the queue are its work: they go next.
+                    if (session.client.releaseReady() && (controller.signal.aborted || session.queue.size() === 0)) session.client.sendSessionEvent({ type: 'ready', outcome: controller.signal.aborted ? 'aborted' : 'failed' });
                     if (controller.signal.aborted) session.client.settleStoppedRound();
                     permissionHandler.reset();
                     modeHash = null;
@@ -496,6 +511,7 @@ class ClaudeRemoteLauncher extends RemoteLauncherBase {
             }
         } finally {
             clearInterval(usageTimer);
+            session.setStopFailureListener(null);
             if (this.permissionHandler) {
                 this.permissionHandler.reset();
                 this.permissionHandler.dispose();

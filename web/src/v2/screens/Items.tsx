@@ -1,12 +1,12 @@
-import { inTwo } from '@/i18n/runtime'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useMinuteClock } from '@/hooks/useMinuteClock'
 import { useItems } from '../api/hooks'
 import type { Item } from '../api/model'
-import { Avatar, BarHead, Body, Button, Empty, IconAsk, IconNote, IconPause, IconRun, Last, ListRow, Load, P, Page, Pick, Row, RowWith, SearchBox, Shelf, addsTo, useEmployeeMap, useGo, useKeptPlace, useWide, walkRows } from '../kit'
+import { Avatar, BarHead, Body, Button, Empty, IconAsk, IconFile, IconRun, IconStuck, Last, ListRow, Load, P, Page, Pick, Row, RowWith, SearchBox, Shelf, addsTo, useEmployeeMap, useGo, useKeptPlace, useWide, walkRows } from '../kit'
 import { backAt, isPaused, isSnoozed, useItemActions, useRowMenu } from './itemActions'
-import { Bunched, bunched, hitsOf, partOf } from './Bunch'
-import { Batch, Grouped, Kept, NO_ITEMS, NewNote, SEARCH_FROM, VIEWS, byPerson, firstOpen, groupsOf, tickAll, useHandOver, useLeft, usePicked, type LeftList, type View } from './ItemList'
+import { Release } from './release'
+import { Bunched, bunched, hangMark, hitsOf, partOf, runsTogether } from './Bunch'
+import { Batch, Grouped, Kept, NO_ITEMS, NewNote, SEARCH_FROM, VIEWS, byPerson, countsOf, firstOpen, groupsOf, tickAll, useHandOver, useLeft, usePicked, type LeftList, type View } from './ItemList'
 
 export { isHanded } from './itemActions'
 
@@ -19,7 +19,7 @@ export function ItemsPage() {
     const q = useItems(), names = useEmployeeMap(), wide = useWide(), go = useGo(), now = useMinuteClock()
     const left = useLeft(), { view, setView, find, setFind } = left, [adding, setAdding] = useState(false), rows = useKeptPlace('items', !!q.data)
     const items = q.data?.items ?? NO_ITEMS, list = useMemo(() => bunched(items, names, now), [items, names, now])
-    const g = useMemo(() => groupsOf(list, names, now), [list, names, now])
+    const g = useMemo(() => groupsOf(list, names, now), [list, names, now]), n = useMemo(() => countsOf(items, names, now), [items, names, now])
     const first = wide && q.data ? firstOpen(items, names) : null
     useEffect(() => { if (first) go(P.item(first), true) }, [first, go])
     const hits = find.trim() ? hitsOf(list, find, names) : null
@@ -30,7 +30,7 @@ export function ItemsPage() {
     return (
         <Page nav="items" title="事项">
             <Body>
-                <BarHead title="事项" stats={[{ icon: IconAsk, n: g.you.length, label: '要你定', tone: 'wait' }, { icon: IconRun, n: g.busy.length, label: '在做' }, { icon: IconNote, n: g.notes.length, label: '先记下' }, { icon: IconPause, n: g.paused.length + g.handed.length, label: inTwo('暂停', 'Paused') }]}
+                <BarHead title="事项" stats={[{ icon: IconAsk, n: n.ask, label: '要你定', tone: 'wait' }, { icon: IconStuck, n: n.stuck, label: '卡住', tone: 'wait' }, { icon: IconFile, n: n.given, label: '交给你看的' }, { icon: IconRun, n: n.busy, label: '在做' },]}
                     end={<Button small label="记一件新的，先不开工" onClick={() => setAdding(!adding)}>记一件</Button>}>
                     {items.length > SEARCH_FROM ? <SearchBox value={find} onChange={setFind} placeholder="找一件事，或者一位员工" /> : null}
                     <Pick look="pill" label="怎么看" value={view} options={VIEWS} onPick={(v) => setView(v as View)} />
@@ -49,7 +49,7 @@ export function ItemsPage() {
 type Give = ReturnType<typeof useItemActions>['give']
 
 function ByPerson(props: { items: Item[]; row: (i: Item) => ReactNode; picked: ReturnType<typeof usePicked>; left: LeftList }) {
-    const people = useEmployeeMap(), groups = byPerson(props.items)
+    const people = useEmployeeMap(), groups = byPerson(runsTogether(props.items, people))
     if (!groups.length) return <Empty title="员工手上都没有事">在收件箱说一句，就交给员工了。</Empty>
     return (
         <>{groups.map(([id, list]) => {
@@ -61,7 +61,7 @@ function ByPerson(props: { items: Item[]; row: (i: Item) => ReactNode; picked: R
 
 /** After the title: where it stands, or what came out of it last. Never the title again. */
 function noteOf(i: Item): ReactNode {
-    if (i.side === 'note' || i.paused || i.side === 'done') return i.last && addsTo(i.title, i.last) ? <Last>{i.last}</Last> : null
+    if (i.side === 'note' || i.paused || i.side === 'done' || (i.schedule && i.side === 'seen')) return i.last && addsTo(i.title, i.last) ? <Last>{i.last}</Last> : null
     return addsTo(i.title, i.status)
 }
 
@@ -70,7 +70,7 @@ const Any = (props: RowOf & { give: Give }) => (props.item.side === 'note' && !i
 
 function ItemRow(props: RowOf) {
     const i = props.item
-    return <Row who={props.bare ? undefined : i.employeeId} state={i.state} title={props.as ?? i.title} note={noteOf(i)} end={<>{partOf(i, !!props.alone)}{isSnoozed(i) ? backAt(i.snoozedUntil!) : i.when}</>} to={P.item(i.id)} />
+    return <Row who={props.bare ? undefined : i.employeeId} state={i.state} title={props.as ?? i.title} note={noteOf(i)} end={<>{hangMark(i)}{partOf(i, !!props.alone)}{isSnoozed(i) ? backAt(i.snoozedUntil!) : props.as && i.schedule ? null : i.when}</>} more={i.side === 'stuck' && i.hangs ? <Release line={i.hangs.line} who={i.employeeId} begin={i.hangs.why === 'unopened'} /> : null} to={P.item(i.id)} />
 }
 
 /** A thing written down: it opens like any item, and 交给 hands it over. Handed over already: the name is the control. */

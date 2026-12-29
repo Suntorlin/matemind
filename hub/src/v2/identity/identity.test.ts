@@ -93,6 +93,11 @@ describe('identity routes', () => {
         expect(V2_ROUTES.employeeList.response.safeParse(body).success).toBe(true)
         expect(body.items![0]).toMatchObject({ id: 'e1', avatar: '🛠️', role: '我负责 Matemind 的迭代。', mainLineId: 'L-main', state: 'offline', domains: ['matemind'], residentUsed: 1, residentLimit: 20, latestMemory: '部署用 anchor 重启', openItems: 1 })
         expect(body.items![1]).toMatchObject({ id: 'e2', role: null, mainLineId: null, openItems: 0, position: 'staff' })
+        // A helper that handed in stays open for a day; it is no work of the employee any more.
+        db.exec("INSERT INTO work_lines (id, namespace, kind, parent_id, root_id, depth, upstream, status, created_at, updated_at) VALUES ('L-done', 'default', 'clone', 'L-task', 'L-main', 2, 'line', 'delivered', 6, 6); INSERT INTO line_specs (line_id, namespace, employee_id, title) VALUES ('L-done', 'default', 'e1', '交了的帮手')")
+        const again = await get('/employees')
+        db.exec("DELETE FROM line_specs WHERE line_id = 'L-done'; DELETE FROM work_lines WHERE id = 'L-done'")
+        expect(again.body.items![0]).toMatchObject({ openItems: 1 })
         expect(body.items![0]).toMatchObject({ position: 'supervisor' })
     })
     test('employeeList follows the user: pinned first, then the dragged order, then the rest', async () => {
@@ -153,6 +158,16 @@ describe('identity routes', () => {
         expect(r.body).toMatchObject({ markdown: '# a', html: '<p>a</p>' })
         expect((await get('/reports/x')).status).toBe(404)
         expect((await get('/me')).body).toEqual({ name: 'owner', namespace: 'default', instance: 'test', version: '2.0.0-alpha' })
+    })
+    test('a report says which item it is a part of, also when a helper handed it in; the dialogue of an employee is no item', async () => {
+        const item = async (id: string) => ((await get(`/reports/${id}`)).body as { itemId?: string }).itemId
+        db.exec("INSERT INTO work_lines (id, namespace, kind, parent_id, root_id, depth, upstream, status, created_at, updated_at) VALUES ('L-help', 'default', 'clone', 'L-task', 'L-main', 2, 'line', 'opening', 6, 6); INSERT INTO line_specs (line_id, namespace, employee_id, title) VALUES ('L-help', 'default', 'e1', '帮手')")
+        const give = (id: string, line: string, report: string) => db.query("INSERT INTO deliveries (id, namespace, line_id, kind, text, report_id, created_at) VALUES (?, 'default', ?, 'result', 'x', ?, 7)").run(id, line, report)
+        try {
+            expect(await item('r2')).toBeUndefined()
+            give('dh', 'L-help', 'r2'); give('dm', 'L-main', 'r3')
+            expect((await get('/reports/r2')).body).toMatchObject({ summary: { lineId: 'L-help' }, itemId: 'L-task' }); expect(await item('r3')).toBeUndefined()
+        } finally { db.exec("DELETE FROM deliveries WHERE id IN ('dh','dm'); DELETE FROM line_specs WHERE line_id = 'L-help'; DELETE FROM work_lines WHERE id = 'L-help'") }
     })
     test('reportGet and reportList?q= also take a share token, revoked ones too', async () => {
         db.query("UPDATE report_shares SET revoked_at = 5 WHERE token = 'tok-old'").run()

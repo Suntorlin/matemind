@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'bun:test'
+import { Hono } from 'hono'
+import { createEventsRoutes } from '../web/routes/events'
 import { SSEManager } from './sseManager'
 import type { SyncEvent } from '../sync/syncEngine'
 import { VisibilityTracker } from '../visibility/visibilityTracker'
@@ -33,6 +35,25 @@ describe('SSEManager namespace filtering', () => {
 
         expect(receivedAlpha).toHaveLength(1)
         expect(receivedBeta).toHaveLength(0)
+    })
+
+    it('leaves out what a client said it does not use, for that client only', () => {
+        const manager = new SSEManager(0, new VisibilityTracker()), got: Record<string, string[]> = { old: [], v2: [] }
+        for (const id of ['old', 'v2']) manager.subscribe({ id, namespace: 'n', all: true, ...(id === 'v2' ? { skip: ['session-updated'] } : {}), send: (event) => { got[id]!.push(event.type) }, sendHeartbeat: () => {} })
+        manager.broadcast({ type: 'session-updated', sessionId: 's', namespace: 'n' })
+        manager.broadcast({ type: 'session-removed', sessionId: 's', namespace: 'n' })
+        expect(got).toEqual({ old: ['session-updated', 'session-removed'], v2: ['session-removed'] })
+    })
+
+    it('GET /events: skip names the types; without it nothing is left out', async () => {
+        const skipped: unknown[] = [], manager = { subscribe: (o: { skip?: string[] }) => { skipped.push(o.skip) }, unsubscribe: () => {} }
+        const app = new Hono().route('/', createEventsRoutes(() => manager as never, () => null, () => null) as never)
+        for (const query of ['?all=true', '?all=true&skip=session-updated', '?skip=session-updated,%20machine-updated,']) {
+            const stop = new AbortController(), res = await app.request(new Request(`http://x/events${query}`, { signal: stop.signal }))
+            await res.body!.getReader().read()
+            stop.abort()
+        }
+        expect(skipped).toEqual([[], ['session-updated'], ['session-updated', 'machine-updated']])
     })
 
     it('broadcasts connection-changed to all namespaces', () => {

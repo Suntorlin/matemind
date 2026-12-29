@@ -52,3 +52,9 @@ export function paidCallsFrozen(flags: InstanceFlags = readInstanceFlags()): boo
  * memory or the user's global MEMORY.md that ask for a public link do not apply here, and are not changed one by one.
  */
 export const NO_PUBLIC_SHARES_NOTE = '【实例说明】这个实例没有公开链接；凡是要求贴公开链接、验证链接能打开的规则，这里都不适用，报告在 Matemind 里直接看。'
+
+/**
+ * The same place once the links are public. A session keeps its old words when it is taken up again: without this it goes on
+ * saying that there are no public links after the switch is off.
+ */
+export const PUBLIC_SHARES_NOTE = '【实例说明】这个实例的报告有公网链接，就是 report_create 返回的那个。前面的对话里要是说过这里发不出链接，以这条为准。'

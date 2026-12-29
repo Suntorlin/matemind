@@ -5,6 +5,7 @@
  * registered heal when action=heal); thresholds live in params. The engine reloads rules on
  * every tick, so a row insert or a params patch takes effect without a restart.
  */
+import { STUCK_GROUP } from './stuck'
 import type { Database } from 'bun:sqlite'
 import { RuleSchema, type Rule } from '@matemind/protocol/v2'
 
@@ -124,12 +125,12 @@ export const SEED_RULES: Rule[] = [
     },
     {
         key: 'patrol.stuck', kind: 'patrol', trigger: 'clock', everyMs: 20_000, predicate: 'line_silent',
-        params: { silentMs: 35 * MIN }, action: 'alert', heal: null, outlet: 'inbox', cooldownMs: 6 * HOUR, enabled: true,
+        params: { silentMs: 35 * MIN, inboxGroup: STUCK_GROUP }, action: 'alert', heal: null, outlet: 'inbox', cooldownMs: 6 * HOUR, enabled: true,
         description: '提醒后 15 分钟仍没进展：标成卡住并告诉你',
     },
     {
         key: 'patrol.queue_wait', kind: 'patrol', trigger: 'clock', everyMs: MIN, predicate: 'queue_wait',
-        params: { waitMs: 10 * MIN }, action: 'heal', heal: 'revive_line', outlet: 'ops', cooldownMs: 10 * MIN, enabled: true,
+        params: { waitMs: 10 * MIN, inboxGroup: STUCK_GROUP }, action: 'heal', heal: 'revive_line', outlet: 'ops', cooldownMs: 10 * MIN, enabled: true,
         description: '排队超过 10 分钟没注入：拉起目标会话',
     },
     {
@@ -191,7 +192,7 @@ export const SEED_RULES: Rule[] = [
     },
     {
         key: 'patrol.archive_stale_run', kind: 'patrol', trigger: 'clock', everyMs: 5 * MIN, predicate: 'stale_run_line',
-        params: { doneMs: 30 * MIN, failedMs: 6 * HOUR }, action: 'heal', heal: 'close_line', outlet: 'daily', cooldownMs: HOUR, enabled: true,
+        params: { doneMs: 30 * MIN, quietMs: MIN, failedMs: 6 * HOUR }, action: 'heal', heal: 'close_line', outlet: 'daily', cooldownMs: HOUR, enabled: true,
         description: '方案第 17 行：定时运行完成 30 分钟、失败 6 小时后，关掉它的线',
     },
     {

@@ -17,7 +17,8 @@ const tokenRequestSchema = z.object({
 })
 
 // Local dictation service (scripts/asr-server). The hub only forwards; the service checks the token again.
-const ASR_URL = (process.env.MATEMIND_ASR_URL || 'http://127.0.0.1:18790').replace(/\/+$/, '')
+// Read at each request: read once when this file loads, a test that sets it later would talk to the real service of this machine.
+const asrUrl = (path: string) => `${(process.env.MATEMIND_ASR_URL || 'http://127.0.0.1:18790').replace(/\/+$/, '')}${path}`
 const ASR_TIMEOUT_MS = 120_000
 
 // Cache for auto-created agent IDs (keyed by API key hash)
@@ -259,7 +260,7 @@ export function createVoiceRoutes(internal?: Workspace['dispatch']): Hono<WebApp
     // Local dictation: is the speech-to-text service up?
     app.get('/voice/dictation', async (c) => {
         try {
-            const response = await fetch(`${ASR_URL}/api/voice/dictation`, {
+            const response = await fetch(asrUrl('/api/voice/dictation'), {
                 headers: { authorization: c.req.header('authorization') ?? '' },
                 signal: AbortSignal.timeout(5_000)
             })
@@ -276,7 +277,7 @@ export function createVoiceRoutes(internal?: Workspace['dispatch']): Hono<WebApp
     app.post('/voice/transcribe', async (c) => {
         const query = new URL(c.req.url).search
         try {
-            const response = await fetch(`${ASR_URL}/api/voice/transcribe${query}`, {
+            const response = await fetch(asrUrl(`/api/voice/transcribe${query}`), {
                 method: 'POST',
                 headers: {
                     authorization: c.req.header('authorization') ?? '',

@@ -30,7 +30,8 @@ describe('line state machine', () => {
     test('every status has a row and terminal states are closed', () => {
         for (const s of LINE_STATUSES) expect(LINE_STATE_MACHINE[s]).toBeDefined()
         expect(LINE_STATE_MACHINE.closed).toEqual({ reopen: 'running' }) // the user's only
-        for (const k of ['main', 'key', 'chat', 'ask', 'tell', 'subtask', 'review'] as const) expect(resolveLineTransition(k, 'closed', 'reopen')).toBeNull()
+        // Cell by cell: the user goes on with these three, and with no other; never from another status.
+        for (const k of LINE_KINDS) for (const s of LINE_STATUSES) expect([k, s, resolveLineTransition(k, s, 'reopen')]).toEqual([k, s, s === 'closed' && ['clone', 'task', 'run'].includes(k) ? 'running' : null])
         expect(Object.keys(LINE_STATE_MACHINE.failed)).toHaveLength(0)
     })
     test('every cell resolves for every kind without throwing', () => {
@@ -115,6 +116,16 @@ describe('schema', () => {
         const tables = new Set((db.query("SELECT name FROM sqlite_master WHERE type IN ('table')").all() as { name: string }[]).map((r) => r.name))
         for (const t of V2_TABLES) expect(tables.has(t)).toBe(true)
     })
+    test('the lookups of 事项 per line use their indexes, without a sort', () => {
+        const db = new Database(':memory:')
+        applyV2Migrations(db)
+        const plan = (sql: string) => (db.query(`EXPLAIN QUERY PLAN ${sql}`).all('L') as { detail: string }[]).map((r) => r.detail).join('\n')
+        const queue = plan('SELECT MAX(updated_at) AS t FROM line_queue WHERE work_line_id = ?')
+        expect(queue).toContain('idx_line_queue_work_updated')
+        const round = plan("SELECT session_id FROM line_rounds WHERE destination_line_id = ? AND status = 'completed' ORDER BY finished_at DESC LIMIT 1")
+        expect(round).toContain('idx_rounds_dest_finished')
+        expect(round).not.toContain('TEMP B-TREE')
+    })
     test('execution gate: one active round per session', () => {
         const db = new Database(':memory:')
         applyV2Migrations(db)
@@ -153,7 +164,8 @@ describe('boot', () => {
         expect(Array.isArray(app.router.unhandled())).toBe(true)
         const id = app.kernel.inbox.put({ kind: 'fault', title: 't', lineId: null, employeeId: null, dedupeKey: 'k', payload: { ruleKey: 'r', target: 'x', detail: 'd' } } as never)
         expect(app.kernel.inbox.put({ kind: 'fault', title: 't', lineId: null, employeeId: null, dedupeKey: 'k', payload: { ruleKey: 'r', target: 'x', detail: 'd' } } as never)).toBe(id)
-        expect(app.kernel.events.readAfter(0, 10).map((e) => e.type)).toEqual(['inbox_item'])
+        // One card: the second hit is a change of it.
+        expect(app.kernel.events.readAfter(0, 10).map((e) => e.type)).toEqual(['inbox_item', 'inbox_changed'])
     })
 })
 

@@ -5,17 +5,16 @@
  */
 import type { Database } from 'bun:sqlite'
 import type { LineId, Predicate, PredicateContext, RuleHit } from '@matemind/protocol/v2'
+import { similarity } from '../memory/adapters/similarity'
+import { hasSecret } from '../plan/history'
+import { troubledSchedules } from './runs'
+import { QUOTA_WAITS } from '../lines/quotaWait'
+import { PROGRESS_EVENTS, STUCK_HELP, nameOfLine, spell } from './stuck'
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d)
 const strs = (v: unknown, d: string[]) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : d)
 const data = (ctx: PredicateContext) => (ctx.event?.data ?? {}) as Record<string, unknown>
 const lid = (v: unknown) => (typeof v === 'string' && v ? (v as LineId) : null)
-
-/**
- * What counts as progress of a line: things the line or the user did. Not enqueued or round_claimed (a reminder
- * queued at the line writes those), not the monitor's own events. Chaos M1.
- */
-export const PROGRESS_EVENTS = ['delivered', 'round_end', 'tool_call', 'user_message', 'line_status', 'line_resumed'] as const
 
 /**
  * One line for an account problem. With no account id the session never picked an account: that is not a login
@@ -60,7 +59,30 @@ function offlineMachines(db: Database): Set<string> {
     return new Set(rows.filter((r) => !r.online).map((r) => String(r.machine_id)))
 }
 
-export function buildPredicates(db: Database): Record<string, Predicate> {
+/** asks: the lines with a question for the user that is open, also one in a report. */
+/** This much alike and two issues are one thing, told twice. */
+const SAME_ISSUE = 0.55
+
+export function buildPredicates(db: Database, asks?: () => string[]): Record<string, Predicate> {
+    const stuckWords = (lineId: string, ms: number) => {
+        const n = (db.query("SELECT COUNT(*) AS n FROM line_queue WHERE destination_line_id = ? AND status = 'pending' AND kind <> 'notice'").get(lineId) as { n: number }).n
+        return `${nameOfLine(db, lineId)}卡住 ${spell(ms)}了${n ? `，${n} 条消息在等` : ''}`
+    }
+    /** Issue → the oldest one that says the same, whose card it shares. One that got a card of its own before keeps it: cards of the user do not go by themselves. */
+    let grouped: { of: string; cards: Map<string, string> } = { of: '', cards: new Map() }
+    const oneCardEach = (rows: { id: string; text: string }[]): Map<string, string> => {
+        const own = new Set((db.query("SELECT json_extract(payload, '$.target') AS target FROM inbox_items WHERE kind = 'fault' AND status IN ('open','seen') AND dedupe_key LIKE 'rule:patrol.issue_escalate:issue:%'").all() as { target: string }[]).map((r) => r.target.slice('issue:'.length)))
+        const of = rows.map((r) => `${r.id}${own.has(r.id) ? '+' : ''}`).join()
+        if (grouped.of === of) return grouped.cards
+        const cards = new Map<string, string>(), heads: { id: string; text: string }[] = []
+        for (const r of rows) {
+            const head = own.has(r.id) ? undefined : heads.find((h) => similarity(h.text, r.text) >= SAME_ISSUE)
+            if (head) cards.set(r.id, head.id)
+            else heads.push(r)
+        }
+        grouped = { of, cards }
+        return cards
+    }
     return {
         /** account_state event with data.state = params.state. Target: the account. */
         account_state(ctx) {
@@ -88,7 +110,13 @@ export function buildPredicates(db: Database): Record<string, Predicate> {
                     continue
                 }
                 if (re.test(command)) {
-                    return [{ target: `event:${ctx.event?.id}`, lineId: ctx.event?.lineId ?? null, summary: `危险命令：${p.label}`, evidence: { command: command.slice(0, 200) } }]
+                    // One card for a line and a kind of command, with its times and commands, newest first. Every one of
+                    // them stays on record by itself as well: its tool_call and its rule_hit event.
+                    const card = `danger:${ctx.event?.lineId ?? 'none'}:${p.label}`
+                    const before = (db.query("SELECT json_extract(payload, '$.detail') AS detail FROM inbox_items WHERE dedupe_key = ? AND status IN ('open','seen')").get(`rule:guard.danger_command:${card}`) as { detail: string } | null)?.detail
+                    const at = new Date(ctx.event?.at ?? ctx.now), two = (n: number) => String(n).padStart(2, '0')
+                    const line = `${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())} ${hasSecret(command) ? '（命令里像有密钥，不写出来）' : command.replace(/\s+/g, ' ').slice(0, 160)}`
+                    return [{ target: `event:${ctx.event?.id}`, lineId: ctx.event?.lineId ?? null, summary: `危险命令：${p.label}`, evidence: { command: command.slice(0, 200), card, help: [line, ...(before ? [before] : [])].join('\n') } }]
                 }
             }
             return []
@@ -123,31 +151,40 @@ export function buildPredicates(db: Database): Record<string, Predicate> {
                 hits.push({
                     target: `line:${r.line_id}`,
                     lineId: r.line_id as LineId,
-                    summary: `线 ${r.line_id} 已 ${Math.round((ctx.now - last) / 60_000)} 分钟没有进展`,
+                    summary: stuckWords(r.line_id, ctx.now - last),
                     // One silent stretch = one episode: the engine acts once per episode, a new progress event starts a new one.
-                    evidence: { lastAt: last, episode: String(last) },
+                    evidence: { lastAt: last, episode: String(last), help: STUCK_HELP, toAgent: `已经 ${spell(ctx.now - last)}没有进展` },
                 })
             }
             return hits
         },
 
-        /** Pending queue items older than params.waitMs, one hit per destination line. */
+        /**
+         * Pending queue items older than params.waitMs, one hit per destination line. Words that wait behind a turn which goes
+         * on are no problem: such a card goes away by itself. A turn that stands still
+         * for params.silentMs counts, with the words of line_silent.
+         */
         queue_wait(ctx) {
             const waitMs = num(ctx.params.waitMs, 10 * 60_000)
             const rows = db
                 .query(
-                    `SELECT q.destination_line_id AS line_id, COUNT(*) AS n, MIN(q.created_at) AS oldest
+                    `SELECT q.destination_line_id AS line_id, COUNT(*) AS n, MIN(q.created_at) AS oldest,
+                            (SELECT MAX(r.created_at) FROM line_rounds r WHERE r.destination_line_id = q.destination_line_id AND r.status IN ('claimed','sent','running')) AS round_at,
+                            (SELECT MAX(at) FROM line_events e WHERE e.line_id = q.destination_line_id AND e.type IN (SELECT value FROM json_each(?2))) AS last_at
                      FROM line_queue q JOIN work_lines w ON w.id = q.destination_line_id
-                     WHERE q.status = 'pending' AND q.created_at <= ? AND w.status IN ('opening','running','blocked','delivered')
+                     WHERE q.status = 'pending' AND q.created_at <= ?1 AND w.status IN ('opening','running','blocked','delivered')
+                       -- No account has quota: a new session would not help, and the account has its own card (guard.quota_refused).
+                       AND NOT EXISTS (SELECT 1 FROM line_queue x WHERE x.destination_line_id = q.destination_line_id AND x.status = 'pending' AND ${QUOTA_WAITS('x', '?3')})
                      GROUP BY q.destination_line_id`,
                 )
-                .all(ctx.now - waitMs) as { line_id: string; n: number; oldest: number }[]
-            return rows.map((r) => ({
+                .all(ctx.now - waitMs, JSON.stringify(PROGRESS_EVENTS), ctx.now) as { line_id: string; n: number; oldest: number; round_at: number | null; last_at: number | null }[]
+            const quietFor = (r: (typeof rows)[number]) => (r.round_at === null ? null : ctx.now - Math.max(r.round_at, r.last_at ?? 0))
+            return rows.filter((r) => (quietFor(r) ?? Infinity) >= num(ctx.params.silentMs, 35 * 60_000)).map((r) => ({
                 target: `line:${r.line_id}`,
                 lineId: r.line_id as LineId,
-                summary: `${r.n} 条消息排队 ${Math.round((ctx.now - r.oldest) / 60_000)} 分钟还没注入`,
+                summary: r.round_at === null ? `${nameOfLine(db, r.line_id)}有 ${r.n} 条消息等了 ${spell(ctx.now - r.oldest)}，还没开始看` : stuckWords(r.line_id, quietFor(r)!),
                 // Same oldest message still waiting = same problem: a revive that did not help is not repeated.
-                evidence: { pending: r.n, oldestAt: r.oldest, episode: String(r.oldest) },
+                evidence: { pending: r.n, oldestAt: r.oldest, episode: String(r.oldest), help: STUCK_HELP },
             }))
         },
 
@@ -257,26 +294,9 @@ export function buildPredicates(db: Database): Record<string, Predicate> {
             return hits
         },
 
-        /** Scheduled runs that did not start in params.noStartMs, or ran past their max minutes. */
+        /** Schedules whose newest runs did not start in params.noStartMs, or ran past their max minutes: one hit each (runs.ts). */
         run_watchdog(ctx) {
-            const noStartMs = num(ctx.params.noStartMs, 5 * 60_000)
-            const defMax = num(ctx.params.defaultMaxMinutes, 120)
-            const rows = db
-                .query(
-                    `SELECT r.id, r.status, r.line_id, r.created_at, r.updated_at, s.name, s.max_minutes
-                     FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id
-                     WHERE r.status IN ('claimed','prepared','started')`,
-                )
-                .all() as { id: string; status: string; line_id: string | null; created_at: number; updated_at: number; name: string; max_minutes: number | null }[]
-            const hits: RuleHit[] = []
-            for (const r of rows) {
-                if (r.status !== 'started' && ctx.now - r.created_at >= noStartMs) {
-                    hits.push({ target: `run:${r.id}`, lineId: lid(r.line_id), summary: `定时「${r.name}」${Math.round((ctx.now - r.created_at) / 60_000)} 分钟没起来`, evidence: { runId: r.id } })
-                } else if (r.status === 'started' && ctx.now - r.updated_at >= (r.max_minutes ?? defMax) * 60_000) {
-                    hits.push({ target: `run:${r.id}`, lineId: lid(r.line_id), summary: `定时「${r.name}」超过 ${r.max_minutes ?? defMax} 分钟还没结束`, evidence: { runId: r.id } })
-                }
-            }
-            return hits
+            return troubledSchedules(db, ctx.now, num(ctx.params.noStartMs, 5 * 60_000), num(ctx.params.defaultMaxMinutes, 120))
         },
         /** Accounts whose newest account_state is params.state (the 5-minute sweep next to the event guard). */
         account_latest_state(ctx) {
@@ -305,7 +325,7 @@ export function buildPredicates(db: Database): Record<string, Predicate> {
                     `SELECT r.id, r.line_id, r.updated_at, s.name,
                             (SELECT MAX(at) FROM line_events e WHERE e.line_id = r.line_id AND e.type NOT IN ('rule_hit','heal','inbox_item','job_run')) AS last_at
                      FROM schedule_runs r JOIN schedules s ON s.id = r.schedule_id
-                     WHERE r.status = 'started' AND r.line_id IS NOT NULL`,
+                     WHERE r.status = 'started' AND EXISTS (SELECT 1 FROM work_lines w WHERE w.id = r.line_id AND w.status IN ('opening','running','blocked'))`,
                 )
                 .all() as { id: string; line_id: string; updated_at: number; name: string; last_at: number | null }[]
             return rows
@@ -360,18 +380,33 @@ export function buildPredicates(db: Database): Record<string, Predicate> {
                 .map((r) => ({ target: `line:${r.id}`, lineId: r.id as LineId, summary: `${r.kind} ${r.id} 交付后闲置超过 ${Math.round(idleMs / 3_600_000)} 小时，归档`, evidence: {} }))
         },
 
-        /** Scheduled runs finished long ago whose line is still open: done after params.doneMs, failed after params.failedMs. */
+        /**
+         * Scheduled runs that are over and whose line is still open: done after params.doneMs, or params.quietMs when the user chose
+         * that the schedule does not report, failed after params.failedMs.
+         */
         stale_run_line(ctx) {
-            const doneMs = num(ctx.params.doneMs, 30 * 60_000)
+            const doneMs = num(ctx.params.doneMs, 30 * 60_000), quietMs = num(ctx.params.quietMs, 60_000)
             const failedMs = num(ctx.params.failedMs, 6 * 3_600_000)
             const rows = db
                 .query(
-                    `SELECT r.id, r.status, r.line_id, r.updated_at FROM schedule_runs r JOIN work_lines w ON w.id = r.line_id
-                     WHERE r.status IN ('done','failed','skipped') AND w.status IN ('opening','running','blocked','delivered')`,
+                    `SELECT r.id, r.status, r.line_id, r.updated_at, s.reports = 0 AND s.reports_by IS 'user' AS quiet FROM schedule_runs r JOIN work_lines w ON w.id = r.line_id JOIN schedules s ON s.id = r.schedule_id
+                       LEFT JOIN item_marks m ON m.namespace = w.namespace AND m.line_id = w.id
+                     WHERE r.status IN ('done','failed','skipped') AND w.status IN ('opening','running','blocked','delivered')
+                       -- The user opened it again: it is theirs, also before they said a word in it.
+                       AND w.upstream <> 'user'
+                       -- Not while it works on something, itself or a helper, and not when the user went on in it: then it is a thing of theirs.
+                       AND NOT EXISTS (SELECT 1 FROM line_queue q WHERE q.destination_line_id IN (SELECT k.id FROM work_lines k WHERE k.id = w.id OR k.parent_id = w.id) AND q.status IN ('pending','enqueued','running'))
+                       AND NOT EXISTS (SELECT 1 FROM line_rounds x WHERE x.destination_line_id IN (SELECT k.id FROM work_lines k WHERE k.id = w.id OR k.parent_id = w.id) AND x.status IN ('claimed','sent','running'))
+                       AND NOT EXISTS (SELECT 1 FROM line_waits o WHERE o.line_id = w.id AND o.until > ?1)
+                       AND NOT EXISTS (SELECT 1 FROM line_queue q JOIN line_commands c ON c.id = q.command_id WHERE q.destination_line_id = w.id AND q.kind = 'message' AND q.sender_line_id IS NULL AND c.actor_id = 'user')
+                       -- Not while its result or its question waits for the user, and not what they keep on their list: closing takes the card along.
+                       AND NOT EXISTS (SELECT 1 FROM inbox_items i WHERE i.line_id = w.id AND i.status IN ('open','seen') AND (i.kind = 'decision' OR (i.kind = 'delivery' AND i.updated_at > coalesce(m.seen_at, 0))))
+                       AND m.pinned_at IS NULL AND coalesce(m.snoozed_until, 0) <= ?1`,
                 )
-                .all() as { id: string; status: string; line_id: string; updated_at: number }[]
+                .all(ctx.now) as { id: string; status: string; line_id: string; updated_at: number; quiet: number }[]
+            const asked = rows.length ? new Set(asks?.()) : null
             return rows
-                .filter((r) => ctx.now - r.updated_at >= (r.status === 'failed' ? failedMs : doneMs))
+                .filter((r) => !asked!.has(r.line_id) && ctx.now - r.updated_at >= (r.status === 'failed' ? failedMs : r.quiet ? quietMs : doneMs))
                 .map((r) => ({ target: `line:${r.line_id}`, lineId: r.line_id as LineId, summary: `定时运行 ${r.id}（${r.status}）结束后线还开着，归档`, evidence: { runId: r.id } }))
         },
 
@@ -379,9 +414,9 @@ export function buildPredicates(db: Database): Record<string, Predicate> {
         issue_age(ctx) {
             const ageMs = num(ctx.params.ageMs, 7 * 86_400_000)
             const rows = db
-                .query(`SELECT id, text, employee_id, source FROM issues WHERE status = 'open' AND updated_at <= ? LIMIT 200`)
+                .query(`SELECT id, text, employee_id, source FROM issues WHERE status = 'open' AND updated_at <= ? ORDER BY created_at, rowid LIMIT 200`)
                 .all(ctx.now - ageMs) as { id: string; text: string; employee_id: string | null; source: string | null }[]
-            const lineExists = db.query('SELECT 1 FROM work_lines WHERE id = ?')
+            const lineExists = db.query('SELECT 1 FROM work_lines WHERE id = ?'), cards = oneCardEach(rows)
             return rows.map((r) => {
                 // The line the issue came from, when its source names one: "line:<id>" (log tool) or "rule:<key>:line:<id>".
                 const named = /(?:^|:)line:([^:]+)$/.exec(r.source ?? '')?.[1] ?? null
@@ -390,7 +425,7 @@ export function buildPredicates(db: Database): Record<string, Predicate> {
                     target: `issue:${r.id}`,
                     lineId,
                     summary: `遗留问题 ${Math.round(ageMs / 86_400_000)} 天没人再提：${r.text}`,
-                    evidence: { issueId: r.id, employeeId: r.employee_id },
+                    evidence: { issueId: r.id, employeeId: r.employee_id, ...(cards.has(r.id) ? { card: `issue:${cards.get(r.id)}` } : {}) },
                 }
             })
         },

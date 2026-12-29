@@ -188,6 +188,8 @@ export interface QueryOptions {
     additionalDirectories?: string[]
     allowedTools?: string[]
     appendSystemPrompt?: string
+    /** 'off': Claude Code reads the system prompt of this launch on every request. Default: the one its conversation began with. */
+    systemPromptSnapshot?: 'off'
     customSystemPrompt?: string
     cwd?: string
     disallowedTools?: string[]

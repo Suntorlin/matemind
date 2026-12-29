@@ -1,23 +1,9 @@
-import { lazy, Suspense } from 'react'
-import { createRoute, useParams, useSearch, type AnyRoute } from '@tanstack/react-router'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { createRoute, lazyRouteComponent, useParams, useRouterState, useSearch, type AnyRoute, type RouteComponent } from '@tanstack/react-router'
 import { AskXiaoha } from './screens/AskXiaoha'
-import { HandoverPage } from './screens/Handover'
-import { HomePage } from './screens/Home'
-import { ItemPage } from './screens/Item'
-import { ItemsPage } from './screens/Items'
-import { GalleryPage } from './screens/Gallery'
-import { MePage } from './screens/Me'
-import { MemoryPage } from './screens/Memory'
 import { MemoryOutbox } from './screens/memoryDraft'
-import { OverviewPage } from './screens/Overview'
-import { PersonPage } from './screens/Person'
-import { ReportPage } from './screens/ReportPage'
+import { PAGES } from './pages'
 import { useSendWaiting } from './screens/answering'
-import { ReviewPage } from './screens/Review'
-import { RuntimePage } from './screens/Runtime'
-import { SchedulesPage } from './screens/Schedules'
-import { SettingsPage } from './screens/Settings'
-import { StaffPage } from './screens/Staff'
 import { Body, Loading, Page, useEnterKey } from './kit'
 
 // The terminal and the file tools are for rare moments: their code comes when the page opens.
@@ -28,29 +14,48 @@ const keep = <K extends string>(...keys: K[]) => (s: Record<string, unknown>) =>
 const useQ = () => useSearch({ strict: false }) as Record<string, string | undefined>
 const useId = () => (useParams({ strict: false }) as { id: string }).id
 
-function Item() { const id = useId(), q = useQ(); return <ItemPage id={id} report={q.r} /> }
-function Person() { const id = useId(), q = useQ(); return <PersonPage key={id} id={id} view={q.t} /> }
-function Report() { const id = useId(); return <ReportPage key={id} id={id} /> }
-function Review() { return <ReviewPage ask={useQ().a} /> }
-function Memory() { return <MemoryPage entry={useQ().m} /> }
-function Schedules() { return <SchedulesPage open={useQ().s} /> }
-function Settings() { return <SettingsPage group={useQ().g} /> }
-
 function Tools() { const id = useId(), q = useQ(); return <Suspense fallback={<Page nav="items" title="终端和文件" detail><Body><Loading label="正在打开" /></Body></Page>}><ToolsPage key={id} id={id} tab={q.t} file={q.f} staged={q.s === 'staged'} /></Suspense> }
 
-/** On every page: ⌘K, the Enter key as the user set it, and what still waits for the network. */
-function Everywhere() { useEnterKey(); useSendWaiting(); return <><AskXiaoha /><MemoryOutbox /></> }
+/**
+ * The code of the next page is on the way for longer than a moment (a weak network). The page before it stays until then, so the press
+ * looked lost, and pressing again did nothing. The router's own pendingComponent does not show: it changes
+ * pages in a transition, and React keeps the old page for it.
+ */
+const OPENING_MS = 300
+function Opening() {
+    const to = useRouterState({ select: (s) => (s.isLoading && s.resolvedLocation && s.resolvedLocation.pathname !== s.location.pathname ? s.location.pathname : null) }), [late, setLate] = useState<string | null>(null)
+    useEffect(() => { if (!to) return setLate(null); const t = setTimeout(() => setLate(to), OPENING_MS); return () => clearTimeout(t) }, [to])
+    if (!to || late !== to) return null
+    return <div className="m-app m-opening"><span /><main className="m-main"><Body><Loading label="正在打开" /></Body></main></div>
+}
+
+/** On every page: ⌘K, the Enter key as the user set it, what still waits for the network, and the next page while it comes. */
+function Everywhere() { useEnterKey(); useSendWaiting(); return <><AskXiaoha /><MemoryOutbox /><Opening /></> }
+
+type Screen = () => React.ReactNode
+/** A page whose code comes when it is opened. The page before it stays until then, under Opening when that takes long. */
+const page = <M,>(file: () => Promise<M>, screen: (m: M) => Screen): RouteComponent => lazyRouteComponent(async () => { const Screen = screen(await file()); return { default: (() => <><Screen /><Everywhere /></>) as RouteComponent } })
 
 /** The v2 pages. The root route (App) gives auth, the data source and the event stream. */
 export function v2Routes(root: AnyRoute) {
     // ⌘K works on every page, so it is mounted here once and not by the pages.
-    const at = <TPath extends string>(path: TPath, Screen: () => React.ReactNode, search?: (s: Record<string, unknown>) => Record<string, string | undefined>) =>
-        createRoute({ getParentRoute: () => root, path, component: () => <><Screen /><Everywhere /></>, ...(search ? { validateSearch: search } : {}) })
+    const at = <TPath extends string>(path: TPath, component: RouteComponent, search?: (s: Record<string, unknown>) => Record<string, string | undefined>) =>
+        createRoute({ getParentRoute: () => root, path, component, ...(search ? { validateSearch: search } : {}) })
+    const item = () => page(PAGES.item, ({ ItemPage }) => function Item() { const id = useId(), q = useQ(); return <ItemPage id={id} report={q.r} /> })
     return [
-        at('/', HomePage), at('/review', Review, keep('a')), at('/handover', HandoverPage),
-        at('/items', ItemsPage), at('/items/$id', Item, keep('r')), at('/c/$id', Item, keep('r')), at('/r/$id', Report),
-        at('/staff', StaffPage), at('/staff/$id', Person, keep('t')),
-        at('/tools/$id', Tools, keep('t', 'f', 's')),
-        at('/me', MePage), at('/me/overview', OverviewPage), at('/me/memory', Memory, keep('m')), at('/me/gallery', GalleryPage), at('/me/schedules', Schedules, keep('s')), at('/me/runtime', RuntimePage), at('/me/settings', Settings, keep('g')),
+        at('/', page(PAGES.home, (m) => m.HomePage)),
+        at('/review', page(PAGES.review, ({ ReviewPage }) => function Review() { return <ReviewPage ask={useQ().a} /> }), keep('a')),
+        at('/handover', page(PAGES.handover, (m) => m.HandoverPage)),
+        at('/items', page(PAGES.items, (m) => m.ItemsPage)), at('/items/$id', item(), keep('r')), at('/c/$id', item(), keep('r')),
+        at('/r/$id', page(PAGES.report, ({ ReportPage }) => function Report() { const id = useId(); return <ReportPage key={id} id={id} ask={useQ().q} /> }), keep('q')),
+        at('/staff', page(PAGES.staff, (m) => m.StaffPage)),
+        at('/staff/$id', page(PAGES.person, ({ PersonPage }) => function Person() { const id = useId(), q = useQ(); return <PersonPage key={id} id={id} view={q.t} /> }), keep('t')),
+        at('/tools/$id', () => <><Tools /><Everywhere /></>, keep('t', 'f', 's')),
+        at('/me', page(PAGES.me, (m) => m.MePage)), at('/me/overview', page(PAGES.overview, (m) => m.OverviewPage)),
+        at('/me/memory', page(PAGES.memory, ({ MemoryPage }) => function Memory() { return <MemoryPage entry={useQ().m} /> }), keep('m')),
+        at('/me/gallery', page(PAGES.gallery, (m) => m.GalleryPage)),
+        at('/me/schedules', page(PAGES.schedules, ({ SchedulesPage }) => function Schedules() { return <SchedulesPage open={useQ().s} /> }), keep('s')),
+        at('/me/runtime', page(PAGES.runtime, (m) => m.RuntimePage)),
+        at('/me/settings', page(PAGES.settings, ({ SettingsPage }) => function Settings() { return <SettingsPage group={useQ().g} /> }), keep('g')),
     ] as const
 }

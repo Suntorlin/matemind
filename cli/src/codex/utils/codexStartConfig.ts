@@ -1,3 +1,4 @@
+import { codexShellConfig } from '@/agent/sessionBin';
 import type { CodexSessionConfig } from '../types';
 import type { EnhancedMode } from '../loop';
 import type { CodexCliOverrides } from './codexCliOverrides';
@@ -62,7 +63,8 @@ export function buildCodexStartConfig(args: {
         ? `${baseInstructions}\n\n${args.developerInstructions}`
         : baseInstructions;
     const config: Record<string, unknown> = {
-        mcp_servers: args.mcpServers
+        mcp_servers: args.mcpServers,
+        ...codexShellConfig()
     };
     if (args.mode.serviceTier) {
         config.service_tier = args.mode.serviceTier;

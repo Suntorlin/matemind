@@ -531,3 +531,18 @@ describe('public share serves only the assets the current text uses', () => {
         closeStore(t.store)
     })
 })
+
+describe('the way out of an old cached app', () => {
+    it('is a page of its own, not a report, and is never cached', async () => {
+        const store = new Store(':memory:')
+        const res = await createPublicReportsRoutes({ store, reportsStorageDir: '/tmp' }).request('http://localhost/share/r/_kit/fresh')
+        const html = await res.text()
+        expect(res.status).toBe(200)
+        expect(res.headers.get('cache-control')).toBe('no-store')
+        // In a sandbox the page would have another origin and could not reach the worker.
+        expect(res.headers.get('content-security-policy')).toBeNull()
+        expect(html).toContain('unregister()')
+        expect(html).toContain("location.replace('/')")
+        closeStore(store)
+    })
+})

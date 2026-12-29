@@ -875,6 +875,79 @@ CREATE TABLE ask_marks (
 ) WITHOUT ROWID;
 `
 
+/**
+ * Migration 27 (desk): an answer that an employee read in the words of the user, for a question that was open. The card stays; the option is only picked beforehand. would and why: what closing it without a press would have done, kept to
+ * see how often that would have been right. What the user then chose is not here: guesses.ts reads it from where answers stand.
+ *   ask_id     the id of askList · queue_id  the message · quote  its words · option_id  the option of the question
+ */
+const MIGRATION_27_SQL = `
+CREATE TABLE ask_guesses (
+    namespace TEXT NOT NULL,
+    ask_id TEXT NOT NULL,
+    queue_id TEXT NOT NULL,
+    line_id TEXT NOT NULL,
+    question TEXT NOT NULL,
+    option_id TEXT NOT NULL,
+    option_label TEXT NOT NULL,
+    quote TEXT NOT NULL,
+    said_at INTEGER NOT NULL,
+    made_at INTEGER NOT NULL,
+    would TEXT NOT NULL CHECK (would IN ('close','keep')),
+    why TEXT,
+    PRIMARY KEY (namespace, ask_id, queue_id)
+) WITHOUT ROWID;
+`
+
+/** Migration 28 (plugins): what an employee has on. No row = the default of the plugin. */
+const MIGRATION_28_SQL = `
+CREATE TABLE IF NOT EXISTS employee_plugins (
+    namespace TEXT NOT NULL,
+    employee_id TEXT NOT NULL,
+    plugin_id TEXT NOT NULL,
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    level TEXT,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (namespace, employee_id, plugin_id)
+) WITHOUT ROWID;
+`
+
+/** Migration 29 (desk): 知道了 on what an item handed in: read up to this time. */
+const MIGRATION_29_SQL = `
+ALTER TABLE item_marks ADD COLUMN seen_at INTEGER;
+`
+
+/** Migration 30 (lines): whom an item waits for, as its employee said at the end of a turn (lines/waits.ts). One per line, the newest. */
+const MIGRATION_30_SQL = `
+CREATE TABLE line_waits (
+    line_id TEXT PRIMARY KEY REFERENCES work_lines(id) ON DELETE CASCADE,
+    namespace TEXT NOT NULL,
+    round_id TEXT NOT NULL,
+    who TEXT NOT NULL,
+    what TEXT NOT NULL,
+    since INTEGER NOT NULL,
+    until INTEGER NOT NULL
+) WITHOUT ROWID;
+`
+
+/**
+ * Migration 31 (lines): the lists of 事项 look up the newest queue row and the last finished round of every line.
+ * The index on messages is in the v1 store (ensureIndexesPresent), which owns that table.
+ */
+const MIGRATION_31_SQL = `
+CREATE INDEX IF NOT EXISTS idx_line_queue_work_updated ON line_queue(work_line_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_rounds_dest_finished ON line_rounds(destination_line_id, status, finished_at);
+`
+
+/**
+ * Migration 32 (lines): does a schedule report to the user (lines/runReports.ts)? 0 for the ones that are there: their results went to
+ * the employee only, and all of them reporting at once would fill the inbox. reports_by: who chose, null = nobody yet.
+ */
+const MIGRATION_32_SQL = `
+ALTER TABLE schedules ADD COLUMN reports INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE schedules ADD COLUMN reports_by TEXT;
+CREATE INDEX IF NOT EXISTS idx_schedule_runs_line ON schedule_runs(line_id);
+`
+
 export const MIGRATIONS: readonly Migration[] = [
     { id: 1, name: 'lines', sql: LINES_SQL },
     { id: 2, name: 'events_monitor_inbox', sql: EVENTS_SQL },
@@ -902,6 +975,12 @@ export const MIGRATIONS: readonly Migration[] = [
     { id: 24, name: 'desk_ask_marks', sql: MIGRATION_24_SQL },
     { id: 25, name: 'spawn_resumed', sql: MIGRATION_25_SQL },
     { id: 26, name: 'line_sleeps', sql: MIGRATION_26_SQL },
+    { id: 27, name: 'desk_ask_guesses', sql: MIGRATION_27_SQL },
+    { id: 28, name: 'employee_plugins', sql: MIGRATION_28_SQL },
+    { id: 29, name: 'desk_item_seen', sql: MIGRATION_29_SQL },
+    { id: 30, name: 'line_waits', sql: MIGRATION_30_SQL },
+    { id: 31, name: 'line_lookup_indexes', sql: MIGRATION_31_SQL },
+    { id: 32, name: 'schedule_reports', sql: MIGRATION_32_SQL },
 ]
 
 /** Tables owned by v2. Used by tests and by the migration verifier. */
@@ -916,8 +995,9 @@ export const V2_TABLES = [
     'memory_entries', 'memory_entry_tags', 'memory_edges', 'memory_recalls', 'memory_fts', 'memory_jobs', 'decision_records', 'memory_changes', 'memory_spend',
     'employee_roles',
     'employee_settings',
-    'report_ask_answers', 'held_asks', 'ask_gate_log', 'item_marks', 'ask_marks',
+    'report_ask_answers', 'held_asks', 'ask_gate_log', 'item_marks', 'ask_marks', 'ask_guesses',
     'compose_plans', 'plan_parts', 'compose_runs',
     'item_groups', 'item_group_members',
-    'line_sleeps',
+    'line_sleeps', 'line_waits',
+    'employee_plugins',
 ] as const

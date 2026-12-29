@@ -49,6 +49,9 @@ export function Sheet(props: { title: string; /** In the place of the title: a t
         </div>, document.body)
 }
 
+/** The strip under the clock of the phone, which the page keeps free (.m-app in kit.css). 0 in a browser. */
+const safeTop = () => { const page = document.querySelector('.m-app'); return page ? parseFloat(getComputedStyle(page).paddingTop) || 0 : 0 }
+
 /**
  * A menu next to its trigger. It stays inside the window and closes on Esc, a click outside, or a scroll of the page. On a phone a
  * scroll or another size of the page is the keyboard going away (opening the menu does that), so there it only finds its place anew.
@@ -66,11 +69,11 @@ export function Menu(props: { trigger: RefObject<HTMLElement | null>; label: str
             const t = props.trigger.current?.getBoundingClientRect()
             if (!t) return
             const left = Math.max(16, Math.min(t.right - p.offsetWidth > 16 && t.left + p.offsetWidth > innerWidth - 16 ? t.right - p.offsetWidth : t.left, innerWidth - p.offsetWidth - 16))
-            const h = p.offsetHeight, below = t.bottom + 4
+            const h = p.offsetHeight, below = t.bottom + 4, edge = safeTop() + 16
             // The side is chosen once, on open: a list that shrinks while you type must not jump to the other side.
-            up.current ??= below + h > innerHeight - 16 && t.top - h - 4 > 16
-            const fits = up.current ? t.top - h - 4 >= 16 : below + h <= innerHeight - 16
-            setAt(up.current && fits ? { left, bottom: innerHeight - t.top + 4 } : up.current ? { left, top: 16 } : { left, top: fits ? below : Math.max(16, innerHeight - h - 16) })
+            up.current ??= below + h > innerHeight - 16 && t.top - h - 4 > edge
+            const fits = up.current ? t.top - h - 4 >= edge : below + h <= innerHeight - 16
+            setAt(up.current && fits ? { left, bottom: innerHeight - t.top + 4 } : up.current ? { left, top: edge } : { left, top: fits ? below : Math.max(edge, innerHeight - h - 16) })
         }
         again.current = place
         place()
@@ -134,6 +137,14 @@ export function toast(text: string, ...actions: ToastAction[]) {
     clearTimeout(timer)
     set({ id: Date.now(), text: spaced(text), actions })
     timer = setTimeout(() => set(null), actions.length ? 10_000 : 5_000)
+}
+/** A click is answered in a tenth of a second. After this long the user gets to know that it was heard. */
+const HEARD_MS = 1_500
+/** For a button that says nothing by itself: while the server is silent, one line says so, until the work is over. */
+export async function untilDone<T>(work: Promise<T>): Promise<T> {
+    let mine: Toast | null = null
+    const late = setTimeout(() => { clearTimeout(timer); set(mine = { id: Date.now(), text: '点到了，在等服务器回应', actions: [] }) }, HEARD_MS)
+    try { return await work } finally { clearTimeout(late); if (mine && current === mine) set(null) }
 }
 export const clearToast = () => { clearTimeout(timer); set(null) }
 

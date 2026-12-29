@@ -3,7 +3,7 @@
  * tool forwards to POST /api/v2/mcp/:tool with the session's line identity headers.
  *
  */
-import { MCP_V2_TOOLS, type McpV2ToolName } from '@matemind/protocol/v2'
+import { MCP_V2_TOOLS, type McpV2ToolName } from '@matemind/protocol/v2/mcp'
 
 /** Headers every v2 MCP call carries so the hub can check the binding version (stale_binding). */
 export interface LineIdentityHeaders {

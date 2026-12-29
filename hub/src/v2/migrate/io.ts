@@ -46,7 +46,7 @@ export function createSnapshot(livePath: string, outPath: string): { path: strin
     const db = new Database(outPath, constants.SQLITE_OPEN_READWRITE | constants.SQLITE_OPEN_CREATE | constants.SQLITE_OPEN_URI)
     try {
         db.exec(`ATTACH DATABASE ${sqlString(`file:${livePath}?mode=ro`)} AS src`)
-        db.exec('BEGIN')
+        db.exec('BEGIN IMMEDIATE')
         const live = new Set((db.query("SELECT name FROM src.sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((r) => r.name))
         let n = 0
         for (const t of SOURCE_TABLES) {

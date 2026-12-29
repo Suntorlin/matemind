@@ -37,6 +37,18 @@ export function sameAsked(a: { question: string; options: string[] }, b: { quest
     return a.options.length > 0 && a.options.reduce((n, x) => n + Math.max(0, ...other.map((y) => alike(x, y))), 0) / a.options.length >= 0.5
 }
 
+/** The question without the remarks in brackets behind it: 「要不要也修？（上次说过一半）」 asks 「要不要也修？」. */
+const stem = (question: string) => bare(question.trim().replace(/(?:\s*[(（][^()（）]*[)）])+$/, ''))
+/**
+ * The same report asks it in other words after the user settled it. Only a remark or a sign may differ. With an answer the chosen option must still be there: 「封面用几号？」
+ * with new pictures is a new round. Closed means that the user does not want to be asked, whatever the options are.
+ */
+export function rewordedOnly(now: { question: string; options: string[] }, before: { question: string; choice: string | null; closed: boolean }): boolean {
+    const a = stem(now.question)
+    if (a.length < 4 || a !== stem(before.question) || (numbers(now.question.replace(/[(（][^()（）]*[)）]/g, '')) !== numbers(before.question.replace(/[(（][^()（）]*[)）]/g, '')))) return false
+    return before.closed || (before.choice !== null && now.options.some((o) => bare(o) === bare(before.choice!)))
+}
+
 type Asked = { question: string; q: DecideQuestion; lineId: string | null }
 
 export function askedAgain(old: Asked, now: Asked): 'same' | 'maybe' | null {

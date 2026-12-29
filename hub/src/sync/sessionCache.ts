@@ -407,7 +407,7 @@ export class SessionCache {
 
         this.store.messages.mergeSessionMessages(oldSessionId, newSessionId)
 
-        const mergedMetadata = this.mergeSessionMetadata(oldStored.metadata, newStored.metadata)
+        const mergedMetadata = keepConversation(oldStored.metadata, this.mergeSessionMetadata(oldStored.metadata, newStored.metadata))
         if (mergedMetadata !== null && mergedMetadata !== newStored.metadata) {
             for (let attempt = 0; attempt < 2; attempt += 1) {
                 const latest = this.store.sessions.getSessionByNamespace(newSessionId, namespace)
@@ -518,6 +518,16 @@ export class SessionCache {
     private mergeSessionMetadata(oldMetadata: unknown | null, newMetadata: unknown | null): unknown | null {
         return mergeSessionMetadata(oldMetadata, newMetadata)
     }
+}
+
+/**
+ * The new process goes on with the conversation of the old session, but Claude names it only with its first message. The old
+ * row goes now: without its id here, a session closed before that message could never be taken up again.
+ */
+function keepConversation(oldMetadata: unknown | null, merged: unknown | null): unknown | null {
+    const id = (oldMetadata as { claudeSessionId?: unknown } | null)?.claudeSessionId
+    if (typeof id !== 'string' || !merged || typeof merged !== 'object' || 'claudeSessionId' in merged) return merged
+    return { ...merged, claudeSessionId: id }
 }
 
 /**

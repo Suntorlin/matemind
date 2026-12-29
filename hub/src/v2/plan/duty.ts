@@ -104,6 +104,9 @@ export interface Duty {
     places: Set<string>
     /** How directly this employee builds the program itself; 0 = not at all. */
     ownProduct: number
+    /** Words the user says for this work, and (weaker) words of things the user moved here. */
+    said: string[]
+    moved: string[]
     /** Words the duty keeps coming back to (热点 three times): what it is really about. */
     refrain: Set<string>
 }
@@ -120,9 +123,9 @@ function trimTopic(raw: string): string {
     }
 }
 
-export function readDuty(name: string, role: string | null, domains: readonly string[] = []): Duty {
+export function readDuty(name: string, role: string | null, domains: readonly string[] = [], areas?: { words: readonly string[]; moved: readonly string[] }): Duty {
     // 「Robin 的检索助理」: a person, not a product.
-    const text = (role ?? '').replace(/^[A-Za-z]\w*\s*的(?=[^。，,]{1,8}(?:经理|助理|秘书|负责人|员))/, '')
+    const text = (role ?? '').replace(/^[A-Za-z]\w*\s*的(?=[^。，,]{1,8}(?:总监|经理|助理|秘书|负责人|员))/, '')
     const topics: Topic[] = []
     const put = (raw: string, aside: boolean) => {
         for (const piece of raw.split(/的(?=[㐀-鿿A-Za-z ]{2,})/)) {
@@ -163,10 +166,14 @@ export function readDuty(name: string, role: string | null, domains: readonly st
     const refrain = new Set([...counts].filter(([w, n]) => n >= 2 && !GENERIC.test(w) && !/[的了我你他它这那怎么不能被把在和到是有做管件事一以及也会里我们么找出上线]/.test(w)).map(([w]) => w))
     // Only the sentence that says what it is: other sentences of a duty tell how the employee works.
     const trade = [...text.matchAll(/(?:[A-Za-z][\w]*|[㐀-鿿]{2,4})\s?是(?:一[款个家种])?([^。；;：:\n]{2,40}?)的?\s?(?:平台|App|应用|网站|软件|小程序|商城|社区|服务)(?![㐀-鿿])/gi)].map((m) => m[1]!).join('，')
-    return { text, trade, platforms: platforms(text), places: places(text), topics, products, refrain, mentions, concepts: CONCEPTS.filter((c) => c.duty.test(all)), ownProduct }
+    return { text, trade, platforms: platforms(text), places: places(text), topics, products, refrain, mentions, said: (areas?.words ?? []).filter((w) => !GENERIC.test(w)), moved: [...(areas?.moved ?? [])], concepts: CONCEPTS.filter((c) => c.duty.test(all)), ownProduct }
 }
 
 /* ----------------------------------------------------------------- evidence */
+
+/** A word of the user alone is enough to give it to somebody (LIMITS.minScore); a word of one moved thing is not, two are. */
+const SAID = 2.5, MOVED = 1.7
+export const REPORT_LINK = /https?:\/\/[^\s/]+\/share\/r\/[A-Za-z0-9_-]+[^\s\u3000-\u9fff\uff00-\uffef]*/g
 
 export interface Evidence {
     score: number
@@ -196,6 +203,12 @@ const longestRun = (a: string, b: string): number => {
 const hits = (text: string, re: RegExp) => new Set((text.match(re) ?? []).map((x) => x.toLowerCase()))
 export const spaced = (noun: string) => (/[A-Za-z0-9]$/.test(noun) ? `${noun} ` : noun)
 
+/** A word as a user says it: Latin words whole, with or without the blank between them. */
+export function saysWord(text: string, word: string): boolean {
+    const said = text.toLowerCase(), w = word.toLowerCase()
+    return /^[a-z]/.test(w) ? new RegExp(`(?<![a-z])${w.replace(/[^\p{L}\p{N}\s]/gu, '\\$&').replace(/\s+/g, '\\s*')}(?![a-z])`).test(said) : said.includes(w)
+}
+
 /** All duties together: how rare a word is, and who builds the program itself. */
 export class Duties {
     private readonly all: Duty[]
@@ -217,7 +230,8 @@ export class Duties {
     /** A product someone else answers for is named, so words like 按钮 are about that one. */
     private says(text: string, d: Duty): string[] {
         const said = flat(text)
-        return [...d.products.keys()].filter((p) => (/^[a-z]/.test(p) ? new RegExp(`(?<![a-z])${p}(?![a-z])`).test(said) : said.includes(p)))
+        // 「design.example.com」 is a site of its own, not the product 「example」.
+        return [...d.products.keys()].filter((p) => (/^[a-z]/.test(p) ? new RegExp(`(?<![a-z])(?<!(?<!(?:www|app|api|admin))\\.)${p}(?![a-z])`).test(said) : said.includes(p)))
     }
 
     /** A word for what one product is (换书, 手工), that no other duty has. */
@@ -229,15 +243,24 @@ export class Duties {
         return null
     }
 
+    /** Words the user says for the work of d. Another who has the same word halves it: then the rest of the sentence decides. */
+    private userWords(text: string, d: Duty): { noun: string; w: number }[] {
+        // A long word (「design.example.com」) is meant when it is said; a short one may only stand by.
+        const of = (list: (x: Duty) => string[], w: number) => list(d).filter((x) => saysWord(text, x)).map((noun) => ({ noun, w: (w + Math.min(1.5, Math.max(0, noun.length - 6) * 0.15)) / Math.sqrt(this.all.filter((x) => list(x).some((y) => y.toLowerCase() === noun.toLowerCase())).length) }))
+        return [...of((x) => x.said, SAID), ...of((x) => x.moved, MOVED)]
+    }
+
     /** @param before the sentence before: 「Pinecone 官网…，另外英国那边的投放文案也出一版」 is still about Pinecone. */
-    evidence(text: string, d: Duty, before = ''): Evidence {
+    evidence(words: string, d: Duty, before = ''): Evidence {
+        // The address of a report says where it stands, not whose work it is.
+        const text = words.replace(REPORT_LINK, ' ')
         const said = flat(stripFiller(text))
         const nouns: { noun: string; w: number }[] = []
         let score = 0
         const mine = this.says(text, d)
         const elsewhereNamed = this.all.some((x) => x !== d && this.says(text, x).length > 0)
         const trade = !mine.length && !elsewhereNamed ? this.tradeWord(said, d) : null
-        const near = mine.length > 0 || trade !== null || (before !== '' && this.says(before, d).length > 0 && !elsewhereNamed)
+        const near = mine.length > 0 || trade !== null || (before !== '' && this.says(before.replace(REPORT_LINK, ' '), d).length > 0 && !elsewhereNamed)
         for (const p of mine) {
             const w = 4 / Math.sqrt(this.productDf.get(p) ?? 1)
             score = Math.max(score, w)
@@ -268,6 +291,10 @@ export class Duties {
             w /= Math.sqrt(this.all.filter((x) => x.topics.some((y) => y.key === t.key)).length)
             found.push(w)
             if (whole && cleanNoun(t.text)) nouns.push({ noun: t.text, w })
+        }
+        for (const { noun, w } of this.userWords(text, d)) {
+            found.push(w)
+            if (w >= SAID && cleanNoun(noun)) nouns.push({ noun, w })
         }
         found.sort((a, b) => b - a).slice(0, 3).forEach((w, i) => { score += w / 2 ** i })
 

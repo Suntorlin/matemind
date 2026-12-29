@@ -488,16 +488,15 @@ export class LineStore { // public-safety: allow
             .get(sessionId) ?? null
     }
 
-    /** Something runs on this line or under it, or waits to run. */
-    busyUnder(lineId: string): boolean {
-        const ids = JSON.stringify(this.subtree(lineId).map((l) => l.id))
-        return this.db.query<{ x: number }, [string, string]>(`SELECT EXISTS (SELECT 1 FROM line_rounds WHERE destination_line_id IN (SELECT value FROM json_each(?)) AND status IN ('claimed','sent','running')) OR EXISTS (SELECT 1 FROM line_queue WHERE destination_line_id IN (SELECT value FROM json_each(?)) AND status IN ('pending','enqueued','running')) AS x`).get(ids, ids)!.x === 1
-    }
-
     activeRoundForDest(lineId: string): RoundRow | null {
         return this.db
             .query<RoundRow, [string]>(`SELECT * FROM line_rounds WHERE destination_line_id = ? AND status IN ('claimed','sent','running')`)
             .get(lineId) ?? null
+    }
+
+    /** 0: none. +type: by the index of the line; by that of the type it reads every tool call of everybody. */
+    lastToolCall(lineId: string): number {
+        return this.db.query<{ t: number | null }, [string]>("SELECT MAX(at) AS t FROM line_events WHERE line_id = ? AND +type = 'tool_call'").get(lineId)?.t ?? 0
     }
 
     openRounds(): RoundRow[] {
@@ -597,6 +596,16 @@ export class LineStore { // public-safety: allow
             params.push(patch.error)
         }
         this.db.query(`UPDATE line_queue SET ${sets.join(', ')} WHERE id IN (${marks})`).run(...params, ...ids)
+    }
+
+    /** What the user wrote to these lines and is in one of these states. Not the words a thing was opened with. */
+    userWords(lineIds: string[], status: QueueStatus[]): QueueRow[] {
+        return this.db
+            .query<QueueRow, [string, string]>(
+                `SELECT q.* FROM line_queue q JOIN line_commands c ON c.id = q.command_id WHERE c.actor_id = 'user' AND q.sender_line_id IS NULL AND q.kind = 'message'
+                 AND q.destination_line_id IN (SELECT value FROM json_each(?)) AND q.status IN (SELECT value FROM json_each(?))`,
+            )
+            .all(JSON.stringify(lineIds), JSON.stringify(status))
     }
 
     openQueueTouching(lineIds: string[]): QueueRow[] {

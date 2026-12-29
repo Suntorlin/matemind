@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useArrangeStaff, useEmployees, useItems } from '../api/hooks'
 import { matterLine, useMatters, type Matter } from '../api/matters'
-import { arrangeStaff, staffOrder, type Employee, type Item, type StaffChange } from '../api/model'
+import { arrangeStaff, isYours, staffOrder, type Employee, type Item, type StaffChange } from '../api/model'
 import { Avatar, BarHead, Body, Button, Empty, IconBack, IconGear, IconNext, IconPin, IconSay, Load, P, Page, StaffWall, Xiaoha, toast, useGo, useTalk, orAgain, why, type DeskAct, type DeskOf, type StatOf } from '../kit'
 import { isSnoozed } from './itemActions'
 import { NO_DRAFT, NewStaff } from './NewStaff'
@@ -9,7 +9,7 @@ import { useNumbers } from './numbers'
 
 /** 员工: the wall of desks. Pinned first, then the user's own order; until there is one, who waits for the user. Who waits has its own ground in any place. */
 export function StaffPage() {
-    const q = useEmployees(), [adding, setAdding] = useState(false), [draft, setDraft] = useState(NO_DRAFT)
+    const q = useEmployees({ states: true }), [adding, setAdding] = useState(false), [draft, setDraft] = useState(NO_DRAFT)
     return (
         <Page nav="staff" title="员工">
             <Body><Load q={q} what="员工">{(list) => <Desks list={list} add={<Button small onClick={() => setAdding(true)}>新建员工</Button>} />}</Load></Body>
@@ -56,7 +56,7 @@ function Desks(props: { list: Employee[]; add: ReactNode }) {
     const seats: Seat[] = list.filter((e) => e !== overseer).map((e) => {
         const ask = asks.find((a) => a.employeeId === e.id)
         const mine = items.filter((i) => i.employeeId === e.id && !i.paused)
-        const you = mine.find((i) => i.side === 'you')
+        const you = mine.find(isYours)
         const team = mine.find((i) => i.side === 'team')
         const is = ask || you || e.state === 'wait' || e.state === 'stuck' ? 'wait' : e.pauseReason ? 'held' : team || e.state === 'busy' ? 'busy' : 'free'
         return { e, ask, item: is === 'wait' ? you : team, is }

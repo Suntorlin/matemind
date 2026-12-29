@@ -1,4 +1,5 @@
 import type { Database } from 'bun:sqlite'
+import { keptIn } from '../v2/kernel/changes'
 
 import type { StoredGalleryEntry, StoredReport } from './types'
 import { safeJsonParse } from './json'
@@ -68,8 +69,15 @@ export function handbookOf(metadata: unknown): string | null {
  */
 export const HANDBOOK_OPEN_MS = 3 * 24 * 60 * 60 * 1000
 
-/** The handbook of each employee: the one changed last when two reports name the same employee. */
+/**
+ * The handbook of each employee: the one changed last when two reports name the same employee. It reads the end of every report
+ * there is (70 ms from the disk, and the hub does nothing else meanwhile), so the answer is kept until a report changes.
+ */
 export function listHandbooks(db: Database, namespace: string): Array<{ employeeId: string; report: StoredReport }> {
+    return keptIn(db, `handbooks ${namespace}`, () => readHandbooks(db, namespace))
+}
+
+function readHandbooks(db: Database, namespace: string): Array<{ employeeId: string; report: StoredReport }> {
     const rows = db.prepare(`
         SELECT r.id, r.namespace, r.session_id, r.task_id, r.title, r.status, substr(r.markdown, 1, ${HEAD_CHARS}) AS head,
                r.metadata, r.created_at, r.updated_at,

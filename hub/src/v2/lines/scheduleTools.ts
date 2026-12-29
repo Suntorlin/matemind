@@ -72,6 +72,8 @@ export function registerScheduleTools(kernel: V2Kernel, rt: LinesRuntime, schedu
                 enabled: i.enabled,
                 ownerLineId: main,
                 targetLineId: i.mode === 'main' ? main : null,
+                reports: i.report ?? true,
+                reportsBy: i.report === undefined ? null : 'employee',
             })
             return view(row)
         }),
@@ -80,12 +82,12 @@ export function registerScheduleTools(kernel: V2Kernel, rt: LinesRuntime, schedu
     mcp.handle('schedule_update', async (caller, i) =>
         refusing(async () => {
             const { employeeId } = callerEmployee(caller)
-            if (i.enabled === undefined && i.cron === undefined && i.prompt === undefined) refuse('invalid_input', 'Nothing to change.', 'Give enabled, cron or prompt.')
+            if (i.enabled === undefined && i.cron === undefined && i.prompt === undefined && i.report === undefined) refuse('invalid_input', 'Nothing to change.', 'Give enabled, cron, prompt or report.')
             if (i.cron !== undefined) checkCron(i.cron)
             const cur = schedules.get(i.schedule_id)
             // Another employee's schedule looks the same as a missing one.
             if (!cur || cur.employee_id !== employeeId) refuse('not_found', `Your employee has no schedule ${i.schedule_id}.`, 'find kind=schedule lists the schedules.')
-            return view(schedules.patch(cur.id, { enabled: i.enabled, cron: i.cron, prompt: i.prompt }))
+            return view(schedules.patch(cur.id, { enabled: i.enabled, cron: i.cron, prompt: i.prompt, reports: i.report, by: 'employee' }))
         }),
     )
 }

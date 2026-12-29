@@ -64,6 +64,18 @@ export function SecretField(props: { label: string; value: string; onChange: (v:
     return <label className="m-field"><span className="m-note">{props.label}</span><input type="password" autoComplete="off" spellCheck={false} value={props.value} placeholder={props.placeholder} onChange={(e) => props.onChange(e.target.value)} /></label>
 }
 
+/**
+ * A secret that is set by its value: the last characters show, a click opens an empty hidden field in its place. Enter or
+ * leaving saves what was typed; empty or Esc leaves the old one. The whole secret is never on the page.
+ */
+export function SecretEdit(props: { label: string; tail: string | null; onSave: (next: string) => void }) {
+    const [open, setOpen] = useState(false), [v, setV] = useState(''), drop = useRef(false)
+    const end = () => { const next = v.trim(), save = !drop.current && next; drop.current = false; setOpen(false); setV(''); if (save) props.onSave(next) }
+    if (!open) return <button type="button" className="m-val" aria-label={`${props.label}：${props.tail ? `末 4 位 ${props.tail}` : '还没填'}`} onClick={() => setOpen(true)}>{props.tail ? <span className="m-masked__v">••••{props.tail}</span> : <span className="m-note">还没填</span>}</button>
+    return <input className="m-inline" type="password" autoComplete="off" spellCheck={false} autoFocus aria-label={props.label} placeholder={props.tail ? '粘贴新的，回车存下' : '粘贴，回车存下'} value={v} onChange={(e) => setV(e.target.value)} onBlur={end}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur() } if (e.key === 'Escape') { e.stopPropagation(); drop.current = true; e.currentTarget.blur() } }} />
+}
+
 /** Reads one text file. The page gets the text; the screen shows only the name of the file. */
 export function FileButton(props: { label: string; accept: string; onText: (text: string, name: string) => void; onFail: () => void }) {
     const input = useRef<HTMLInputElement>(null)
@@ -76,8 +88,8 @@ export function FileButton(props: { label: string; accept: string; onText: (text
 }
 
 /** A command to run in a terminal, as it is, with a button that copies it. */
-export function Command(props: { text: string; label: string }) {
-    const copy = () => navigator.clipboard.writeText(props.text).then(() => toast('复制了，去那台机器的终端里粘贴'), () => toast('没复制上，选中文字再复制'))
+export function Command(props: { text: string; label: string; /** Where to paste it, when that is no terminal. */ copied?: string }) {
+    const copy = () => navigator.clipboard.writeText(props.text).then(() => toast(props.copied ?? '复制了，去那台机器的终端里粘贴'), () => toast('没复制上，选中文字再复制'))
     return <div className="m-cmd"><code tabIndex={0} aria-label={props.label}>{props.text}</code><Button small onClick={() => void copy()}>复制</Button></div>
 }
 

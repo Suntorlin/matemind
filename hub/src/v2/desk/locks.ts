@@ -101,3 +101,26 @@ export function lockOf(question: string, options: readonly string[]): AskLock | 
         return WORDS[lock].test(plain!) || WORDS[lock].test(tight!.replace(/\s+/g, ''))
     }) ?? null
 }
+
+/**
+ * What always goes to the user, also when they gave a go-ahead before and whatever the judge says: writing data of users
+ * or of production, sending to somebody outside, pushing and merging, a public repository, what cannot be taken back, access and safety. Money is the lock
+ * of that name, whole. Words again, no judge, and wide again: 「不改数据库」 stops here too, and costs one question.
+ */
+const FLOOR: readonly RegExp[] = [
+    /生产(?!力)|正式站|线上(?:的)?.{0,6}(?:数据|库|记录|配置|账号)|(?:用户|旧|客户|历史).{0,3}数据|数据(?:库|迁移)|迁移|回填|补数据|改数据|写库|\b(?:prod(?:uction)?|database|migrat\w*|backfill)\b/i,
+    /(?:关掉|关闭|停掉|收起|处理|恢复|归档)(?:这|那|其中|全部|所有)?\s*\d+\s*(?:件|条|个|张|份)|(?<!误)删|清空|清掉|清库|销毁|注销|覆盖|强推|不可(?:恢复|撤销|逆|退回)|(?:不能|无法|没法|没办法|不好|可能无法)(?:恢复|撤回|撤销|找回|退回|重新打开)|收不回|找不回|回不来|\b(?:delete|drop|wipe|overwrite|irreversible|force[- ]push)\b/i,
+    /推送|推上去|推到|强推|合并|合入|合进|\b(?:push|merge|pr|pull request)\b/i,
+    /对外|客户|甲方|供应商|法务|律师|媒体|邮件|私信|短信|发帖|发推|回帖|回信|群发|社群|社区|小红书|抖音|公众号|朋友圈|通知.{0,4}用户|发给|发到|\b(?:e-?mail|tweet|customers?|clients?|vendors?|tiktok|youtube)\b/i,
+    /公开|开源|github|npm|\b(?:public|open[- ]?source|publish)\b/i,
+    /密钥|秘钥|令牌|密码|凭证|凭据|权限|授权范围|登录|安全(?!区)|隐私|未成年|儿童|违规|违法|法律|合规|医学|医疗|封禁|封号|冻结|真人|裸|\b(?:tokens?|secrets?|passwords?|credentials?|permissions?|legal|minors?|nsfw)\b/i,
+]
+
+/** 「不改数据库结构」 says what does not happen. Only data: whatever else the text says still counts. */
+const SAID_NO = /(?:不|没有|不会)(?:改|动|碰|影响)(?:线上|生产)?(?:的)?(?:数据库结构|数据库|数据)/g
+
+/** True when no go-ahead of the user takes this question away. */
+export function alwaysAsk(question: string, options: readonly string[]): boolean {
+    const text = [question, ...options].join('\n').normalize('NFKC').replace(SAID_NO, '')
+    return lockOf(question, options) === 'money' || FLOOR.some((words) => words.test(text))
+}

@@ -43,7 +43,9 @@ export const scenario: Scenario = {
             const runs = runsOf(d.dir, id)
             const slots = new Set(runs.map((r) => r.slot_at))
             ctx.expect(`${msg}: one run row per slot`, slots.size === runs.length, JSON.stringify(runs))
-            ctx.expect(`${msg}: first slot fired`, ['started', 'done'].includes(runs[0]?.status ?? ''), JSON.stringify(runs[0]))
+            // Fired = it left 'claimed'. A run whose line closed is written down as over: the fake agent hands
+            // nothing in for a main-mode run, so that one ends 'failed' (note 'closed'). Whether it ran once is the check below.
+            ctx.expect(`${msg}: first slot fired`, ['started', 'done', 'failed'].includes(runs[0]?.status ?? '') && !!runs[0]?.line_id, JSON.stringify(runs[0]))
             ctx.expect(`${msg}: executed once per slot`, (await d.ledgers.readExec()).filter((e) => e.msg === msg && e.ev === 'start').length === slots.size)
         }
     },

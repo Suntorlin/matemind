@@ -32,6 +32,7 @@ describe('ClaudeAccountRescue', () => {
         expect(readAccountCheck({ email: 'a@example.com', checkedAt: 1 })).toBe('ok')
         expect(readAccountCheck({ error: '账号 a@example.com 尚未在隔离目录登录，请先执行 …' })).toBe('dead')
         expect(readAccountCheck({ error: '实际登录身份或鉴权方式与账号配置不符，已阻止启动' })).toBe('dead')
+        expect(readAccountCheck({ error: '账号检查没跑完：没有拿到完整的回答，机器可能太忙。这不代表登录失效，先不用重新登录' })).toBe('unknown')
         expect(readAccountCheck({ error: '无法确认 Claude 登录状态' })).toBe('unknown')
         expect(readAccountCheck(null)).toBe('unknown')
     })

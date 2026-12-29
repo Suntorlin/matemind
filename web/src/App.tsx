@@ -6,7 +6,7 @@ import { initializeTheme } from '@/hooks/useTheme'
 import { useAuth } from '@/hooks/useAuth'
 import { useAuthSource } from '@/hooks/useAuthSource'
 import { useServerUrl } from '@/hooks/useServerUrl'
-import { useSSE } from '@/hooks/useSSE'
+import { useSSE, useSessionWatch } from '@/hooks/useSSE'
 import { usePushNotifications } from '@/hooks/usePushNotifications'
 import { useVisibilityReporter } from '@/hooks/useVisibilityReporter'
 import { AppContextProvider } from '@/lib/app-context'
@@ -145,6 +145,7 @@ function AppInner() {
         onToast: handleToast
     })
 
+    useSessionWatch(api, subscriptionId)
     useVisibilityReporter({
         api,
         subscriptionId,

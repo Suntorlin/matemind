@@ -4,7 +4,7 @@ import { nextTiming } from '@matemind/protocol/schedules'
 import { useCreateSchedule, useEmployeeTimezone, useEmployees, useSchedules } from '../api/hooks'
 import type { Schedule, ScheduleDraft } from '../api/model'
 import { localZone, nextWords, otherClock, readRequest, zoneName } from '../api/scheduleTime'
-import { Avatar, BarHead, Body, Button, ControlRow, Cut, Empty, Fail, Fold, IconClock, IconPause, IconRepeat, KV, ListRow, Load, PlanWrite, P, Page, Pick, Rows, SearchBox, Section, Sheet, Switch, TextButton, toast, useAttachments, useEmployeeMap, useGo, useStaffChoices, type StatOf } from '../kit'
+import { Avatar, BarHead, Body, Button, ControlRow, Cut, Empty, Fail, Fold, IconClock, IconPause, IconRepeat, KV, ListRow, Load, PlanEnd, PlanWrite, P, Page, Pick, REPORT_CHOICES, ReportMark, Rows, SearchBox, Section, Sheet, Switch, TextButton, toast, useAttachments, useEmployeeMap, useGo, useStaffChoices, type StatOf } from '../kit'
 import { usePicked } from './ItemList'
 import { ScheduleDetail, When } from './ScheduleDetail'
 import { useRowMenu } from './itemActions'
@@ -67,6 +67,7 @@ function Lists(props: { all: Schedule[]; fresh?: Schedule; act: ScheduleActions;
     const groups: [title: string, rows: Schedule[]][] = [
         ['上次没做成', failed], ['今天', today], ['每天每周的', rest.filter((s) => (s.kind ?? 'repeat') === 'repeat')], ['只做一次的', rest.filter((s) => s.kind === 'once')], ['不定时的', rest.filter((s) => s.kind === 'manual')],
     ]
+    const unset = all.filter((s) => !s.past && s.reports === false && !s.reportsChosen).length
     const people = [...new Set(all.map((s) => s.employeeId))].filter((id) => names.has(id)), orphans = names.size ? all.filter((s) => !names.has(s.employeeId)).length : 0
     const row = (s: Schedule) => (picked.on ? <ListRow key={s.id} title={s.what} end={s.when.split('，')[0]} to={P.schedule(s.id)} picked={picked.ids.has(s.id)} onPick={() => picked.flip(s.id)} /> : <Line key={s.id} s={s} act={act} fresh={s.id === fresh?.id} onOpen={() => onOpen(s.id)} />)
     const lines = (rows: Schedule[], label: string) => <Cut two items={rows} all={!!word || picked.on} label={label} unit="个">{row}</Cut>
@@ -77,6 +78,7 @@ function Lists(props: { all: Schedule[]; fresh?: Schedule; act: ScheduleActions;
                 {all.length > SEARCH_FROM ? <SearchBox value={text} onChange={setText} placeholder="找一个定时" /> : null}
                 {people.length > 1 ? <Pick look="pill" label="员工" value={who} onPick={setWho} options={[{ value: '', label: '所有员工' }, ...people.map((id) => ({ value: id, label: names.get(id)!.name, sub: `${all.filter((s) => s.employeeId === id).length} 个`, lead: <Avatar id={id} state="done" size={28} /> })), ...(orphans ? [{ value: NOBODY, label: '没指定员工', sub: `${orphans} 个` }] : [])]} /> : null}
             </BarHead>
+            {unset ? <p className="m-note">{unset} 个还没选要不要汇报，先照旧：结果在「昨晚」和运行记录里，出问题或要你处理才进收件箱。</p> : null}
             {fresh ? <Section title="刚建的"><Rows label="刚建的">{row(fresh)}</Rows></Section> : null}
             {list.length || !(word || who) ? null : <Empty title={word ? `没有找到「${text.trim()}」` : '这位员工没有定时'} />}
             {groups.map(([title, rows]) => (rows.length ? <Section key={title} title={title} note={rows.length} end={tick(rows)}>{lines(rows, title)}</Section> : null))}
@@ -90,7 +92,7 @@ function Line(props: { s: Schedule; act: ScheduleActions; fresh?: boolean; onOpe
     return (
         <ControlRow id={s.id} who={known ? s.employeeId : null} state={s.state} quiet={s.past} fresh={props.fresh} title={s.what} flag={isBlank(s) && !s.past ? ['还没写要做什么', '没内容'] : undefined} note={[otherClock(s.timezone) && s.kind !== 'manual' ? zoneName(s.timezone!) : '', s.last === '还没做过' ? '' : s.last].filter(Boolean).join('，')} onOpen={props.onOpen} onMore={(from) => act.open(s, from)}
             value={<When s={s} act={act} />}
-            end={canTurn(s) ? <Switch on={!s.paused} label={`${s.what}，${s.paused ? inTwo('暂停', 'Paused') : '开着'}`} busy={act.turning} onChange={(on) => act.turn([s], on)} /> : ''} />
+            end={<PlanEnd>{s.reports === undefined || s.past ? null : <ReportMark on={s.reports} unset={!s.reportsChosen} label={s.what} busy={act.turning} onFlip={() => act.report([s], !s.reports)} />}{canTurn(s) ? <Switch on={!s.paused} label={`${s.what}，${s.paused ? inTwo('暂停', 'Paused') : '开着'}`} busy={act.turning} onChange={(on) => act.turn([s], on)} /> : <span className="m-noswitch" />}</PlanEnd>} />
     )
 }
 
@@ -100,7 +102,7 @@ let unmade = ''
 /** The first line says when, who and what; more lines are more of what. Nothing is kept until the user says 建好. */
 function NewSheet(props: { held: boolean; onMade: (s: Schedule) => void; onClose: () => void }) {
     const employees = useEmployees().data ?? [], staff = useStaffChoices(), create = useCreateSchedule(), files = useAttachments()
-    const [text, setText] = useState(unmade), [picked, setPicked] = useState<string | null>(null)
+    const [reports, setReports] = useState(true), [text, setText] = useState(unmade), [picked, setPicked] = useState<string | null>(null)
     useEffect(() => { unmade = text }, [text])
     // Whose clock: the one of the employee who does it, as the hub decides it. Until somebody is picked, the one here.
     const id = picked ?? (text.trim() ? readRequest(text, employees).employeeId : null), name = employees.find((e) => e.id === id)?.name
@@ -111,7 +113,7 @@ function NewSheet(props: { held: boolean; onMade: (s: Schedule) => void; onClose
     const save = () => {
         if (!ready) return
         // A try after a failure is the same request, so it cannot make two.
-        const draft: ScheduleDraft = { text, employeeId: id, whoLine: `${name}：${got!.task.split('\n')[0]}`, whoSub: '', whenLine: timing!.words, whenSub: '', whereLine: '', whereSub: '', cron: timing!.cron, timezone: zone, prompt: got!.task, attachments: files.ready }
+        const draft: ScheduleDraft = { text, employeeId: id, whoLine: `${name}：${got!.task.split('\n')[0]}`, whoSub: '', whenLine: timing!.words, whenSub: '', whereLine: '', whereSub: '', cron: timing!.cron, timezone: zone, prompt: got!.task, attachments: files.ready, reports }
         create.mutate([draft], { onSuccess: (s) => { unmade = ''; files.clear(); props.onMade(s) } })
     }
     const give = () => { unmade = ''; setText(''); props.onClose() }
@@ -123,6 +125,7 @@ function NewSheet(props: { held: boolean; onMade: (s: Schedule) => void; onClose
                     ['什么时候', timing ? `${timing.words}，${zoneName(zone)}` : 'error' in got.timing ? got.timing.error : ''],
                     ...(at ? [['第一次', props.held ? HELD : `${nextWords(at, zone)}，打开后才做`] as [string, string]] : []),
                     ['谁', <Pick key="who" label="谁来做" value={id ?? ''} show={name ?? '选一位员工'} onPick={setPicked} options={staff} />],
+                    ['做完后', <Pick key="report" label="做完后" value={reports ? 'yes' : 'no'} options={REPORT_CHOICES} onPick={(v) => setReports(v === 'yes')} />],
                     ['做什么', got.task ? `${got.task.split('\n')[0]}${got.task.includes('\n') ? `，还有 ${got.task.split('\n').filter((l) => l.trim()).length - 1} 行` : ''}` : '还没写'],
                 ]} />
             ) : null}

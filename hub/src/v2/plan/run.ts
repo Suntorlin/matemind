@@ -8,12 +8,13 @@ import type { V2Response } from '@matemind/protocol/v2'
 import { BACKGROUND_MARK, linesOf, type ItemGroup, type PlanGroup, type PlanPart, type Refusal } from '@matemind/protocol/v2'
 import type { V2Kernel, V2Wiring } from '../kernel/ports'
 import { newId, payloadHash } from '../kernel/ids'
-import { GroupStore } from '../groups/store'
+import { groupStore } from '../groups/module'
 import { conclusionOf, safeLine } from '../lines/conclusion'
 import { FROZEN_EXCEPT_MAX_CLONES, QUICK_HOLD } from '../lines/scheduler'
 import { getLinesRuntime } from '../lines/module'
 import type { PlanStore } from './store'
 import { shorten, tidy } from './text'
+import { wholeWords, type Share } from './whole'
 
 export interface RunInput { parts: PlanPart[]; groups?: PlanGroup[]; attachmentIds: string[]; requestId: string }
 export type RunResult = V2Response<'composeRun'>
@@ -32,8 +33,10 @@ export const NOTES = {
     another: '原来那件打不开了，另开了一件',
 } as const
 
-/** Work that needs the file: 「按附件改」「这张截图」. */
-const POINTS_AT_FILE = /附件|截图|如图|(?:这|那|上面|发你|传的|给你)(?:的)?(?:[一几两]?[张个份段])?(?:图|照片|文件|文档|表格|视频|录音|音频|素材)/
+/** What the user wrote, sentence by sentence, and what became of it. */
+interface Message { segments: string[]; parts: ReturnType<PlanStore['parts']> }
+/** One thing and nothing else, but for praise: it has the whole message. */
+const isWhole = (m: Message): boolean => m.parts.filter((p) => p.kind !== 'ack').length === 1
 
 export class PlanRunner {
     private readonly running = new Map<string, { hash: string; result: Promise<RunResult | Refusal> }>()
@@ -42,17 +45,19 @@ export class PlanRunner {
         private readonly kernel: V2Kernel,
         private readonly wiring: V2Wiring,
         private readonly store: PlanStore,
-        private readonly attachmentName: (id: string) => string | null,
+        /** The list of files with their places, as a message carries it. */
+        private readonly describeFiles: (ids: string[]) => string,
     ) {}
 
-    async run(input: RunInput): Promise<RunResult | Refusal> {
+    /** viewed: the page the user looked at while they wrote (whole.ts). */
+    async run(input: RunInput, viewed: string | null = null): Promise<RunResult | Refusal> {
         const hash = payloadHash({ parts: input.parts, attachmentIds: input.attachmentIds, ...(input.groups?.length ? { groups: input.groups } : {}) })
         const reused = () => no('conflict', '这次提交和上一次用了同一个编号，但内容不一样', '再提交一次')
         const stored = this.store.run(input.requestId)
         if (stored) return stored.hash === hash ? (JSON.parse(stored.result) as RunResult) : reused()
         const busy = this.running.get(input.requestId)
         if (busy) return busy.hash === hash ? busy.result : reused()
-        const result = this.start(input).then((r) => {
+        const result = this.start(input, viewed).then((r) => {
             // Nothing started = nothing to protect: the same request may be tried again.
             if (!isRefusal(r)) this.store.saveRun(input.requestId, hash, r)
             return r
@@ -61,7 +66,7 @@ export class PlanRunner {
         return result
     }
 
-    private async start(input: RunInput): Promise<RunResult | Refusal> {
+    private async start(input: RunInput, viewed: string | null): Promise<RunResult | Refusal> {
         const cards = await this.wiring.router.invoke('employeeList')
         const people = 'items' in cards ? cards.items : []
         const supervisor = people.find((e) => e.position === 'supervisor')?.id ?? null
@@ -81,18 +86,19 @@ export class PlanRunner {
             const two = l.length > 1 ? (['model', 'effort', 'account'] as const).find((k) => new Set(l.flatMap((p) => p.with?.[k] ?? [])).size > 1) : undefined
             if (two) return no('invalid_input', `「${this.groupOf(l[0]!, input)?.title ?? l[0]!.title}」里有 ${l.length} 件都给了${names.get(l[0]!.employeeId ?? supervisor ?? '') ?? '同一位员工'}，会当成一件做，但选了不同的${{ model: '模型', effort: '思考深度', account: '账号' }[two]}`, '改成一样的再开工，或者先拆开')
         }
-        const files = this.placeFiles(input.parts, input.attachmentIds)
+        const files = input.attachmentIds, words = this.message(input.parts)
         const started: Started[] = []
         const failed: { part: PlanPart; its: PlanPart[]; code: Refusal['code']; message: string; next?: string }[] = []
         for (const its of lines) {
             const i = input.parts.indexOf(its[0]!), part = its.length > 1 ? this.oneOf(its, input) : its[0]!
             if (part.kind === 'ack') continue
-            const requestId = `${input.requestId}:${i}`, attached = its.flatMap((p) => files.get(input.parts.indexOf(p)) ?? [])
+            const requestId = `${input.requestId}:${i}`
             let out: Outcome
             try {
+                const background = [this.background(part, its, input, supervisor, names), this.whole(part, its, input, supervisor, names, words), viewed ? `用户说这些话时正在看${viewed}。` : ''].filter(Boolean).join('\n')
                 out = part.kind === 'rule' ? await this.keepRule(part, requestId)
-                    : part.kind === 'question' ? await this.askOverseer(part, input.parts, attached, overseer, supervisor, requestId)
-                    : await this.startWork(this.besideIts(part, its, input, supervisor), input.parts, attached, supervisor, requestId, this.background(part, its, input, supervisor, names))
+                    : part.kind === 'question' ? await this.askOverseer(part, words, files, overseer, supervisor, requestId, background)
+                    : await this.startWork(this.besideIts(part, its, input, supervisor), words, files, supervisor, requestId, background)
             } catch (error) {
                 console.error('[v2 plan] part failed:', error instanceof Error ? error.message : error)
                 out = { ok: false, code: 'unavailable', message: '系统出错了，这件没建成', next: '再试一次' }
@@ -138,8 +144,8 @@ export class PlanRunner {
 
     /* ------------------------------------------------------------- one part */
 
-    private async startWork(part: PlanPart, all: PlanPart[], files: string[], supervisor: string | null, requestId: string, background = ''): Promise<Outcome> {
-        const text = this.brief(part, all) + (background ? `${BACKGROUND_MARK}${background}` : '')
+    private async startWork(part: PlanPart, words: Message | null, files: string[], supervisor: string | null, requestId: string, background: string): Promise<Outcome> {
+        const text = this.brief(part, words) + (background ? `${BACKGROUND_MARK}${background}` : '')
         const { router } = this.wiring
         let note: string | undefined
         if (part.lineId) {
@@ -153,8 +159,11 @@ export class PlanRunner {
                 if (part.with) await router.invoke('lineUpdate', { params: { lineId: part.lineId }, body: { op: 'settings', ...part.with, requestId: `${requestId}:with` } as never })
                 const res = await router.invoke('compose', { body: { text, attachmentIds: files, to: { kind: 'line', lineId: part.lineId }, requestId } })
                 if (isRefusal(res)) return this.refused(res)
-                this.store.recordRun(part.id, line.owner ?? part.employeeId, part.lineId, part.carry)
-                return { ok: true, started: { partId: part.id, lineId: part.lineId, memoryId: null, ...(res.queueIds[0] ? { messageId: res.queueIds[0] } : {}), ...((await this.pauseOf(part.lineId)) ? { note: [note, NOTES.linePaused].filter(Boolean).join('。') } : note ? { note } : {}) } }
+                // It ended in between and cannot open again: the words are in a new item.
+                const at = res.lineId
+                if (at !== part.lineId) note = NOTES.another
+                this.store.recordRun(part.id, line.owner ?? part.employeeId, at, part.carry)
+                return { ok: true, started: { partId: part.id, lineId: at, memoryId: null, ...(res.queueIds[0] ? { messageId: res.queueIds[0] } : {}), ...((await this.pauseOf(at)) ? { note: [note, NOTES.linePaused].filter(Boolean).join('。') } : note ? { note } : {}) } }
             }
             if (same) note = NOTES.another
         }
@@ -174,6 +183,8 @@ export class PlanRunner {
             if (why) note = [note, why === 'trial' ? NOTES.trial : NOTES.paused].filter(Boolean).join('。')
         }
         this.store.recordRun(part.id, employeeId, lineId, part.carry)
+        const plan = this.store.part(part.id)
+        if (plan?.suggestedEmployeeId && employeeId) this.kernel.duties?.moved(plan.words, plan.suggestedEmployeeId, employeeId)
         return { ok: true, started: { partId: part.id, lineId, memoryId: null, ...(note ? { note } : {}) } }
     }
 
@@ -196,18 +207,17 @@ export class PlanRunner {
      * (QUICK_HOLD), and an ask to 小哈's main line with that one question. 小哈's answer is the item's hand-in; the user's next
      * words in the item release the hold and the supervisor takes it on. 小哈 sees the question, never the item.
      */
-    private async askOverseer(part: PlanPart, all: PlanPart[], files: string[], overseer: string | null, supervisor: string | null, requestId: string): Promise<Outcome> {
+    private async askOverseer(part: PlanPart, words: Message | null, files: string[], overseer: string | null, supervisor: string | null, requestId: string, background: string): Promise<Outcome> {
         if (!overseer) return { ok: false, code: 'not_found', message: '还没有小哈，没人能答', next: '把它改成一件事，交给一位员工' }
         if (!supervisor) return { ok: false, code: 'no_supervisor', message: `「${part.title}」还没有主管可以收着`, next: '先建一位主管，或者交给一位员工' }
         const s = getLinesRuntime(this.kernel).scheduler, usages = getLinesRuntime(this.kernel).usages, user = { kind: 'user' as const }
-        const names = files.map((id) => this.attachmentName(id)).filter(Boolean)
-        const text = this.brief(part, all) + (names.length ? `\n\n附件：${names.join('、')}` : '')
+        const own = this.brief(part, words), along = (background ? `${BACKGROUND_MARK}${background}` : '') + this.describeFiles(files), text = own + along
         const title = part.title.slice(0, 200)
         try {
             const item = await s.open(user, { kind: 'task', requestId, parentId: usages.resolve(user, `employee/${supervisor}`), upstream: 'user', employeeId: supervisor, title, brief: text, goal: title, pauseReason: QUICK_HOLD, message: { text } })
             await s.open(user, {
-                kind: 'ask', requestId: `${requestId}:ask`, parentId: item.lineId, assigneeLineId: usages.resolve(user, `employee/${overseer}`), title: text.slice(0, 80),
-                message: { kind: 'ask', senderLabel: '用户', text: `用户在事项「${safeLine(title, 60)}」里问：\n\n${text}\n\n只答这一个问题。答完用 send，kind=result，回这条消息（thread 在消息头里）。你的回答会作为这件事的结果交给用户。` },
+                kind: 'ask', requestId: `${requestId}:ask`, parentId: item.lineId, assigneeLineId: usages.resolve(user, `employee/${overseer}`), title: own.slice(0, 80),
+                message: { kind: 'ask', senderLabel: '用户', text: `用户在事项「${safeLine(title, 60)}」里问：\n\n${own}\n\n只答这一个问题。答完用 send，kind=result，回这条消息（thread 在消息头里）。你的回答会作为这件事的结果交给用户。${along}` },
             })
             this.store.recordRun(part.id, supervisor, item.lineId)
             const held = await this.pauseOf(usages.resolve(user, `employee/${overseer}`))
@@ -221,7 +231,6 @@ export class PlanRunner {
 
     /* -------------------------------------------------------------- helpers */
 
-    /** The user's own words first, then the points as they left them. */
     /**
      * What goes along with a part, and nothing else does: the goal it belongs to with the other half, and the
      * older items the user picked. Everything more is looked up by whoever needs it.
@@ -250,7 +259,7 @@ export class PlanRunner {
 
     /** The items of one goal, tied once they are there. A part that failed joins when a later try starts it. */
     private tie(groups: PlanGroup[]): ItemGroup[] {
-        const store = new GroupStore(this.kernel.db, this.kernel.namespace, () => this.kernel.clock.now())
+        const store = groupStore(this.kernel)
         return this.kernel.db.transaction(() => groups.flatMap((g): ItemGroup[] => {
             const lines = [...new Set(g.partIds.flatMap((id) => this.store.opened(id) ?? []))], at = lines.map((id) => store.of(id)).find(Boolean)
             const free = lines.filter((id) => !store.of(id))
@@ -262,32 +271,44 @@ export class PlanRunner {
         }))()
     }
 
-    private brief(part: PlanPart, all: PlanPart[]): string {
-        const planId = [part, ...all].map((p) => this.store.part(p.id)?.planId).find(Boolean)
-        const segments = planId ? this.store.segments(planId) : []
-        const words = part.segments.map((i) => segments[i] ?? '').join('').trim()
+    /** The message these parts came from. Null: they came from no plan, their words are all there is. */
+    private message(parts: PlanPart[]): Message | null {
+        const planId = parts.map((p) => this.store.part(p.id)?.planId).find(Boolean)
+        return planId ? { segments: this.store.segments(planId), parts: this.store.parts(planId) } : null
+    }
+
+    /** The whole message and who has the rest of it, when this thing has only some of its sentences. */
+    private whole(part: PlanPart, its: PlanPart[], input: RunInput, supervisor: string | null, names: Map<string, string>, words: Message | null): string {
+        if (!words || isWhole(words)) return ''
+        const { segments, parts } = words
+        if (segments.every((t, i) => !t.trim() || part.segments.includes(i))) return ''
+        const mine = (id: string) => its.some((p) => p.id === id)
+        const does = (kind: string, id: string | null, title: string, line?: string | null): Omit<Share, 'segments'> => (kind === 'rule' ? { who: '记成规矩，大家都照做' } : { ...(line ? { ref: line } : {}), ...(kind === 'question' ? { who: '小哈来答' } : { who: `${(id && names.get(id)) || '另一位员工'}${id ? `（employee/${id}）` : ''}`, title }) })
+        const now = input.parts.filter((p) => !mine(p.id) && p.kind !== 'ack'), here = new Set(input.parts.map((p) => p.id))
+        // Started by an earlier call for the same plan. One that is neither here nor started is with nobody.
+        const earlier = parts.filter((p) => p.ran && !here.has(p.id))
+        const others: Share[] = [
+            ...now.map((p) => ({ segments: p.segments, ...does(p.kind, p.employeeId ?? supervisor, p.title, p.lineId) })),
+            ...earlier.map((p) => ({ segments: segments.flatMap((t, i) => (t.trim() && (p.words.includes(t.trim()) || p.words === tidy(t)) ? [i] : [])), ...does(p.kind, p.employeeId, p.title ?? shorten(tidy(p.words), 40), p.lineId) })),
+        ]
+        // The other half is named above it already, with how to reach it.
+        const ask = !this.groupOf(part, input) && others.some((o) => o.who.includes('（employee/')) ? '\n要对接就直接问对方：send，to=employee/<id>，kind=ask。' : ''
+        const id = part.employeeId ?? supervisor, me = part.kind === 'do' && id ? `由${names.get(id) ?? '这位员工'}（employee/${id}，就是你）做` : ''
+        return wholeWords(segments, part.segments, others, input.attachmentIds.length, me) + ask
+    }
+
+    private brief(part: PlanPart, message: Message | null): string {
+        const segments = message?.segments ?? []
+        // The only thing in the message has all of it, also the 「这版不错」 in front.
+        const words = (message && isWhole(message) ? segments.join('') : part.segments.map((i) => segments[i] ?? '').join('')).trim()
         const points = part.points.length ? part.points : [part.title]
         const list = points.length > 1 ? points.map((p, i) => `${i + 1}. ${p}`).join('\n') : points[0]!
         if (!words) return points.length > 1 ? `${part.title}\n\n${list}` : list
         // One point the words already say: do not say it twice.
-        // The title leaves out 「别让 A 弄了，给 B，」, so the words may also end with it.
+        // The title leaves out 「别让 A 弄了，给 B，」 and 「这版不错」, so it may stand anywhere in them.
         const point = list.replace(/…$/, '')
-        if (points.length === 1 && (tidy(words).startsWith(point) || tidy(words).endsWith(point))) return words
+        if (points.length === 1 && tidy(words).includes(point)) return words
         return `${words}\n\n要做的：\n${list}`
-    }
-
-    /** Each file goes to the work that mentions it (its name, or 附件 / 这张图), else to the first work. */
-    private placeFiles(parts: PlanPart[], ids: string[]): Map<number, string[]> {
-        const out = new Map<number, string[]>()
-        const text = (p: PlanPart) => [this.store.part(p.id)?.words ?? '', p.title, ...p.points].join('\n').toLowerCase()
-        const index = (test: (p: PlanPart) => boolean) => { const i = parts.findIndex(test); return i < 0 ? null : i }
-        const fallback = index((p) => p.kind === 'do' && POINTS_AT_FILE.test(text(p))) ?? index((p) => p.kind === 'do') ?? index((p) => p.kind === 'question')
-        for (const id of ids) {
-            const name = this.attachmentName(id)?.toLowerCase().replace(/\.[a-z0-9]+$/, '') ?? ''
-            const at = (name.length >= 2 ? index((p) => p.kind === 'do' && text(p).includes(name)) : null) ?? fallback
-            if (at !== null) out.set(at, [...(out.get(at) ?? []), id])
-        }
-        return out
     }
 
     private async pauseOf(lineId: string): Promise<string | null> {

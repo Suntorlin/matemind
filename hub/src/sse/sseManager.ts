@@ -12,6 +12,8 @@ export type SSESubscription = {
 }
 
 type SSEConnection = SSESubscription & {
+    /** Event types this client said it does not use (GET /api/events?skip=…). */
+    skip: ReadonlySet<string>
     send: (event: SyncEvent) => void | Promise<void>
     sendHeartbeat: () => void | Promise<void>
 }
@@ -35,6 +37,7 @@ export class SSEManager {
         machineId?: string | null
         groupId?: string | null
         visibility?: VisibilityState
+        skip?: Iterable<string>
         send: (event: SyncEvent) => void | Promise<void>
         sendHeartbeat: () => void | Promise<void>
     }): SSESubscription {
@@ -45,6 +48,7 @@ export class SSEManager {
             sessionId: options.sessionId ?? null,
             machineId: options.machineId ?? null,
             groupId: options.groupId ?? null,
+            skip: new Set(options.skip),
             send: options.send,
             sendHeartbeat: options.sendHeartbeat
         }
@@ -182,6 +186,10 @@ export class SSEManager {
     }
 
     private shouldSend(connection: SSEConnection, event: SyncEvent): boolean {
+        if (connection.skip.has(event.type)) {
+            return false
+        }
+
         if (event.type !== 'connection-changed') {
             const eventNamespace = event.namespace
             if (!eventNamespace || eventNamespace !== connection.namespace) {

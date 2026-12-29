@@ -12,10 +12,13 @@ import { mostSimilar } from '../memory/adapters/similarity'
 import { decisionActor } from '../memory/module'
 import type { MemoryService } from '../memory/service'
 import { lineContext, withRoot } from '../memory/tools'
+import { maskedWords, safeWords } from '../plan/history'
+import { GO_AHEAD, sharedTerms } from './words'
+export { sharedTerms } from './words'
 import type { DeskInbox, DeskLines, DeskMemory, DeskPortsFactory, Ruling } from './ports'
 
 /** Most rules and most past decisions shown to the judge for one question. */
-const RULINGS = { memories: 5, decisions: 3, decisionPool: 1000 } as const
+const RULINGS = { memories: 5, decisions: 3, stops: 4, decisionPool: 1000 } as const
 /** The user's own words and decisions count as 「以前定过」; what an agent noted does not. */
 const USER_ORIGINS = new Set(['user_said', 'user_edit', 'decision'])
 
@@ -23,7 +26,17 @@ export const deskPorts = (memory: () => MemoryService | undefined): DeskPortsFac
     inbox: inboxPort(kernel),
     lines: linesPort(kernel),
     memory: memoryPort(kernel, ownService(kernel, memory())),
+    safe: safeWords,
+    masked: maskedWords,
 })
+
+/** 「不要再处理这种事了」「以后不用问我」: the user does not want to hear of something again. */
+export const STOP_WORDS = /(?:不要|不用|别|无需|不必|不需要|没必要)(?:再|继续)?(?:来|拿来|都|总是|老是|一直)?(?:问|处理|管(?!理)|提(?!交|供|升|高|前|到|取|示)|跟进|汇报|通知|找我|烦|报给)/
+
+export const saysStop = (text: string): boolean => STOP_WORDS.test(text) && !GO_AHEAD.test(text)
+
+/** They wrote something else than one of the options. */
+const ownAnswer = (row: { options: string; choice: string }): boolean => { const options = JSON.parse(row.options) as string[]; return options.length > 0 && !options.includes(row.choice) }
 
 /** The memory module is one object per process; a service of another booted kernel is not ours. */
 const ownService = (kernel: V2Kernel, service: MemoryService | undefined) => (service?.store.db === kernel.db ? service : undefined)
@@ -77,6 +90,10 @@ function linesPort(kernel: V2Kernel): DeskLines {
         frozen: (lineId) => s().instanceFrozen() && !s().frozenExempt(lineId),
         isPaused: (lineId) => s().isPaused(lineId),
         pauseReason: (lineId) => s().pauseReason(lineId),
+        standings(lineIds) {
+            const lines = lineIds.flatMap((id) => s().line(id) ?? []), at = getLinesRuntime(kernel).standings().load(lines)
+            return new Map(lines.map((l) => [l.id, at.of(l)] as const))
+        },
     }
 }
 
@@ -93,8 +110,8 @@ function memoryPort(kernel: V2Kernel, service: MemoryService | undefined): DeskM
 
     const decisions = (question: string, coordinates: CoordinateSet): Ruling[] => {
         const rows = db
-            .query("SELECT id, question, choice, coordinates, source_ref FROM decision_records WHERE namespace = ? AND decided_by = 'user' ORDER BY created_at DESC LIMIT ?")
-            .all(namespace, RULINGS.decisionPool) as { id: string; question: string; choice: string; coordinates: string; source_ref: string | null }[]
+            .query("SELECT id, question, options, choice, coordinates, source_ref FROM decision_records WHERE namespace = ? AND decided_by = 'user' ORDER BY created_at DESC LIMIT ?")
+            .all(namespace, RULINGS.decisionPool) as { id: string; question: string; options: string; choice: string; coordinates: string; source_ref: string | null }[]
         const latest = new Set<string>()
         const visible = rows.filter((row) => {
             if (!Object.entries(JSON.parse(row.coordinates) as CoordinateSet).every(([layer, value]) => coordinates[layer] === value)) return false
@@ -105,18 +122,39 @@ function memoryPort(kernel: V2Kernel, service: MemoryService | undefined): DeskM
             }
             return true
         })
-        return mostSimilar(question, visible.map((row) => ({ ref: `decision:${row.id}`, text: `${row.question.trim()} —— 选了：${row.choice.trim()}` })), RULINGS.decisions, 0.3)
+        return mostSimilar(question, visible.map((row) => ({ ref: `decision:${row.id}`, text: `${row.question.trim()} —— ${ownAnswer(row) ? '没选选项，他回的是' : '选了'}：${row.choice.trim()}` })), RULINGS.decisions, 0.3)
+    }
+
+    /** What the user wrote as a rule themselves and this line can see, in words, not by meaning: a rule that is missed here is only a question more. */
+    const userRules = (coordinates: CoordinateSet): Ruling[] => {
+        const settings = service?.settings()
+        return (db.query("SELECT id, text, coordinates, source_refs, origin, pinned FROM memory_entries WHERE namespace = ? AND status = 'active' AND origin IN ('user_said','user_edit') ORDER BY updated_at DESC LIMIT ?")
+            .all(namespace, RULINGS.decisionPool) as { id: string; text: string; coordinates: string; source_refs: string; origin: 'user_said' | 'user_edit'; pinned: number }[])
+            .filter((r) => !service?.isHint({ id: r.id as never, text: r.text, origin: r.origin, pinned: r.pinned === 1, coordinates: JSON.parse(r.coordinates) as CoordinateSet }, settings!))
+            .filter((r) => Object.entries(JSON.parse(r.coordinates) as CoordinateSet).every(([layer, value]) => coordinates[layer] === value) && (JSON.parse(r.source_refs || '[]') as string[]).every(standing))
+            .map((r) => ({ ref: `memory:${r.id}`, text: r.text }))
     }
 
     return {
         async rulings(lineId, question) {
             const coordinates = coordinatesOf(lineId)
             const hits = service ? await service.search({ query: question, scope: 'line', limit: 20, book: false }, { id: lineId, coordinates }) : []
+            const settings = service?.settings()
             const rules = hits
-                .filter(({ entry }) => (USER_ORIGINS.has(entry.origin) || entry.maturity === 'principle') && entry.sourceRefs.every(standing))
+                // A note of an employee that reads like a permission settles no question to the user.
+                .filter(({ entry }) => (USER_ORIGINS.has(entry.origin) || entry.maturity === 'principle') && entry.sourceRefs.every(standing) && !service!.isHint(entry, settings!))
                 .slice(0, RULINGS.memories)
-                .map(({ entry }) => ({ ref: `memory:${entry.id}`, text: entry.text }))
+                .map(({ entry }) => ({ ref: `memory:${entry.id}`, text: service!.readable(entry, settings!) }))
             return [...rules, ...decisions(question, coordinates)]
+        },
+        stops(lineId, question, shared) {
+            // Own words only: 「不用再问，按自己的判断做」 is also the name of an option, and that settles one card.
+            const said = (db.query("SELECT id, question, options, choice, source_ref FROM decision_records WHERE namespace = ? AND decided_by = 'user' ORDER BY created_at DESC LIMIT ?")
+                .all(namespace, RULINGS.decisionPool) as { id: string; question: string; options: string; choice: string; source_ref: string | null }[])
+                .filter((r) => saysStop(r.choice) && !(JSON.parse(r.options) as string[]).some((o) => o.trim() === r.choice.trim()) && standing(r.source_ref))
+                .map((r) => ({ ref: `decision:${r.id}`, text: `问的是「${r.question.trim().slice(0, 300)}」，用户说：${r.choice.trim()}` }))
+            const rules = userRules(coordinatesOf(lineId)).filter((r) => saysStop(r.text))
+            return [...said, ...rules].map((r) => ({ r, n: sharedTerms(question, r.text) })).filter((x) => x.n >= shared).sort((a, b) => b.n - a.n).slice(0, RULINGS.stops).map((x) => x.r)
         },
         muted(employeeId, key) {
             const row = db
@@ -146,6 +184,7 @@ function memoryPort(kernel: V2Kernel, service: MemoryService | undefined): DeskM
         takeBackCard: (inboxItemId) => service?.undoDecision(decisionActor(inboxItemId)) !== 'changed',
         withdraw(sourceRef) {
             if (!service) return
+            service.undoAnswer(sourceRef)
             const rows = db.query("SELECT m.id FROM memory_edges e JOIN memory_entries m ON m.id = e.from_id WHERE e.kind = 'source' AND e.to_ref = ? AND m.namespace = ? AND m.origin IN ('user_said','decision') AND m.support = 1 AND m.status IN ('active','candidate')").all(sourceRef, namespace) as { id: string }[]
             for (const { id } of rows) service.setStatus(id, 'archived')
         },

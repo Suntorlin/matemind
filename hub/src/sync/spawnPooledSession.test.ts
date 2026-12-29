@@ -73,16 +73,18 @@ describe('v2 line sessions start on the machine account pool only', () => {
 
 describe('a v2 line takes its own conversation up again', () => {
     const meta = (extra: object = {}) => ({ claudeSessionId: 'c-1', flavor: 'claude', machineId: 'm1', path: '/w', claudeAccount: { id: 'a2', email: 'x', automatic: true }, ...extra })
-    function engine(o: { sessions?: Record<string, object | undefined>; listed?: string[] | null; fail?: Record<string, string>; bad?: string[]; pool?: string[] } = {}) {
-        const spawns: unknown[][] = [], written: unknown[] = []
+    function engine(o: { sessions?: Record<string, object | undefined>; listed?: string[] | null; /** Its runner cannot end it. */ hangs?: boolean; noPool?: boolean; fail?: Record<string, string>; bad?: string[]; pool?: string[] } = {}) {
+        const spawns: unknown[][] = [], written: unknown[] = [], stopped: string[] = []
         const sessions = o.sessions ?? { s1: meta() }
         const e = {
             getSession: (id: string) => (id in sessions ? { id, active: false, metadata: sessions[id] } : undefined),
             cannotResume: (id: string, m: string, d: string) => (SyncEngine.prototype as unknown as { cannotResume: (s: string, m: string, d: string) => string | null }).cannotResume.call(e, id, m, d),
-            v2RunnerSessions: async () => (o.listed === undefined ? [] : o.listed),
+            v2RunnerSessions: async () => (o.listed ? o.listed.filter((id) => !stopped.includes(id)) : o.listed === undefined ? [] : null),
+            endOldProcess: (id: string, m: string) => (SyncEngine.prototype as unknown as { endOldProcess: (s: string, m: string) => Promise<boolean> }).endOldProcess.call(e, id, m),
+            rpcGateway: { stopRunnerSession: async (_m: string, id: string) => { if (o.hangs) throw new Error('no answer'); stopped.push(id) } },
             sessionIsGone: (id: string, m: string) => (SyncEngine.prototype as unknown as { sessionIsGone: (s: string, m: string, w: number) => Promise<boolean> }).sessionIsGone.call(e, id, m, 0),
             writeSessionMetadata: async (id: string, fields: object) => { written.push([id, fields]) },
-            accountPoolOrder: async (_m: string, first: string) => ({ ids: o.pool ?? [first, 'a1'], autoSwitch: true }),
+            accountPoolOrder: async (_m: string, first: string) => (o.noPool ? null : { ids: o.pool ?? [first, 'a1'], autoSwitch: true }),
             claudeAccounts: async (_m: string, _op: string, p: { id: string }) => (o.bad?.includes(p.id) ? { error: '账号检查没跑完' } : { ok: true }),
             spawnSessionInner: async (...a: unknown[]) => {
                 spawns.push(a)
@@ -90,7 +92,7 @@ describe('a v2 line takes its own conversation up again', () => {
                 return why ? { type: 'error' as const, message: why } : { type: 'success' as const, sessionId: 'new' }
             },
         }
-        return { spawns, written, go: (from = ['s1'], machine = 'm1', dir = '/w') => SyncEngine.prototype.resumePooledSession.call(e as never, from, machine, dir, 'opus', 'high') }
+        return { spawns, written, stopped, go: (from = ['s1'], machine = 'm1', dir = '/w') => SyncEngine.prototype.resumePooledSession.call(e as never, from, machine, dir, 'opus', 'high') }
     }
 
     test('same Claude session id, own account first, and Claude waits for the first message', async () => {
@@ -120,13 +122,36 @@ describe('a v2 line takes its own conversation up again', () => {
         expect(await why(engine(), ['s1'], 'm2')).toBe('换了机器')
         expect(await why(engine(), ['s1'], 'm1', '/other')).toBe('换了目录')
         expect(await why(engine({ sessions: {} }))).toBe('原会话没有可以接上的对话')
-        expect(await why(engine({ listed: ['s1'] }))).toBe('原会话的进程还没退出')
-        expect(await why(engine({ listed: null }))).toBe('原会话的进程还没退出') // the runner cannot say: not safe
         expect(await why(engine({ sessions: { s1: meta({ flavor: 'codex' }) } }))).toBe('原会话不是 Claude')
+    })
+    test('the old process does not end by itself: its runner ends it, and the conversation goes on', async () => {
+        const f = engine({ listed: ['s1'] })
+        expect(await f.go()).toEqual({ type: 'success', sessionId: 'new' })
+        expect(f.stopped).toEqual(['s1'])
+    })
+    test('every session that had this conversation has to be gone, not only the one that knows the account', async () => {
+        const f = engine({ sessions: { woken: meta({ claudeAccount: undefined }), s1: meta() }, listed: ['woken'] })
+        expect((await f.go(['woken', 's1'])).type).toBe('success')
+        expect(f.stopped).toEqual(['woken'])
+    })
+    test('it cannot only now (old process, runner, accounts): it says "later", so nobody starts an empty session', async () => {
+        const later = async (o: Parameters<typeof engine>[0]) => { const f = engine(o), r = await f.go(); return [r, f.spawns.length] }
+        expect(await later({ listed: ['s1'], hangs: true })).toEqual([{ type: 'error', message: '原会话的进程还没退出', later: true }, 0])
+        expect(await later({ listed: null })).toEqual([{ type: 'error', message: '原会话的进程还没退出', later: true }, 0]) // the runner cannot say: not safe
+        expect(await later({ noPool: true })).toEqual([{ type: 'error', message: expect.stringContaining('账号池'), later: true }, 0])
+        expect(await later({ bad: ['a1', 'a2'] })).toEqual([{ type: 'error', message: expect.stringContaining('账号检查没跑完'), later: true }, 0])
+        const busy = '账号检查没跑完：15 秒内没有结果，机器可能太忙'
+        expect(await later({ fail: { a1: busy, a2: busy } })).toEqual([{ type: 'error', message: expect.stringContaining(busy), later: true }, 2])
+    })
+    test('the new process ends while it starts: later. Its account is gone for good, or nobody knows whether it started: not later', async () => {
+        const end = async (message: string) => { const r = await engine({ fail: { a2: message } }).go(); return r.type === 'error' && [r.later ?? false, r.message.includes(message)] }
+        expect(await end('Session process exited before webhook')).toEqual([true, true])
+        expect(await end('原账号不存在，无法保留会话历史')).toEqual([false, true])
+        expect(await end('operation has timed out')).toEqual([false, true])
     })
     test('no transcript there: it does not go through the other accounts', async () => {
         const f = engine({ fail: { a2: 'Failed to spawn session: 原对话的记录不在这台机器上' } })
-        expect((await f.go()).type).toBe('error')
+        expect(await f.go()).toEqual({ type: 'error', message: '原对话的记录不在这台机器上' })
         expect(f.spawns).toHaveLength(1)
     })
 })

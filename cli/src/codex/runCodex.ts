@@ -2,6 +2,7 @@ import { hubStart } from '@/agent/utils/hubStart';
 import { logger } from '@/ui/logger';
 import { loop, type EnhancedMode, type PermissionMode } from './loop';
 import { MessageQueue2 } from '@/utils/MessageQueue2';
+import { linePolicy } from '@/v2/plugins/linePolicy';
 import { createGroupMessageMerger, isEmployeeMainSession } from '@/agent/utils/mainSessionDispatch';
 import { hashObject } from '@/utils/deterministicJson';
 import { registerKillSessionHandler } from '@/claude/registerKillSessionHandler';
@@ -259,7 +260,9 @@ export async function runCodex(opts: {
             return;
         }
 
-        const messagePermissionMode = currentPermissionMode;
+        const words = linePolicy.take(formatMessageWithAttachments(message.content.text, message.content.attachments), message.meta);
+        // Codex has no switch that takes a tool away: a line that only hands work out runs read-only.
+        const messagePermissionMode = linePolicy.readOnly ? 'read-only' : currentPermissionMode;
         logger.debug(`[Codex] User message received with permission mode: ${currentPermissionMode}`);
 
         const enhancedMode: EnhancedMode = {
@@ -270,7 +273,7 @@ export async function runCodex(opts: {
             collaborationMode: getCurrentCollaborationMode(),
             routeContext: message.meta?.routeContext
         };
-        const formattedText = hubStart.take(formatMessageWithAttachments(message.content.text, message.content.attachments), message.meta);
+        const formattedText = hubStart.take(words, message.meta);
         if (formattedText === null) return;
         messageQueue.push(formattedText, enhancedMode, {
             isolate: Boolean(message.meta?.routeContext) || parseGoal(formattedText).isGoal

@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 
 import { assetRefsIn } from './publicReports'
+import { takeLongMark } from './reportLong'
 
 import type { Store, StoredGalleryEntry, StoredReport } from '../../store'
 import { handbookOf, type GalleryExtras } from '../../store/reportGallery'
@@ -53,7 +54,7 @@ function plainInline(text: string): string {
 
 /** The report's first paragraph: the conclusion the layout guide asks every report to open with. */
 export function leadOf(markdown: string, maxChars = 160): string | null {
-    const withoutCode = markdown.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, '\n')
+    const withoutCode = takeLongMark(markdown).markdown.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, '\n')
     for (const block of withoutCode.split(/\n\s*\n/)) {
         const lines = block.split('\n').map((line) => line.trim()).filter(Boolean)
         if (lines.length === 0) continue

@@ -148,8 +148,8 @@ export class GroupStore {
         quotedMessageId?: string | null
         payload: unknown
     }): StoredGroupMessage {
+        this.db.exec('BEGIN IMMEDIATE')
         try {
-            this.db.exec('BEGIN')
             const message = addGroupMessage(this.db, options)
             appendGroupMessageToConversationTurns(this.db, message)
             this.db.exec('COMMIT')

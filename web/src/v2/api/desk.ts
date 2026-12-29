@@ -1,15 +1,17 @@
 import type { Ask, Handover, HeldAsk, ItemAsk, ItemGroup, MemoryStages, Overview, Plan, PlanGroup, PlanPart } from '@matemind/protocol/v2'
 import type { Attachment } from './model'
 
+/** The item a question belongs to, also when a helper under it asked. The hub sends it beside the contract. */
+export const itemOfAsk = (a: Ask): string | null => (a as { itemId?: string }).itemId ?? a.lineId
 export type { Ask, Handover, HeldAsk, ItemAsk, ItemGroup, MemoryStages, Overview, Plan, PlanGroup, PlanPart }
 /** note: what the user should know about it (已经建好，员工还暂停着). merged: the rule was there before, so 撤回 must not touch it. messageId: the words went into an item that was open before; 撤回 takes these words back. */
 /** pinned: a time = pinned since then, so 撤回 puts it back in its old place. */
-export type ItemMarks = { pinned?: boolean | number; archived?: boolean; snoozedUntil?: number | null }
+export type ItemMarks = { pinned?: boolean | number; archived?: boolean; snoozedUntil?: number | null; /** 知道了, up to this time. null = not read. */ seen?: number | null }
 /** What the user does with questions other than answer them. open: takes either back. */
 export type AskMark = { op: 'close' } | { op: 'later'; until: number } | { op: 'open' }
 /** Why a question is not there any more: who changed what and when. said: what the user answered to the same question in another report. */
 export type Lost = { why: string; said?: string }
-/** open: it is still asked (it went into another one, or this list is old). lost: with gone. */
+/** open: it is still asked (it went into another one, or this list is old). lost: with gone, and with closed when it went by itself. */
 export type AskFate = { id: string; state: 'open' | 'answered' | 'closed' | 'later' | 'gone'; answer?: string; lost?: Lost }
 /** The questions the mark had nothing to do for. gone: not there any more; why: who changed what and when, '' = not known. decided: answered meanwhile, the answer stands. */
 export type Marked = { gone: { id: string; why: string }[]; decided: string[] }

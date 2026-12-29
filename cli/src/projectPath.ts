@@ -9,8 +9,12 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const bunMain = globalThis.Bun?.main ?? '';
 const isCompiled = bunMain.includes('$bunfs') || bunMain.includes('/~BUN/');
 
+/** Set by scripts/build-bundle.ts: this code lies in cli/.bundle/<commit>/ and not in cli/src/. */
+declare const MATEMIND_PACKED: boolean | undefined;
+const isPacked = typeof MATEMIND_PACKED !== 'undefined' && MATEMIND_PACKED;
+
 export function projectPath(): string {
-    return resolve(__dirname, '..');
+    return isPacked ? resolve(__dirname, '..', '..') : resolve(__dirname, '..');
 }
 
 export function runtimePath(): string {

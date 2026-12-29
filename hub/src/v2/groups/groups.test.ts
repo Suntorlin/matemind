@@ -58,7 +58,8 @@ describe('one goal, two employees', () => {
         const [words, background] = t.first(web).split(BACKGROUND_MARK)
         expect(words).toContain('页面让网站工程师做')
         expect(background).toContain('这是「官网要改版」的一部分。另一半：橱窗编辑（employee/V）在做')
-        expect(background).not.toContain('employee/W')
+        expect(background).toContain('归这件，由网站工程师（employee/W，就是你）做：')
+        expect(background!.split('employee/W')).toHaveLength(2)
         // Later, `get` says how far the other half is.
         const video = r.started.map((x: { lineId: string }) => x.lineId).find((id: string) => id !== web)
         await t.answer(video, '标题写好了：三选一。')
@@ -67,11 +68,11 @@ describe('one goal, two employees', () => {
         // Each still hangs under the main line of its own employee: pause and machine follow the employee.
         expect(t.s.line(web)!.parent_id).toBe('line-main-W')
     })
-    test('opened on the plan page: two items that know nothing of each other', async () => {
+    test('opened on the plan page: two items with no goal in common; each still has the whole message', async () => {
         const t = await app(), r = await t.start(TEXT, (p) => { delete p.groups })
         expect(r.groups).toBeUndefined()
         expect(await t.groups()).toEqual([])
-        for (const x of r.started) expect(t.first(x.lineId)).not.toContain('【背景】')
+        for (const x of r.started) { expect(t.first(x.lineId)).not.toContain('另一半'); expect(t.first(x.lineId)).toContain(`—— 原话开始 ——\n${TEXT}\n—— 原话结束 ——`) }
     })
     test('all handed in: 主管 sums up by itself, once, with both halves', async () => {
         const t = await app(), r = await t.start(TEXT), [a, b] = r.started.map((x: { lineId: string }) => x.lineId)

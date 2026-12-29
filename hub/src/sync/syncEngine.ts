@@ -1,3 +1,4 @@
+import type { LinePluginsMeta } from '@matemind/protocol/v2'
 import { randomUUID } from 'node:crypto'
 import { RECORDER_DEFAULT_MODEL, RECORDER_DEFAULT_REASONING, recordAll } from './employeeRecorder'
 import { chat } from '../memory/chat'
@@ -18,13 +19,16 @@ import { inferClaudeModelModeFromModel, isPermissionModeAllowedForFlavor } from 
 import type { DecryptedMessage, ModelMode, PermissionMode, Session, SyncEvent } from '@matemind/protocol/types'
 import type { Server } from 'socket.io'
 import type { PreviewUrlHistoryEntry, Store } from '../store'
+import { untilFree } from '../store/locked'
 import type { RpcRegistry } from '../socket/rpcRegistry'
 import type { SSEManager } from '../sse/sseManager'
 import { EventPublisher, type SyncEventListener } from './eventPublisher'
 import { GroupService, type GroupMentionRoute, type GroupWithDetails } from './groupService'
 import { MachineCache, type Machine, type MachineSettingsPatch, type RegisterRunnerResult } from './machineCache'
 import type { SleepPort as V2SleepLayer } from '../v2/lines/sleep'
+import { spawnOutcomeUnknown } from '../v2/lines/errors'
 import { MachineOfflineMonitor } from './machineOfflineMonitor'
+import type { FoundMedia } from '../blobs/messageMedia'
 import { MessageService } from './messageService'
 import {
     type RpcCodexCredentialExportRpcResponse,
@@ -44,7 +48,7 @@ import {
 import { MachineProbeService } from './machineProbeService'
 import { SessionCache } from './sessionCache'
 import { extractToolBlocks } from './teams'
-import { claudeAuthFailure, claudeQuotaRefusal } from '@matemind/protocol'
+import { claudeAuthFailure, claudeQuotaRefusal, claudeQuotaResetsAt } from '@matemind/protocol'
 import { unwrapRoleWrappedRecordEnvelope } from '@matemind/protocol/messages'
 import { MemoryService, type MemoryNotice } from '../memory/service'
 /** An alert to every channel (push, Telegram, webhook); the handoff service sends one when an export fails. */
@@ -411,17 +415,25 @@ export interface RoundProtocolSink {
      * kill -9 sends no session-end, and without this the lines kept it busy forever.
      */
     sessionOffline?(sessionId: string): void
+    /** Words for a session that has ended: its line takes them, and goes on with its conversation. False: no line had it. */
+    tellLine?(sessionId: string, text: string): Promise<boolean>
+    /** The session is one a line had before. The line starts sessions itself; a start beside it would run the conversation twice. */
+    leftByLine?(sessionId: string): boolean
     /** A session continues under a new id (resume, account switch): the line rebinds. */
     sessionReplaced(from: string, to: string, reason: 'account' | 'resume'): Promise<void>
     roundAck(sessionId: string, roundId: string, bindingVersion: number, state: 'received' | 'running' | 'done'): Promise<void>
-    roundReady(e: { sessionId: string; roundId: string | null; bindingVersion: number; outcome: 'success' | 'failed' | 'aborted'; turnMessageId: string }): Promise<void>
+    /** quota: it failed because no account has quota; when one has again (ms, null = not known). */
+    roundReady(e: { sessionId: string; roundId: string | null; bindingVersion: number; outcome: 'success' | 'failed' | 'aborted'; turnMessageId: string; quota?: { resetsAt: number | null } }): Promise<void>
+    /** The line of this session waits for quota and sends the refused words again by itself. */
+    waitsForQuota?(sessionId: string): boolean
 }
 
 /** v2: facts the monitor's guard rules read (events account_state, machine_state, tool_call, approval_wait). */
 export interface V2FactSink {
+    /** command: the whole one; the sink cuts it to what an event holds. */
     toolCall(sessionId: string, tool: string, command: string, key: string): void
     approvalWait(sessionId: string, requestId: string, tool: string): void
-    accountState(sessionId: string, accountId: string, state: 'quota' | 'auth_failed', key: string): void
+    accountState(sessionId: string, accountId: string, state: 'quota' | 'auth_failed', key: string, resetsAt: number | null): void
     machineState(machineId: string, online: boolean, at: number): void
 }
 
@@ -1115,6 +1127,10 @@ export class SyncEngine {
         this.groupService.deleteGroup(namespace, groupId, actorMachineId)
     }
 
+    getMessageMedia(sessionId: string, messageId: string, n: number): FoundMedia | null {
+        return this.store.messages.getMedia(sessionId, messageId, n)
+    }
+
     getMessagesPage(sessionId: string, options: { limit: number; beforeSeq: number | null }): {
         messages: DecryptedMessage[]
         page: {
@@ -1234,13 +1250,19 @@ export class SyncEngine {
         extractToolBlocks(content).forEach((block, i) => {
             const input = block.input as { command?: unknown; file_path?: unknown }
             const command = typeof input.command === 'string' ? input.command : typeof input.file_path === 'string' ? input.file_path : ''
-            sink.toolCall(sessionId, block.name, command.slice(0, 200), `${message.id}:${i}`)
+            // A fact for the monitor: when it cannot be written, the message still goes on and the hub stays up.
+            try {
+                sink.toolCall(sessionId, block.name, command, `${message.id}:${i}`)
+            } catch (error) {
+                console.error(`[SyncEngine] tool call fact not written (session ${sessionId}, message ${message.id}:${i})`, error)
+            }
         })
         const data = content.type === 'output' && content.data && typeof content.data === 'object' ? (content.data as Record<string, unknown>) : null
         if (data?.type === 'assistant') {
             const account = this.getSession(sessionId)?.metadata?.claudeAccount?.id ?? 'unknown'
-            if (claudeQuotaRefusal(data.message)) sink.accountState(sessionId, account, 'quota', message.id)
-            else if (claudeAuthFailure(data.message)) sink.accountState(sessionId, account, 'auth_failed', message.id)
+            const refusal = claudeQuotaRefusal(data.message)
+            if (refusal) sink.accountState(sessionId, account, 'quota', message.id, claudeQuotaResetsAt(refusal, message.createdAt))
+            else if (claudeAuthFailure(data.message)) sink.accountState(sessionId, account, 'auth_failed', message.id, null)
         }
     }
 
@@ -1372,21 +1394,29 @@ export class SyncEngine {
         return await this.rpcGateway.roundRpc(sessionId, method, params)
     }
 
+    /** v2 executor adapter: does the CLI of this session listen (v2/lines/executors/v1Session.ts)? */
+    cliConnection(sessionId: string): string | null {
+        return this.rpcGateway.cliConnection(sessionId)
+    }
+
     private forwardRoundEvent(sessionId: string, envelope: MessageEnvelope, messageId: string): void {
         const sink = this.roundSink
         const ev = sink ? roundEvent(envelope) : null
         if (!sink || !ev) return
         const roundId = typeof ev.roundId === 'string' ? ev.roundId : null
         const bindingVersion = typeof ev.bindingVersion === 'number' ? ev.bindingVersion : 0
-        const done = (p: Promise<void>) => void p.catch((error) => console.warn('[SyncEngine] round event failed', error))
+        // The CLI says it once. A round whose end is lost would run on for the hub.
+        const done = (tell: () => Promise<void>) => void untilFree(tell).catch((error) => console.warn('[SyncEngine] round event failed', error))
         if (ev.type === 'round-ack' && roundId) {
             const state = ev.state === 'done' || ev.state === 'running' ? ev.state : 'received'
-            done(sink.roundAck(sessionId, roundId, bindingVersion, state))
+            done(() => sink.roundAck(sessionId, roundId, bindingVersion, state))
             return
         }
         if (ev.type === 'ready') {
             const outcome = ev.outcome === 'failed' || ev.outcome === 'aborted' ? ev.outcome : 'success'
-            done(sink.roundReady({ sessionId, roundId, bindingVersion, outcome, turnMessageId: messageId }))
+            const spent = outcome === 'failed' ? asRecord(ev.quota) : null
+            const quota = spent ? { quota: { resetsAt: typeof spent.resetsAt === 'number' && Number.isFinite(spent.resetsAt) ? spent.resetsAt : null } } : {}
+            done(() => sink.roundReady({ sessionId, roundId, bindingVersion, outcome, turnMessageId: messageId, ...quota }))
         }
     }
 
@@ -1547,15 +1577,17 @@ export class SyncEngine {
             meta?: Record<string, unknown>
         },
         /** Hub code only: the system prompt the CLI takes from this message (v2 identity and rules). Never from a message. */
-        trusted: { systemPrompt?: string } = {}
+        trusted: { systemPrompt?: string; linePlugins?: LinePluginsMeta } = {}
     ): Promise<void> {
         // meta.appendSystemPrompt becomes the session's system prompt in the CLI. Whatever a message carries there is
-        // dropped; only the hub's own start context sets it, through `trusted` (identity in the system prompt).
-        if (payload.meta && 'appendSystemPrompt' in payload.meta) {
-            const { appendSystemPrompt: _dropped, ...rest } = payload.meta
+        // dropped; only the hub's own start context sets it, through `trusted`.
+        // meta.linePlugins takes tools away or gives them back: the same rule.
+        if (payload.meta && ('appendSystemPrompt' in payload.meta || 'linePlugins' in payload.meta)) {
+            const { appendSystemPrompt: _dropped, linePlugins: _plugins, ...rest } = payload.meta
             payload = { ...payload, meta: rest }
         }
         if (trusted.systemPrompt) payload = { ...payload, meta: { ...payload.meta, appendSystemPrompt: trusted.systemPrompt } }
+        if (trusted.linePlugins) payload = { ...payload, meta: { ...payload.meta, linePlugins: trusted.linePlugins } }
         // The inbound taint lives in the hub, not only in the CLI process: the first inbound message writes it
         // into the session metadata, and every later message to that session carries it again, so a restarted
         // CLI re-taints before its first turn (design: 入站不可信、外发必须确认).
@@ -1608,9 +1640,23 @@ export class SyncEngine {
         return await this.rpcGateway.stopAndPreserveCodexQueue(sessionId)
     }
 
-    async archiveSession(sessionId: string): Promise<void> {
+    /** Archive for v2 lines: a process that hangs does not answer, so its runner ends it. */
+    async archiveOrStop(sessionId: string): Promise<void> {
+        const machineId = this.getSession(sessionId)?.metadata?.machineId
+        try {
+            await this.archiveSession(sessionId, 5_000)
+        } catch (error) {
+            // Not judged by `active`: one that hangs sends no sign of life either. Only its runner knows whether the process is there.
+            const listed = machineId ? await this.v2RunnerSessions(machineId) : null
+            if (!machineId || !listed) throw error
+            if (listed.includes(sessionId)) await this.rpcGateway.stopRunnerSession(machineId, sessionId)
+            this.handleSessionEnd({ sid: sessionId, time: Date.now() }, { archived: true })
+        }
+    }
+
+    async archiveSession(sessionId: string, timeoutMs?: number): Promise<void> {
         this.archivedSessionIds.add(sessionId)
-        await this.rpcGateway.killSession(sessionId)
+        await this.rpcGateway.killSession(sessionId, timeoutMs)
         this.handleSessionEnd({ sid: sessionId, time: Date.now() }, { archived: true })
     }
 
@@ -2153,6 +2199,8 @@ ${note.content}
             // The CLI is moving it right now.
             const status = this.sessionCache.getSession(candidate.id)?.metadata?.claudeAccount?.status
             if (status === 'switching' || status === 'handoff') continue
+            // Its line sends the refused words again when the quota is back. A move here would have them done twice.
+            if (this.roundSink?.waitsForQuota?.(candidate.id)) continue
             const quota = sessionActivity(this.store.messages.getMessages(candidate.id, 20), 0).quota
             if (quota) spent.push({ ...candidate, refusedAt: quota.at })
         }
@@ -2245,8 +2293,24 @@ ${note.content}
         )
         if (result.type !== 'success') return result
         if (!await this.waitForSessionActive(result.sessionId)) return { type: 'error', message: '切换后的会话未能启动' }
+        if (resumeToken) await this.noteAccount(result.sessionId, machineId, claudeAccount)
         if (result.sessionId !== session.id) await this.mergeSessions(session.id, result.sessionId, namespace)
         return result
+    }
+
+    /**
+     * The CLI names its account only after it checked the login. The transcript is in the folder of that account already, and the
+     * old session, which could say where it was, goes now: a session closed before the check could never be taken up again.
+     */
+    private async noteAccount(sessionId: string, machineId: string, account: ClaudeAccountSelection): Promise<void> {
+        const known = () => !!this.getSession(sessionId)?.metadata?.claudeAccount
+        if (known()) return
+        const reply = await this.claudeAccounts(machineId, 'get').catch(() => null) as { pool?: unknown } | null
+        const pool = ClaudeAccountPoolSchema.safeParse(reply?.pool)
+        const email = pool.success ? pool.data.profiles.find((profile) => profile.id === account.accountId)?.email : undefined
+        if (!email || known()) return
+        await this.writeSessionMetadata(sessionId, { claudeAccount: { id: account.accountId, email, automatic: account.automatic, status: 'switching', updatedAt: Date.now() } })
+            .catch((error) => console.warn(`[SyncEngine] the account of session ${sessionId} was not written`, error))
     }
 
     async spawnSessionFromExisting(
@@ -2572,6 +2636,10 @@ ${note.content}
         if (session.active) {
             return { type: 'success', sessionId: access.sessionId }
         }
+        // The merge below deletes the old session, and with it the way back to its conversation.
+        if (this.roundSink?.leftByLine?.(access.sessionId)) {
+            return { type: 'error', message: '这个会话属于一件事，不能单独打开；给这件事发消息，它会接着原来的对话', code: 'resume_unavailable' }
+        }
 
         const metadata = session.metadata
         if (!metadata || typeof metadata.path !== 'string') {
@@ -2869,7 +2937,9 @@ ${note.content}
      * v2: a line that was let go takes its own conversation up again: the same Claude session id, on the machine and in
      * the folder it ran in, on its own account first (another one of the pool gets a copy of the transcript).
      * `from` is newest first; the first one that has a conversation counts (a session that died at its start has none).
-     * An error says why it cannot; the caller then starts an empty session with the handoff.
+     * An error says why it cannot; the caller then starts an empty session with the handoff. With `later` it only cannot
+     * now (the old process, the runner or the accounts): an empty session would lose the conversation for good, so the
+     * caller tries again instead.
      */
     async resumePooledSession(
         from: string[],
@@ -2879,8 +2949,9 @@ ${note.content}
         thinkEffort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max',
         /** The account picked for this work goes first, else the one it ran on. */
         preferred: string | null = null
-    ): Promise<{ type: 'success'; sessionId: string } | { type: 'error'; message: string }> {
+    ): Promise<{ type: 'success'; sessionId: string } | { type: 'error'; message: string; later?: true }> {
         const no = (message: string) => ({ type: 'error' as const, message })
+        const later = (message: string) => ({ type: 'error' as const, message, later: true as const })
         // One that ended before Claude started has the id from the hub, but no account yet: the transcript is still where the
         // session before it left it.
         const known = from.flatMap((id) => { const session = this.getSession(id); return session?.metadata?.claudeSessionId ? [session] : [] })
@@ -2890,10 +2961,12 @@ ${note.content}
         const why = this.cannotResume(prev.id, machineId, directory)
         if (why) return no(why)
         // Two processes on one transcript would mix two conversations: the old one has to be gone first.
-        if (!await this.sessionIsGone(prev.id, machineId)) return no('原会话的进程还没退出')
+        for (const session of known) {
+            if (session.metadata?.claudeSessionId === meta.claudeSessionId && !await this.endOldProcess(session.id, machineId)) return later('原会话的进程还没退出')
+        }
         const own = meta.claudeAccount!.id
         const pool = await this.accountPoolOrder(machineId, preferred ?? own)
-        if (!pool || pool.ids.length === 0) return no('原账号不在账号池里')
+        if (!pool || pool.ids.length === 0) return later('读不到账号池，或里面没有可用的账号')
         const notes: string[] = []
         for (const id of pool.ids) {
             const check = await this.claudeAccounts(machineId, 'check', { id }).catch((error: unknown) => ({ error: String(error) }))
@@ -2909,11 +2982,22 @@ ${note.content}
                 await this.writeSessionMetadata(result.sessionId, { claudeSessionId: meta.claudeSessionId }).catch((error) => console.warn(`[SyncEngine] session ${result.sessionId} took up a conversation, but its id was not written`, error))
                 return result
             }
+            // Gone for good, or perhaps started all the same (the caller must not start another): no second try here.
             if (result.message.includes('原对话的记录不在')) return no('原对话的记录不在这台机器上')
+            if (result.message.includes('原账号不存在') || spawnOutcomeUnknown(result.message)) return no(result.message)
             notes.push(`${id}: ${result.message}`)
+            // Such as a process that ended while it started (crash, out of memory): the conversation is still there.
             if (!isAccountStartFailure(result.message)) break
         }
-        return no(notes.join('; ') || 'no usable account')
+        return later(notes.join('; ') || 'no usable account')
+    }
+
+    /** The line let this session go. One that does not end by itself is ended by its runner. */
+    private async endOldProcess(sessionId: string, machineId: string): Promise<boolean> {
+        if (await this.sessionIsGone(sessionId, machineId)) return true
+        console.warn(`[SyncEngine] session ${sessionId} does not end; its runner ends it`)
+        try { await this.rpcGateway.stopRunnerSession(machineId, sessionId) } catch { return false }
+        return await this.sessionIsGone(sessionId, machineId)
     }
 
     /** v2 休眠 (v2/lines/sleep.ts). An older CLI knows no 'sleep-check': the call fails, and its session stays awake. */
@@ -2935,6 +3019,11 @@ ${note.content}
                 return whole === null ? null : { usedPct: whole, limitMb: load.memGb * 1024, stallPct: null, name: machineTitle(machine) }
             }
         }
+    }
+
+    /** Words for a session that has ended and belongs to a line. False: it belongs to none. */
+    async tellLine(sessionId: string, text: string): Promise<boolean> {
+        return await this.roundSink?.tellLine?.(sessionId, text) ?? false
     }
 
     /** Why this conversation cannot be taken up again there; null = it can. */

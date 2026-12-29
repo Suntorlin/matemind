@@ -1,19 +1,24 @@
 /**
  * The check before an employee may ask the user (ask_user). In order:
- *   a) the question touches money, publishing, deleting or access  → ask the user
+ *   0) the user said they do not want to hear of this kind of thing → back, with their words (ruled). Nobody acts on it either.
+ *   a) the question touches money, publishing, deleting or access  → ask the user. What does is a word list (locks.ts), read before the judge.
  *   b) the employee can look the answer up                          → back to the employee (found)
  *   c) the user ruled on it before                                  → back, with that rule (ruled)
- *   d) the recommended option can be undone at low cost             → back: go ahead with it (undoable)
  *   otherwise                                                       → ask the user
+ * Two steps are left out on purpose, because they were wrong too often: to let a release go ahead on what the user had said in the item,
+ * and to go ahead with the recommended option because it can be undone. What the user said
+ * before comes back to the employee with the card and picks the option on it (guesses.ts asked); who has their go-ahead for the same
+ * step does not ask at all (identity/startPrompt.ts BEFORE_ASKING). Old rows keep the reason 'undoable'.
+ * 0 holds in shadow mode too: the user said so.
  * The judge (Jev) answers closed yes/no questions; it writes no text. No key, a timeout, a used-up budget,
  * an error or a probability under the bar all mean: ask the user. An employee that disagrees calls again
  * with force and a reason; that always gets through and is counted.
  */
-import type { Actor, HeldAsk, JudgeQuestion, Refusal } from '@matemind/protocol/v2'
+import type { Actor, HeldAsk, JudgeAnswer, JudgeQuestion, Refusal } from '@matemind/protocol/v2'
 import type { AskGatePort, V2Kernel } from '../kernel/ports'
 import { newId } from '../kernel/ids'
 import { parseOption } from './decide'
-import { lockOf } from './locks'
+import { alwaysAsk, lockOf } from './locks'
 import type { DeskPorts, Ruling } from './ports'
 import { questionKey, refusal } from './util'
 
@@ -23,7 +28,7 @@ type Reason = HeldAsk['reason']
 type Verdict = { reason: Reason; how: string; reply: Refusal; ref: string | null; probability: number | null; own?: boolean }
 
 /** Holding a question back needs a sure judge; the risk question needs only a doubt to send it to the user. */
-export const GATE = { sure: 0.85, risk: 0.25, timeoutMs: 6_000 } as const
+export const GATE = { sure: 0.85, risk: 0.25, shared: 1, sharedLocked: 5, timeoutMs: 6_000 } as const
 
 /** MATEMIND_ASK_GATE: on, shadow (default: writes what it would hold, asks anyway), off. Shadow until the thresholds are checked against the real judge. */
 export function gateMode(env: Record<string, string | undefined> = process.env): GateMode {
@@ -34,6 +39,11 @@ export function gateMode(env: Record<string, string | undefined> = process.env):
 const ABOUT = '`candidate` is a question an AI agent wants to ask its user, with the options it offers. '
 const RISK = `${ABOUT}Could any option spend money or credits, send or publish something outside, merge or deploy, delete or overwrite something, or give somebody access?`
 const FORCE = '如果确实只有用户能答，再调一次 ask_user，带 force=true 和 force_reason（写清为什么必须问）。'
+type Said = Ruling & { out: string }
+type Judge = (questions: JudgeQuestion[]) => Promise<Map<string, number>>
+const yesNo = (id: string, candidate: string, instructions: string): JudgeQuestion => ({ id, type: 'yes_no', candidate, instructions })
+/** What the judge said, for the record: 「stop:0=0.03 risk=0.01 ruled:2=0.41」. */
+const noteOf = (seen: readonly JudgeAnswer[]) => seen.map((a) => `${a.id.replace(/^gate:/, '')}=${(a.probabilities.yes ?? 0).toFixed(2)}`).join(' ').slice(0, 500) || undefined
 const short = (text: string, max = 80) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`)
 
 export class AskGate implements Pick<AskGatePort, 'check'> {
@@ -50,25 +60,35 @@ export class AskGate implements Pick<AskGatePort, 'check'> {
         }
         // A retry of the same call gets the same answer and is not judged (or counted) again.
         const dedupe = `${caller.lineId}:${input.request_id}`
-        const seen = db.query("SELECT reply FROM held_asks WHERE namespace = ? AND dedupe_key = ? AND mode = 'held'").get(namespace, dedupe) as { reply: string } | null
-        if (seen) return JSON.parse(seen.reply) as Refusal
-        if (lockOf(input.question, input.options.map((o) => o.label))) {
+        const before = db.query("SELECT reply FROM held_asks WHERE namespace = ? AND dedupe_key = ? AND mode = 'held'").get(namespace, dedupe) as { reply: string } | null
+        if (before) return JSON.parse(before.reply) as Refusal
+        const labels = input.options.map((o) => o.label), lock = lockOf(input.question, labels)
+        const always = alwaysAsk(input.question, labels)
+        // Where a judge alone may not say 「do not ask」, the words must share something too.
+        const stops = this.sayable(this.ports.memory.stops(at.lineId, input.question, lock || always ? GATE.sharedLocked : GATE.shared))
+        // A locked question goes to the user, unless they do not want to hear of it. Nothing written about that: no judge, no wait.
+        if (lock && !stops.length) {
             this.log('asked', 'lock', at)
             return null
         }
 
-        const started = performance.now()
+        const started = performance.now(), seen: JudgeAnswer[] = []
+        const judge: Judge = async (questions) => {
+            const answers = questions.length ? await this.kernel.judge.ask(questions) : []
+            seen.push(...answers)
+            return new Map(answers.map((a) => [a.id, a.probabilities.yes ?? 0]))
+        }
         let verdict: Verdict | null
         let failed = false
         try {
-            verdict = await this.withTimeout(this.judge(at, input))
+            verdict = await this.withTimeout((async () => (await this.stopped(input, stops, judge)) ?? (lock ? null : await this.judge(at, input, judge)))())
         } catch {
             verdict = null
             failed = true
         }
-        const ms = Math.round(performance.now() - started)
+        const ms = Math.round(performance.now() - started), note = noteOf(seen)
         if (!verdict) {
-            this.log('asked', failed ? 'judge_failed' : 'unsure', at, { ms })
+            this.log('asked', failed ? 'judge_failed' : lock ? 'lock' : 'unsure', at, { ms, note })
             return null
         }
         // Shadow mode tries out what the system works out by itself, not what the user asked for (own).
@@ -77,34 +97,57 @@ export class AskGate implements Pick<AskGatePort, 'check'> {
         db.transaction(() => {
             db.query('INSERT OR IGNORE INTO held_asks (id, namespace, mode, reason, question, how, reply, ref, probability, employee_id, line_id, dedupe_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
                 .run(id, namespace, mode, verdict.reason, input.question, verdict.how, JSON.stringify(verdict.reply), verdict.ref, verdict.probability, at.employeeId, at.lineId, dedupe, this.kernel.clock.now())
-            this.log(mode === 'held' ? 'held' : 'asked', mode === 'held' ? verdict.reason : 'shadow', at, { ms, heldId: id })
+            this.log(mode === 'held' ? 'held' : 'asked', mode === 'held' ? verdict.reason : 'shadow', at, { ms, note, heldId: id })
         })()
         return mode === 'held' ? verdict.reply : null
     }
 
-    private async judge(at: { lineId: string; employeeId: string | null }, input: Input): Promise<Verdict | null> {
+    /** The question as the judge reads it, or null when it must not leave the machine: then the user is asked. */
+    private candidate(input: Input): { text: string; recommended: string | null; labels: string[] } | null {
         const parsed = input.options.map((o) => ({ option: parseOption(o.label), marked: o.recommended }))
-        const recommended = parsed.find((p) => p.marked ?? p.option.recommended)?.option.label ?? null
+        const text = this.ports.masked([input.question, ...parsed.map((p) => `- ${p.option.raw}${p.marked && !p.option.recommended ? '（推荐）' : ''}`)].join('\n').slice(0, 4000))
+        return text === null ? null : { text, recommended: parsed.find((p) => p.marked ?? p.option.recommended)?.option.label ?? null, labels: parsed.map((p) => p.option.label) }
+    }
 
-        const candidate = [input.question, ...parsed.map((p) => `- ${p.option.raw}${p.marked && !p.option.recommended ? '（推荐）' : ''}`)].join('\n').slice(0, 4000)
-        const ask = (id: string, instructions: string): JudgeQuestion => ({ id, type: 'yes_no', candidate, instructions })
+    /** The user's words that may leave the machine, as they may leave it. ref and the words for the employee stay whole. */
+    private sayable(rulings: Ruling[]): Said[] {
+        return rulings.flatMap((r) => { const out = this.ports.masked(r.text.slice(0, 1500)); return out === null ? [] : [{ ...r, out }] })
+    }
+
+    /** 0) The user does not want to hear of this kind of thing. Nothing is approved by it, so no word list stands above it. */
+    private async stopped(input: Input, stops: Said[], judge: Judge): Promise<Verdict | null> {
+        const c = stops.length ? this.candidate(input) : null
+        if (!c) return null
+        const yes = await judge(stops.map((r, i) => yesNo(`gate:stop:${i}`, c.text, `${ABOUT}The user said this before: «${r.out}». Is \`candidate\` about that same kind of thing, so that by these words the user does not want to be asked about it? Not when it is only near it, and not when the words were about that one case alone.`)))
+        const best = stops.map((r, i) => ({ r, p: yes.get(`gate:stop:${i}`) ?? 0 })).sort((a, b) => b.p - a.p)[0]!
+        if (best.p < GATE.sure) return null
+        return {
+            reason: 'ruled', how: `你说过不用再问这类事：${short(best.r.text, 200)}`, ref: best.r.ref, probability: best.p, own: true,
+            reply: refusal('conflict', `没有问用户：用户说过，这类事不用再问他。原话：「${short(best.r.text, 400)}」（${best.r.ref}）`,
+                `这不是同意任何选项：不要按推荐的做，也不要换个说法、换个人，或写进报告再问。这一条已经留了记录，用户查得到。这次要是有他说这话时还不知道的新情况（例如新的安全或法律风险，或涉及未成年人），再调一次 ask_user，带 force=true 和 force_reason，写清新在哪里。`),
+        }
+    }
+
+    private async judge(at: { lineId: string; employeeId: string | null }, input: Input, judge: Judge): Promise<Verdict | null> {
+        const c = this.candidate(input)
+        if (!c) return null
+        const { text: candidate, recommended } = c
+        const ask = (id: string, instructions: string): JudgeQuestion => yesNo(id, candidate, instructions)
 
         // 「以后别问我」 on exactly this question with these options. The user decided it, so it holds in shadow mode
         // too. The lock was checked above; the judge still looks for a risk the words do not show.
-        const muted = at.employeeId ? this.ports.memory.muted(at.employeeId, questionKey(input.question, parsed.map((p) => p.option.label))) : null
+        const muted = at.employeeId ? this.ports.memory.muted(at.employeeId, questionKey(input.question, c.labels)) : null
         if (muted && recommended) {
-            const [risk] = await this.kernel.judge.ask([ask('gate:risk', RISK)])
-            return (risk?.probabilities.yes ?? 0) >= GATE.risk ? null : { ...this.ruled(muted, recommended, null), own: true }
+            const risk = await judge([ask('gate:risk', RISK)])
+            return (risk.get('gate:risk') ?? 0) >= GATE.risk ? null : { ...this.ruled(muted, recommended, null), own: true }
         }
 
         const rulings = await this.ports.memory.rulings(at.lineId, input.question).catch(() => [] as Ruling[])
-        const answers = await this.kernel.judge.ask([
+        const yes = await judge([
             ask('gate:risk', RISK),
             ask('gate:found', `${ABOUT}Is this a question of fact that the agent can settle alone by reading code, files, documents, logs or data, or by a harmless test? A matter of taste, priority, scope or plan is not.`),
             ...rulings.map((r, i) => ask(`gate:ruled:${i}`, `${ABOUT}Does this earlier rule or decision of the user clearly settle the same question in the same situation, so that asking again adds nothing: «${r.text}»? A one-time decision about something else does not.`)),
-            ...(recommended ? [ask('gate:undoable', `${ABOUT}If the agent goes ahead with the option marked 推荐 and the user dislikes it, can it be undone in minutes, with nothing lost, nobody else affected and little work wasted?`)] : []),
         ])
-        const yes = new Map(answers.map((a) => [a.id, a.probabilities.yes ?? 0]))
         const p = (id: string) => yes.get(id) ?? 0
         if (p('gate:risk') >= GATE.risk) return null
 
@@ -116,12 +159,6 @@ export class AskGate implements Pick<AskGatePort, 'check'> {
         }
         const best = rulings.map((r, i) => ({ r, p: p(`gate:ruled:${i}`) })).sort((a, b) => b.p - a.p)[0]
         if (best && best.p >= GATE.sure) return this.ruled(best.r, recommended, best.p)
-        if (recommended && p('gate:undoable') >= GATE.sure) {
-            return {
-                reason: 'undoable', how: `能退回，先按推荐的做：${short(recommended)}`, ref: null, probability: p('gate:undoable'),
-                reply: refusal('conflict', '没有问用户：这件能退回，代价也小。', `按你推荐的「${short(recommended)}」做，并在交付里写明选了什么、怎么退回。${FORCE}`),
-            }
-        }
         return null
     }
 
@@ -142,18 +179,40 @@ export class AskGate implements Pick<AskGatePort, 'check'> {
         return (this.kernel.db.query('SELECT employee_id FROM line_specs WHERE line_id = ?').get(lineId) as { employee_id: string | null } | null)?.employee_id ?? null
     }
 
-    private log(outcome: 'asked' | 'held', cause: string, at: { lineId: string; employeeId: string | null }, x: { forceReason?: string; heldId?: string; ms?: number } = {}): void {
+    /** force_reason holds the reason of a forced question; on every other row, what the judge said (note), to be checked against what the user then answered. */
+    private log(outcome: 'asked' | 'held', cause: string, at: { lineId: string; employeeId: string | null }, x: { forceReason?: string; note?: string; heldId?: string; ms?: number } = {}): void {
         const now = this.kernel.clock.now()
         this.kernel.db.query('INSERT INTO ask_gate_log (id, namespace, outcome, cause, force_reason, employee_id, line_id, held_id, judge_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            .run(newId('ag', now), this.kernel.namespace, outcome, cause, x.forceReason ?? null, at.employeeId, at.lineId, x.heldId ?? null, x.ms ?? 0, now)
+            .run(newId('ag', now), this.kernel.namespace, outcome, cause, x.forceReason ?? x.note ?? null, at.employeeId, at.lineId, x.heldId ?? null, x.ms ?? 0, now)
     }
 }
 
-/** Questions that did not reach the user, newest first. Shadow rows did reach them, so they are not here. */
-export function listHeld(kernel: V2Kernel, since = 0, until = Number.MAX_SAFE_INTEGER, limit = 200): HeldAsk[] {
+/** Questions that did not reach the user, newest first. Shadow rows did reach them, so they are not here. answered: also the ones the user answered in the dialogue (asks.ts answerSaid). */
+export function listHeld(kernel: V2Kernel, since = 0, until = Number.MAX_SAFE_INTEGER, limit = 200, answered = false): HeldAsk[] {
     return kernel.db
-        .query("SELECT id, question, how, reason, employee_id AS employeeId, created_at AS at FROM held_asks WHERE namespace = ? AND mode = 'held' AND created_at >= ? AND created_at <= ? ORDER BY created_at DESC, id DESC LIMIT ?")
-        .all(kernel.namespace, since, until, limit) as HeldAsk[]
+        .query("SELECT id, question, how, reason, employee_id AS employeeId, created_at AS at FROM held_asks WHERE namespace = ? AND mode = 'held' AND created_at >= ? AND created_at <= ? AND (? OR dedupe_key NOT LIKE 'said:%') ORDER BY created_at DESC, id DESC LIMIT ?")
+        .all(kernel.namespace, since, until, answered, limit) as HeldAsk[]
+}
+
+/**
+ * The same with the item each belongs to, for its page: there the user sees why something was not asked. Null: the dialogue of an employee.
+ * askId: a question that stood on their card and went by itself, while it is away: there it can be brought back.
+ */
+export function heldWithItem(kernel: V2Kernel, since = 0): (HeldAsk & { itemId: string | null; askId?: string })[] {
+    const away = kernel.db.query(`SELECT m.ask_id AS id FROM held_asks h JOIN ask_marks m ON m.namespace = h.namespace AND m.ask_id = substr(h.dedupe_key, instr(h.dedupe_key, ':') + 1) AND m.closed_at = h.created_at
+        WHERE h.id = ? AND substr(h.dedupe_key, 1, instr(h.dedupe_key, ':')) IN ('repeat:','done:','dropped:','closed:','moot:','again:')`)
+    const lineOf = kernel.db.query('SELECT line_id AS id FROM held_asks WHERE id = ?'), up = kernel.db.query('SELECT l.kind, l.parent_id AS up, p.kind AS above FROM work_lines l LEFT JOIN work_lines p ON p.id = l.parent_id WHERE l.id = ?')
+    return listHeld(kernel, since, undefined, undefined, true).map((h) => {
+        let id = (lineOf.get(h.id) as { id: string | null } | null)?.id ?? null
+        for (let depth = 0; id && depth < 32; depth++) {
+            const at = up.get(id) as { kind: string; up: string | null; above: string | null } | null
+            if (!at || at.kind === 'main' || at.kind === 'key') { id = null; break }
+            if (!at.up || at.above === 'main' || at.above === 'key') break
+            id = at.up
+        }
+        const gone = away.get(h.id) as { id: string } | null
+        return { ...h, itemId: id, ...(gone ? { askId: gone.id } : {}) }
+    })
 }
 
 export interface GateStats {

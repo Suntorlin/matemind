@@ -8,6 +8,7 @@
     "exports": {
         ".": "./src/index.ts",
         "./fileTransfer": "./src/fileTransfer.ts",
+        "./legacyBrand": "./src/legacyBrand.ts",
         "./matemindProtocol": "./src/matemindProtocol.ts",
         "./messages": "./src/messages.ts",
         "./modes": "./src/modes.ts",
@@ -15,8 +16,8 @@
         "./schemas": "./src/schemas.ts",
         "./types": "./src/types.ts",
         "./voice": "./src/voice.ts",
-        "./legacyBrand": "./src/legacyBrand.ts",
-        "./v2": "./src/v2/index.ts"
+        "./v2": "./src/v2/index.ts",
+        "./v2/*": "./src/v2/*.ts"
     },
     "sideEffects": false,
     "dependencies": {

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { AttachmentMetadata, DecryptedMessage } from '@matemind/protocol/types'
 import type { Server } from 'socket.io'
 import type { Store } from '../store'
+import type { StoredMessage } from '../store/types'
 import { EventPublisher } from './eventPublisher'
 import { ownReportTokens } from './turnReports'
 
@@ -261,24 +262,8 @@ export class MessageService {
         }
 
         const msg = this.store.messages.addMessage(sessionId, content, payload.localId ?? undefined)
-
-        const update = {
-            id: msg.id,
-            seq: msg.seq,
-            createdAt: msg.createdAt,
-            body: {
-                t: 'new-message' as const,
-                sid: sessionId,
-                message: {
-                    id: msg.id,
-                    seq: msg.seq,
-                    createdAt: msg.createdAt,
-                    localId: msg.localId,
-                    content: msg.content
-                }
-            }
-        }
-        this.io.of('/cli').to(`session:${sessionId}`).emit('update', update)
+        // The start context of a v2 session is no turn of its own: it goes with the first words (withStart).
+        if (payload.meta?.source !== 'status-pack') this.emitToCli(sessionId, this.withStart(sessionId, msg))
 
         this.publisher.emit({
             type: 'message-received',
@@ -291,5 +276,33 @@ export class MessageService {
                 createdAt: msg.createdAt
             }
         })
+    }
+
+    private emitToCli(sessionId: string, msg: StoredMessage): void {
+        this.io.of('/cli').to(`session:${sessionId}`).emit('update', {
+            id: msg.id,
+            seq: msg.seq,
+            createdAt: msg.createdAt,
+            body: {
+                t: 'new-message' as const,
+                sid: sessionId,
+                message: { id: msg.id, seq: msg.seq, createdAt: msg.createdAt, localId: msg.localId, content: msg.content }
+            }
+        })
+    }
+
+    /**
+     * The first words of a session, with its start context (meta.source status-pack: identity and rules beside it, notes and handoff in
+     * it) in front. One message, so none comes without the other: by itself the context was lost before the CLI listened,
+     * and when it arrived, Claude took it for a turn, looked its work up and did it, while the words waited.
+     * Only what goes to the CLI: in the store and on the page they stay two. A round sent again has it again.
+     */
+    private withStart(sessionId: string, msg: StoredMessage): StoredMessage {
+        type Words = { content?: { text?: string }; meta?: { appendSystemPrompt?: string; round?: { roundId?: string } } }
+        const words = msg.content as Words
+        const start = this.store.messages.startContext(sessionId, msg.seq, words.meta?.round?.roundId ?? null)?.content as Words | undefined
+        if (!start?.content?.text) return msg
+        const prompt = words.meta?.appendSystemPrompt ?? start.meta?.appendSystemPrompt
+        return { ...msg, content: { ...words, content: { ...words.content, text: `${start.content.text}\n\n---\n\n${words.content?.text ?? ''}` }, meta: { ...words.meta, ...(prompt ? { appendSystemPrompt: prompt } : {}) } } }
     }
 }

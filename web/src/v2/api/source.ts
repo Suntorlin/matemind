@@ -1,7 +1,8 @@
-import type { RunWith } from '@matemind/protocol/v2'
+import type { EmployeePlugin, RunWith } from '@matemind/protocol/v2'
 import type {
     Attachment,
     Conversation,
+    Danger, NotAsked,
     DispatchInput,
     DispatchResult,
     Employee,
@@ -46,6 +47,8 @@ export interface DataSource extends DeskSource {
 
     home(): Promise<HomeData>
     items(): Promise<{ summary: string; items: Item[]; doneCount: number }>
+    /** The ones that are not over: what 收件箱 shows, without the long list of what is done. */
+    openItems(): Promise<Item[]>
     item(id: string): Promise<ItemDetail>
     employees(): Promise<Employee[]>
     employee(id: string): Promise<EmployeeDetail>
@@ -77,8 +80,8 @@ export interface DataSource extends DeskSource {
     dispatch(input: DispatchInput, requestId?: string): Promise<DispatchResult>
     /** Write a thing down only. Nothing starts. */
     note(title: string, requestId?: string): Promise<Item>
-    /** Reply in a conversation. */
-    reply(conversationId: string, text: string, attachments: Attachment[], requestId?: string): Promise<void>
+    /** Reply in a conversation. One that is over opens again. When it cannot, the words open a new item, and the answer is the id of that item. */
+    reply(conversationId: string, text: string, attachments: Attachment[], requestId?: string): Promise<string | void>
     /** Takes back words that wait (Turn.waiting). Refused when they were read in the meantime. */
     takeBackMessage(id: string): Promise<void>
     /** Upload files. They are filed as material. */
@@ -86,6 +89,10 @@ export interface DataSource extends DeskSource {
     /** Answer a decision anywhere (inbox, item, conversation, report, memory). */
     decide(decisionId: string, optionId: string): Promise<void>
     undoDecision(decisionId: string): Promise<void>
+    /** 危险命令 that were run, newest first, also those put away and those of closed items. itemId: of this item and its helpers only. */
+    dangers(itemId?: string): Promise<Danger[]>
+    /** Questions of this item that did not come to the user, newest first, with the reason. */
+    notAsked(itemId: string): Promise<NotAsked[]>
     /** 知道了: take a system issue out of the inbox. undoDecision(id) puts it back. */
     dismissInbox(id: string): Promise<void>
     closeItem(itemId: string): Promise<void>
@@ -98,6 +105,8 @@ export interface DataSource extends DeskSource {
     /** Pause or resume an item and everything under it. until: it goes on by itself at that time. */
     /** 停下: breaks off what he does now. He goes on with the next words. */
     stopWork(lineId: string): Promise<void>
+    /** 放开它: his session hangs and a stop does not reach it. It ends, and a new one takes the conversation up. */
+    releaseWork(lineId: string): Promise<void>
     pauseItem(itemId: string, paused: boolean, until?: number): Promise<void>
     /** The stop that belongs to 挂起: on until that time (or with no end), or off. Other reasons to stand still stay. */
     snoozeWork(itemId: string, until: number | null | undefined): Promise<void>
@@ -121,6 +130,9 @@ export interface DataSource extends DeskSource {
     /** name: as the user typed it. */
     removeEmployee(id: string, name: string, work: LeavingWork, requestId?: string): Promise<{ handed: number; closed: number }>
     employeeConfig(id: string): Promise<EmployeeConfig>
+    /** Plugins of the work line: what there is, and what this employee has on. */
+    employeePlugins(id: string): Promise<EmployeePlugin[]>
+    setEmployeePlugin(id: string, plugin: string, patch: { on?: boolean; level?: string }): Promise<EmployeePlugin[]>
     /** unchecked: its machine did not say whether the new folder is there. back: 撤回, the old values go back without that check. */
     setEmployeeSetup(id: string, patch: EmployeeSetup, back?: boolean): Promise<{ unchecked: true } | void>
     /** was: the text the edit started from. Refused when the file changed since, so nobody's work is written over. */
@@ -144,6 +156,9 @@ export class SourceError extends Error {
         super(message)
     }
 }
+
+/** The server was silent for as long as we wait (hub.ts), also when it was asked again. */
+export class NoAnswer extends SourceError {}
 
 /** Something the server does not have: always with its name. Who removed it, and when, is said only where that is on record. */
 export const noSuch = (what: string) => `服务器上没有${what}，可能已经删掉了`

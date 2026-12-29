@@ -2,7 +2,7 @@
  * What the desk needs from other contexts. The desk imports none of them; boot.ts passes the adapters
  * in ./wiring.ts, tests may pass fakes.
  */
-import type { Refusal } from '@matemind/protocol/v2'
+import type { ItemStanding, Refusal } from '@matemind/protocol/v2'
 import type { V2Kernel } from '../kernel/ports'
 
 export interface DeskInbox {
@@ -27,6 +27,8 @@ export interface DeskLines {
     isPaused(lineId: string): boolean
     /** Reason of the hold that stops the line (draft, trial, spawn_failed, …); null = not held. */
     pauseReason(lineId: string): string | null
+    /** Where items stand (lines/standing.ts), by their ids. */
+    standings(lineIds: string[]): Map<string, ItemStanding>
 }
 
 /** A memory or an earlier decision of the user that may already answer a question. */
@@ -38,6 +40,9 @@ export interface Ruling {
 export interface DeskMemory {
     /** The user's rules and past decisions the line can see, nearest to the question first. */
     rulings(lineId: string, question: string): Promise<Ruling[]>
+    /** What the user told somebody in their own words about not being asked, or not handling something, any more. An answer of theirs holds for every employee, a memory where it is kept. Nearest to the question first; shared:
+     *  how many words that say something they must have in common with it. */
+    stops(lineId: string, question: string, shared: number): Ruling[]
     /** An active 「以后别问我」 rule of this employee for exactly this question. */
     muted(employeeId: string, key: string): Ruling | null
     /** Keeps the user's own words as an active rule for one employee. Same key = same rule. */
@@ -54,6 +59,10 @@ export interface DeskPorts {
     inbox: DeskInbox
     lines: DeskLines
     memory: DeskMemory
+    /** Words that may leave the machine for the judge: links with their host only; null = there is a secret in them. */
+    safe(text: string): string | null
+    /** The same with names of accounts, addresses and numbers taken out: enough to tell what a question is about. */
+    masked(text: string): string | null
 }
 
 export type DeskPortsFactory = (kernel: V2Kernel) => DeskPorts

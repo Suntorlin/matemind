@@ -441,8 +441,23 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
             return
         }
 
+        // After a sleep the token is over, the timer above may be minutes away, and the network is often not there yet. So a new token
+        // is asked for until it is there: only while the user looks at the page, and only when the server may answer another time.
+        let later: ReturnType<typeof setTimeout> | undefined
+        let failed = 0
+        let isCancelled = false
+        const inSight = () => document.visibilityState === 'visible'
         const handleActive = () => {
-            void refreshAuth({ minTtlMs: 60_000 }).catch(() => {})
+            clearTimeout(later)
+            refreshAuth({ minTtlMs: 60_000 }).then(() => { failed = 0 }, (error: unknown) => {
+                // Without a token the login itself goes on trying (above). Offline: the event tells when to go on.
+                if (isCancelled || !tokenRef.current || !inSight() || loginFault(error) !== 'server') return
+                clearTimeout(later)
+                later = setTimeout(() => { if (inSight()) handleActive() }, Math.min(5_000 * 2 ** failed++, 60_000))
+            })
+        }
+        const handleOnline = () => {
+            if (inSight() && tokenRef.current) handleActive()
         }
 
         const handleVisibilityChange = () => {
@@ -452,10 +467,14 @@ export function useAuth(authSource: AuthSource | null, baseUrl: string): {
         }
 
         window.addEventListener('focus', handleActive)
+        window.addEventListener('online', handleOnline)
         document.addEventListener('visibilitychange', handleVisibilityChange)
 
         return () => {
+            isCancelled = true
+            clearTimeout(later)
             window.removeEventListener('focus', handleActive)
+            window.removeEventListener('online', handleOnline)
             document.removeEventListener('visibilitychange', handleVisibilityChange)
         }
     }, [authSource, refreshAuth])

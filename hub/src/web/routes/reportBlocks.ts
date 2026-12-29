@@ -31,6 +31,24 @@ export type BlockContext = {
     nextDecision: () => number
 }
 
+/** Where fenced code blocks sit in a markdown text, so a rewrite can leave code examples alone. */
+export function fencedRanges(markdown: string): Array<[number, number]> {
+    const ranges: Array<[number, number]> = []
+    let offset = 0
+    let open: { start: number; fence: string } | null = null
+    for (const line of markdown.split('\n')) {
+        const fence = /^\s{0,3}(`{3,}|~{3,})/.exec(line)?.[1]
+        if (fence && !open) open = { start: offset, fence }
+        else if (fence && open && fence[0] === open.fence[0] && fence.length >= open.fence.length && line.trim() === fence) {
+            ranges.push([open.start, offset + line.length])
+            open = null
+        }
+        offset += line.length + 1
+    }
+    if (open) ranges.push([open.start, markdown.length])
+    return ranges
+}
+
 export const LAYOUT_BLOCKS = ['stats', 'bars', 'timeline', 'split', 'cards', 'details', 'decide'] as const
 
 function lines(source: string): string[] {

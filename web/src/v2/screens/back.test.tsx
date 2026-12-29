@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import type { GalleryItem } from '@/types/api'
+import { PAGES } from '../pages'
 import { renderAt } from '../testing/renderPage'
 
 /** Every 返回 on the real routes: it leaves a page and never adds one, so two of them cannot send the user to and fro. */
@@ -76,6 +77,19 @@ describe('返回', () => {
         Object.assign(router.history.location.state, { __TSR_index: 4 })
         vi.spyOn(router.history, 'back').mockImplementation(() => {})
         await press('返回'); await at(router, '/')
+    })
+
+    it('the page it goes to is not loaded yet: it says that it opens, and the old page does not stand there as if nothing was pressed', async () => {
+        const file = PAGES.home
+        let come = () => {}
+        PAGES.home = () => new Promise<void>((r) => { come = r }).then(file)
+        try {
+            renderAt('/items/i-x')
+            await press('返回')
+            expect(await screen.findByLabelText('正在打开')).toBeInTheDocument()
+            come()
+            await waitFor(() => expect(screen.queryByLabelText('正在打开')).toBeNull())
+        } finally { PAGES.home = file }
     })
 
     it('from 任务总览 into an employee: 返回 is 任务总览', async () => {

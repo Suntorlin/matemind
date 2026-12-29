@@ -13,6 +13,18 @@ export function eventToHints(e: StoredEvent): SseV2Event[] {
             return [{ type: 'inbox', itemId: String(d.inboxItemId), change: 'created' }]
         case 'user_decision':
             return [{ type: 'inbox', itemId: String(d.inboxItemId), change: 'updated' }, { type: 'ops', eventId: e.id }]
+        case 'inbox_changed':
+            return [{ type: 'inbox', itemId: String(d.inboxItemId), change: 'updated' }]
+        case 'item_marked':
+            return [{ type: 'marks', lineIds: Array.isArray(d.lineIds) ? d.lineIds.map(String) : [] }]
+        case 'item_grouped':
+            return [{ type: 'group', groupId: String(d.groupId) }]
+        case 'ask_marked':
+            return [{ type: 'ask', askId: String(d.askId) }]
+        case 'schedule_changed':
+            return [{ type: 'schedule', scheduleId: String(d.scheduleId) }]
+        case 'line_edited':
+            return [{ type: 'line', lineId: String(d.lineId) }]
         case 'delivered':
             return e.lineId ? [{ type: 'delivery', lineId: e.lineId, deliveryId: String(d.deliveryId) }] : []
         case 'memory_written':
@@ -28,14 +40,16 @@ export function eventToHints(e: StoredEvent): SseV2Event[] {
         case 'line_status':
         case 'line_paused':
         case 'line_resumed':
-        case 'line_discarded':
             return e.lineId ? [{ type: 'line', lineId: e.lineId }, { type: 'ops', eventId: e.id }] : [{ type: 'ops', eventId: e.id }]
+        // The line is gone, so the event does not stand under it.
+        case 'line_discarded':
+            return [...(d.lineId ? [{ type: 'line' as const, lineId: String(d.lineId) }] : []), { type: 'ops', eventId: e.id }]
         default:
             return [{ type: 'ops', eventId: e.id }]
     }
 }
 
-export type StreamOptions = { pollMs?: number; pingMs?: number; startCursor?: number; signal?: AbortSignal; /** Reports have no events: the ones changed after `since` (updated_at), oldest first. */ reports?: (since: number) => { id: string; at: number }[] }
+export type StreamOptions = { pollMs?: number; pingMs?: number; startCursor?: number; signal?: AbortSignal; /** The same as last time = nothing new, so nothing is read: every open page looks once a second. */ version?: () => string; /** Reports have no events: the ones changed after `since` (updated_at), oldest first. */ reports?: (since: number) => { id: string; at: number }[] }
 
 /** Build the SSE Response. Starts at the newest event (or startCursor) and polls. */
 export function v2StreamResponse(events: EventLogPort, latestId: () => number, opts: StreamOptions = {}): Response {
@@ -43,7 +57,7 @@ export function v2StreamResponse(events: EventLogPort, latestId: () => number, o
     const pingMs = opts.pingMs ?? 25_000
     let cursor = opts.startCursor ?? latestId(), seen = Date.now()
     let timer: ReturnType<typeof setInterval> | null = null
-    let lastPing = Date.now()
+    let lastPing = Date.now(), had: string | null = null
     const enc = new TextEncoder()
     const frame = (ev: SseV2Event) => enc.encode(`event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`)
     const body = new ReadableStream<Uint8Array>({
@@ -59,10 +73,15 @@ export function v2StreamResponse(events: EventLogPort, latestId: () => number, o
             opts.signal?.addEventListener('abort', stop)
             timer = setInterval(() => {
                 try {
-                    const batch = events.readAfter(cursor, 200)
-                    for (const e of batch) for (const h of eventToHints(e)) controller.enqueue(frame(h))
-                    for (const r of opts.reports?.(seen) ?? []) { controller.enqueue(frame({ type: 'report', reportId: r.id })); seen = r.at }
-                    if (batch.length) cursor = batch[batch.length - 1]!.id
+                    const version = opts.version?.() ?? null
+                    if (version === null || version !== had) {
+                        const batch = events.readAfter(cursor, 200), reports = opts.reports?.(seen) ?? []
+                        for (const e of batch) for (const h of eventToHints(e)) controller.enqueue(frame(h))
+                        for (const r of reports) { controller.enqueue(frame({ type: 'report', reportId: r.id })); seen = r.at }
+                        if (batch.length) cursor = batch[batch.length - 1]!.id
+                        // A full page of them: there may be more.
+                        had = batch.length < 200 && reports.length < 50 ? version : null
+                    }
                     if (Date.now() - lastPing >= pingMs) {
                         lastPing = Date.now()
                         controller.enqueue(frame({ type: 'ping', at: lastPing }))

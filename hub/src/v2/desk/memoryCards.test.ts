@@ -112,4 +112,23 @@ describe('words on a memory card', () => {
         expect(t.state(a, b)).toEqual(['active', 'active'])
         expect(await t.asks()).toEqual([])
     })
+
+    test('they go to the employee whose memory it is, once; nobody\'s go to the supervisor', async () => {
+        const t = await setup(), { mainId } = await t.employee('emp1'), sup = await t.employee('SUP')
+        const own = (text: string, x: object = {}) => t.put(text, { coordinates: { user: 'default', employee: 'emp1' }, ...x })
+        const [a, b] = [own('冻结违规账号', { status: 'candidate' }), own('不冻结')]
+        const card = t.kernel.inbox.put(conflictDecision(a, b))
+        const said = (id: string) => t.queued(id).filter((q) => q.text.startsWith('我在记忆卡上写了：')).map((q) => q.text.split('\n')[0])
+        await t.answer(card, { note: '不要做这个事情' })
+        await t.answer(card, { note: '不要做这个事情' })
+        expect(said(mainId)).toEqual(['我在记忆卡上写了：不要做这个事情'])
+        expect(t.queued(mainId)[0]!.text).toContain('冻结违规账号')
+        // Beside a choice they count as well.
+        await t.answer(card, { optionId: `keep:${b.id}`, note: '以后也别提' })
+        expect(said(mainId)).toEqual(['我在记忆卡上写了：不要做这个事情', '我在记忆卡上写了：以后也别提'])
+        const { card: nobodys } = t.conflict()
+        await t.answer(nobodys, { note: '看场合' })
+        expect(said(sup.mainId)).toEqual(['我在记忆卡上写了：看场合'])
+        expect(said(mainId)).toHaveLength(2)
+    })
 })

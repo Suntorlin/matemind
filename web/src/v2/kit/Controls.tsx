@@ -135,7 +135,7 @@ function OwnWords(props: { own: Own; /** Its number key, 0 = none. */ n: number;
 export function Options(props: { options: Action[]; onPick: (id: string) => void; keys?: boolean; disabled?: boolean; quiet?: boolean; chosen?: string; /** Set = long options are cut at two lines, and a click on a cut one opens the question first: nobody picks what they could not read. */ onOpen?: () => void; /** The last option: none of these, in the words of the user. */ own?: Own }) {
     const pick = useRef<(id: string) => void>(() => {})
     pick.current = (id) => { if (choicesHeld()) return; holdChoices(); props.onPick(id) }
-    const { keys, disabled, options } = props
+    const { keys, disabled, options } = props, on = props.chosen, main = (o: Action) => !props.quiet && !!o.primary
     const which = options.map((o) => `${o.id} ${o.label}`).join()
     useLayoutEffect(() => { holdChoices(); return holdChoices }, [which, keys])
     useEffect(() => {
@@ -155,7 +155,7 @@ export function Options(props: { options: Action[]; onPick: (id: string) => void
     }
     return (
         <div className={`m-opts${props.onOpen ? ' m-opts--cut' : ''}`} role="group" aria-label="选一个">
-            {options.map((o, i) => <button key={o.id} type="button" className={`m-opt${o.primary ? props.quiet ? '' : ' m-opt--main' : ''}`} aria-pressed={props.chosen ? props.chosen === o.id : undefined} disabled={disabled} title={o.primary ? `${o.label}（推荐）` : o.label} onClick={(e) => click(e, o.id)}>{o.primary ? <span className="m-opt__rec" role="img" aria-label="推荐"><IconStar /></span> : null}<span className="m-opt__t">{o.label}</span>{props.chosen === o.id ? <IconCheck className="m-opt__on" /> : null}{keys && i < 9 ? <kbd className="m-kbd">{i + 1}</kbd> : null}</button>)}
+            {options.map((o, i) => <button key={o.id} type="button" className={`m-opt${main(o) ? ' m-opt--main' : ''}`} aria-pressed={on ? on === o.id : undefined} disabled={disabled} title={o.primary ? `${o.label}（推荐）` : o.label} onClick={(e) => click(e, o.id)}>{o.primary ? <span className="m-opt__rec" role="img" aria-label="推荐"><IconStar /></span> : null}<span className="m-opt__t">{o.label}</span>{on === o.id ? <IconCheck className="m-opt__on" /> : null}{keys && i < 9 ? <kbd className="m-kbd">{i + 1}</kbd> : null}</button>)}
             {props.own ? <OwnWords key={props.own.draft} own={props.own} n={keys && options.length < 9 ? options.length + 1 : 0} disabled={disabled} /> : null}
         </div>
     )

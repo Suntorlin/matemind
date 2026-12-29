@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { ResumeLater } from './errors'
 import { linesHarness } from './testkit'
 
 const MIN = 60_000
@@ -105,7 +106,7 @@ describe('handoff to a new session after the old one died', () => {
         expect(h.runner.spawns[0]!.resumeFrom).toBeUndefined()
     })
 
-    test('a line whose session is gone goes on with the same conversation; one that dies at once starts empty the next time', async () => {
+    test('a line whose session is gone goes on with the same conversation; one that dies at once tries it once more, then starts empty', async () => {
         const { h, clone, cs } = await cloneWithHistory()
         await h.turn(cs) // it took a round: not a start that failed
         h.db.run('CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, session_id TEXT, content TEXT, created_at INTEGER, seq INTEGER)')
@@ -128,14 +129,61 @@ describe('handoff to a new session after the old one died', () => {
         const wakeOf = (sid: string) => h.events('rebound').map((e) => JSON.parse(e.data)).find((d) => d.to === sid)
         expect(wakeOf(second)).toMatchObject({ from: null, reason: 'wake', wake: { how: 'resumed' } })
         expect(wakeOf(second).handoff).toBeUndefined()
-        // It dies before it takes a round: no second try on that conversation, the handoff instead.
+        // It ends before it takes a round (the user closed it, a crash): the conversation is still there.
         await end(second)
         h.clock.advance(MIN)
         await h.s.tick()
         await settle()
         expect(h.runner.spawns).toHaveLength(3)
-        expect(h.runner.spawns[2]!.resumeFrom).toBeUndefined()
-        expect(h.runner.spawns[2]!.handoff).toContain('turn 13') // from the session before the one that died
+        expect(h.runner.spawns[2]!.resumeFrom).toEqual([second, cs] as never)
+        // The same again: no third try on that conversation, the handoff instead.
+        await end(h.s.line(clone.lineId)!.current_session_id!)
+        h.clock.advance(5 * MIN)
+        await h.s.tick()
+        await settle()
+        expect(h.runner.spawns).toHaveLength(4)
+        expect(h.runner.spawns[3]!.resumeFrom).toBeUndefined()
+        expect(h.runner.spawns[3]!.handoff).toContain('turn 13') // from the session before the ones that died
+    })
+
+    test('it cannot take the conversation up right now: no empty session, the same conversation a minute later', async () => {
+        const { h, clone, cs } = await cloneWithHistory()
+        await h.turn(cs)
+        const spawn = h.runner.spawn.bind(h.runner)
+        let busy = true
+        h.runner.spawn = async (req) => {
+            if (busy && req.resumeFrom) throw new ResumeLater('原会话的进程还没退出')
+            return { ...(await spawn(req)), ...(req.resumeFrom ? { resumed: true } : {}) }
+        }
+        const before = h.runner.spawns.length
+        h.runner.session(cs).presence = 'offline'
+        h.s.noteSessionEnded(cs)
+        h.clock.advance(31_000)
+        await h.s.tick()
+        await h.s.post({ kind: 'user' }, { requestId: 'u2', to: [clone.lineId], kind: 'message', text: 'go', workLineId: clone.lineId })
+        const settle = async () => { await h.s.tick(); await h.s.drain(); await new Promise((r) => setTimeout(r, 5)); await h.s.drain() }
+        await settle()
+        expect([h.runner.spawns.length, h.s.line(clone.lineId)!.current_session_id]).toEqual([before, null])
+        busy = false
+        h.clock.advance(MIN + 1000)
+        await settle()
+        const sid = h.s.line(clone.lineId)!.current_session_id
+        expect(h.events('rebound').map((e) => JSON.parse(e.data)).find((d) => d.to === sid)).toMatchObject({ wake: { how: 'resumed' } })
+    })
+
+    test('several sessions in a row that were closed within seconds do not hide the one that had the conversation', async () => {
+        const { h, clone, cs } = await cloneWithHistory()
+        await h.turn(cs)
+        const top = h.db.query<{ v: number }, [string]>('SELECT MAX(version) AS v FROM line_bindings WHERE line_id = ?').get(clone.lineId)!.v
+        for (let i = 1; i <= 6; i++) h.db.query("INSERT INTO line_bindings (id, line_id, session_id, version, reason, bound_at, unbound_at) VALUES (?, ?, ?, ?, 'wake', ?, ?)").run(`b${i}`, clone.lineId, `short-${i}`, top + i, h.clock.now(), h.clock.now())
+        h.runner.session(cs).presence = 'offline'
+        h.s.noteSessionEnded(cs)
+        h.clock.advance(31_000)
+        await h.s.tick()
+        await h.s.post({ kind: 'user' }, { requestId: 'u2', to: [clone.lineId], kind: 'message', text: 'go', workLineId: clone.lineId })
+        await h.s.tick()
+        await h.s.drain()
+        expect(h.runner.spawns.at(-1)!.resumeFrom).toContain(cs as never)
     })
 
     test('a conversation that cannot go on: the reason stands in the event, next to the handoff', async () => {

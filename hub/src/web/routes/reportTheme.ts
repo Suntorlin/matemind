@@ -5,6 +5,8 @@
  * notes and the picked decisions back to the agent in one go.
  */
 
+import { TOC_CSS, TOC_JS } from './reportToc'
+
 export const REPORT_KIT_CSS_PATH = '/share/r/_kit/report.css'
 export const REPORT_KIT_JS_PATH = '/share/r/_kit/report.js'
 
@@ -32,11 +34,6 @@ export const REPORT_CSS = String.raw`
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/24px -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,"PingFang SC","Noto Sans CJK SC",sans-serif;-webkit-font-smoothing:antialiased}
 a{color:inherit;text-decoration-color:var(--muted);text-underline-offset:2px}
 .layout{max-width:900px;margin:0 auto;padding:40px 24px 120px}
-.layout.has-toc{max-width:1240px;display:grid;grid-template-columns:220px minmax(0,1fr);gap:32px}
-nav.toc{position:sticky;top:24px;align-self:start;font-size:13px;max-height:calc(100vh - 48px);overflow:auto;line-height:20px}
-nav.toc a{display:block;color:var(--muted);text-decoration:none;padding:12px;line-height:20px;border-radius:8px}
-nav.toc a:hover,nav.toc a.on{background:var(--soft2);color:var(--fg)}
-nav.toc .cnt{float:right;background:var(--accent);color:#111114;border-radius:999px;padding:0 8px;font-size:12px;line-height:20px}
 /* reading canvas: the document is the page itself, not a card on a ground */
 .doc{background:none;border-radius:0;box-shadow:none;padding:40px 48px;min-width:0}
 h1{font-weight:400;font-size:20px;line-height:32px;letter-spacing:0;margin:0 0 12px}
@@ -60,6 +57,7 @@ blockquote p{margin:4px 0}
 .doc>h1+p,.doc>.meta+p{font-size:15px;line-height:24px;color:var(--fg);margin:4px 0 16px}
 img{max-width:100%}
 figure{margin:16px 0}
+figure.cleaned{padding:24px 16px;background:var(--soft);border-radius:16px;color:var(--muted);text-align:center}
 figure img,.doc>p>img{display:block;max-width:100%;border-radius:16px;box-shadow:none}
 figure.shot{max-width:340px;margin:16px auto}figure.shot img{width:100%;border-radius:16px}
 figure.dia{padding:8px;background:var(--soft);border-radius:16px}figure.dia img,figure.dia svg{width:100%;height:auto;display:block;box-shadow:none;border-radius:8px}
@@ -186,8 +184,9 @@ tr.nrow td{border-top:0;padding:0 0 8px}
 #composer .qt{font-size:13px;background:var(--soft);border-radius:12px;padding:8px 12px;margin:8px 0;max-height:120px;overflow:auto;line-height:20px}
 #composer textarea{width:100%;min-height:110px;font:inherit;font-size:15px;color:var(--fg);border:0;border-radius:12px;padding:12px 12px;background:var(--soft2);resize:vertical}
 #composer .row{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}
-#drawer{position:fixed;top:0;right:0;bottom:0;width:min(420px,100vw);background:var(--card);box-shadow:-10px 0 40px rgba(0,0,0,.12);transform:translateX(100%);transition:transform .25s;z-index:25;display:flex;flex-direction:column}
-#drawer.on{transform:none}
+#drawer{position:fixed;top:0;right:0;bottom:0;width:min(420px,100vw);background:var(--card);transform:translateX(100%);transition:transform .25s;z-index:25;display:flex;flex-direction:column}
+/* the shadow is on the open drawer only: from the closed one it showed as a grey band at the right edge of the page */
+#drawer.on{transform:none;box-shadow:-10px 0 40px rgba(0,0,0,.12)}
 #drawer header{display:flex;align-items:center;padding:16px 20px;border-bottom:1px solid var(--line2);font-weight:500}
 #drawer header .x{margin-left:auto}
 #dlist{overflow:auto;padding:12px 20px 80px;font-size:13px;line-height:20px}
@@ -202,7 +201,7 @@ tr.nrow td{border-top:0;padding:0 0 8px}
 .btn:active{transform:scale(.96)}
 .toast{position:fixed;left:50%;bottom:84px;transform:translate(-50%,8px);background:var(--pri-bg);color:var(--pri-fg);font-size:13px;border-radius:12px;padding:8px 16px;opacity:0;transition:opacity .2s,transform .2s;pointer-events:none;z-index:40;line-height:20px}
 .toast.on{opacity:1;transform:translate(-50%,0)}
-@media (max-width:900px){.layout,.layout.has-toc{display:block;padding:16px 12px 120px}nav.toc{display:none}
+@media (max-width:900px){.layout,.layout.has-toc{padding:16px 12px 120px}
 .split,.split.media,.split.media:has(>.col.m:last-child){grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.gallery figure img,.gallery figure.shot img{height:180px}
 /* on a phone a gallery is one row that scrolls sideways: its height stays 180px while the pictures load, so the text below does not jump */
 .gallery{flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;padding-bottom:2px}.gallery::-webkit-scrollbar{display:none}.gallery figure img,.gallery figure.shot img{max-width:80vw;min-width:96px}
@@ -214,7 +213,6 @@ tr.nrow td{border-top:0;padding:0 0 8px}
 /* transparent: the page shows the app's reading canvas through the frame, so no second ground shows (Spaces 7) */
 html.embed,html.embed body{background:transparent}
 html.embed .layout,html.embed .layout.has-toc{display:block;max-width:none;padding:0 16px}
-html.embed nav.toc{display:none}
 /* inside the app: the frame grows with the page, and like the app it shows no scrollbars; tables and code still scroll sideways */
 html.embed,html.embed *{scrollbar-width:none}
 html.embed ::-webkit-scrollbar{display:none;width:0;height:0}
@@ -227,20 +225,8 @@ html.embed .tw{margin-right:0;padding-right:0}
 .decbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0 24px;padding:12px 16px;border-radius:16px;background:var(--soft)}
 .decbar .dst{flex:1;min-width:120px;font-size:13px;color:var(--muted);line-height:20px}
 .decbar .btn{min-height:40px}
-/* contents on a phone: a sticky bar names the part you are reading; tap it for the list */
-.secbar{display:none;position:sticky;top:0;z-index:15;background:color-mix(in srgb,var(--card) 92%,transparent);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);box-shadow:inset 0 -1px 0 var(--line2)}
-.secbar>button{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:0 16px;border:0;background:none;font:inherit;font-size:13px;color:var(--muted);cursor:pointer;text-align:left}
-.secbar>button b{flex:1;min-width:0;font-weight:500;font-size:15px;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:24px}
-.secbar>button::after{content:"";width:8px;height:8px;border-right:1.5px solid var(--muted);border-bottom:1.5px solid var(--muted);transform:rotate(45deg);margin-top:-4px}
-.secbar.open>button::after{transform:rotate(-135deg);margin-top:4px}
-.seclist{display:none;max-height:60vh;overflow:auto;padding:0 16px 8px;border-top:1px solid var(--line2)}
-.secbar.open .seclist{display:block}
-.seclist a{display:block;min-height:44px;line-height:44px;color:var(--fg);text-decoration:none;font-size:15px;border-top:1px solid var(--line2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.seclist a:first-child{border-top:0}.seclist a.on{font-weight:500}
-@media (max-width:900px){.secbar{display:block}h2{scroll-margin-top:56px}}
-html.embed .secbar{display:none!important}
 @media print{body{background:#fff}.doc{box-shadow:none;padding:0}nav.toc,.bar,.cbtn,#selbtn{display:none!important}}
-`
+${TOC_CSS}`
 
 /**
  * The note layer. Each paragraph, heading, list item, table row, figure and decision becomes a block that takes
@@ -282,33 +268,7 @@ document.body.appendChild(mk('aside',{id:'drawer'},'<header>全部批注与选�
 document.body.appendChild(mk('div',{'class':'bar'},'<div class="in"><div class="st" id="st"></div><button class="btn sec" id="open" type="button">查看全部</button><button class="btn dan" id="clear" type="button">清空</button><button class="btn pri" id="copy" type="button">复制给 Claude</button><button class="btn pri" id="send" type="button" style="display:none">发回会话</button></div>'));
 document.body.appendChild(mk('div',{'class':'toast',id:'toast'}));
 
-// table of contents from the h2s, once there are three
-var h2s=$$('h2',doc);
-h2s.forEach(function(h,i){if(!h.id)h.id='s'+(i+1)});
-var toc=document.querySelector('nav.toc');
-if(h2s.length>=3){
-  if(EMBED){
-    // the app shows the contents and scrolls; it needs the parts and where they are
-    var postToc=function(){toApp({type:'matemind-report-toc',items:h2s.map(function(h){return {id:h.id,title:plain(h),top:Math.round(h.getBoundingClientRect().top+window.scrollY)}})})};
-    if(window.ResizeObserver)new ResizeObserver(postToc).observe(document.body);window.addEventListener('load',postToc);postToc();
-  }else{
-    var sb=mk('div',{'class':'secbar'});sb.innerHTML='<button type="button"><span>目录</span><b></b><span class="sc"></span></button><div class="seclist"></div>';
-    var sl=sb.querySelector('.seclist'),sbb=sb.querySelector('b'),sbc=sb.querySelector('.sc');
-    h2s.forEach(function(h){var a=mk('a',{href:'#'+h.id});a.textContent=plain(h);a.addEventListener('click',function(){sb.classList.remove('open')});sl.appendChild(a)});
-    sb.querySelector('button').addEventListener('click',function(){sb.classList.toggle('open')});
-    document.body.insertBefore(sb,document.body.firstChild);
-    var curSec=function(){var y=window.scrollY+64,k=-1;h2s.forEach(function(h,i){if(h.getBoundingClientRect().top+window.scrollY<=y)k=i});
-      sbb.textContent=k<0?'':plain(h2s[k]);sbc.textContent=k<0?h2s.length+' 节':(k+1)+'/'+h2s.length;
-      $$('a',sl).forEach(function(a,i){a.classList.toggle('on',i===k)})};
-    window.addEventListener('scroll',curSec,{passive:true});curSec();
-  }
-}
-if(!toc&&h2s.length>=3&&doc.parentElement.classList.contains('layout')){
-  toc=mk('nav',{'class':'toc'});
-  h2s.forEach(function(h){var a=mk('a',{href:'#'+h.id});a.textContent=h.textContent;toc.appendChild(a)});
-  doc.parentElement.insertBefore(toc,doc);doc.parentElement.classList.add('has-toc');
-}
-
+${TOC_JS}
 // tall screenshots (phones) show narrow; wide ones use the full width
 $$('img',doc).forEach(function(img){
   function fit(){var f=img.closest('figure');if(f&&img.naturalHeight>img.naturalWidth*1.4)f.classList.add('shot')}
@@ -356,10 +316,6 @@ $$('img',doc).forEach(function(img){if(img.closest('a'))return;img.addEventListe
 lb.addEventListener('click',function(e){if(e.target===lb)lbClose()});
 lb.querySelector('.x').onclick=lbClose;lb.querySelector('.pv').onclick=function(){lbShow(lbAt-1)};lb.querySelector('.nx').onclick=function(){lbShow(lbAt+1)};
 document.addEventListener('keydown',function(e){if(!lb.classList.contains('on'))return;if(e.key==='Escape')lbClose();if(e.key==='ArrowLeft')lbShow(lbAt-1);if(e.key==='ArrowRight')lbShow(lbAt+1)});
-// the table of contents follows the section in view
-if(toc&&'IntersectionObserver' in window){var links={};$$('a',toc).forEach(function(a){links[a.getAttribute('href').slice(1)]=a});
-  var io=new IntersectionObserver(function(es){es.forEach(function(en){if(en.isIntersecting){$$('a.on',toc).forEach(function(a){a.classList.remove('on')});var a=links[en.target.id];if(a)a.classList.add('on')}})},{rootMargin:'0px 0px -70% 0px'});
-  h2s.forEach(function(h){io.observe(h)})}
 // local time
 $$('time[data-local]').forEach(function(t){var d=new Date(t.getAttribute('datetime'));if(!isNaN(d))t.textContent=d.toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})});
 

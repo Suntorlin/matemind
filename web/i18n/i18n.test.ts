@@ -34,9 +34,13 @@ describe('what the hub wrote', () => {
     it('is turned, one sentence inside of another too', () => {
         expect(fromHub('还在做。')).toBe('还在做。')
         setHubWords(enHub)
-        expect(fromHub('自愈（reviveline）做过一次，问题还在，不再重试：3 条消息排队 20 分钟还没注入')).toBe('One repair (reviveline) did not help, no more tries: 3 messages have waited 20 min to be read')
+        expect(fromHub('系统试过一次，没解决：主管有 3 条消息等了 20 分钟，还没开始看')).toBe('One automatic try did not help: Supervisor has 3 messages waiting for 20 min, not read yet')
         expect(fromHub('做完的有《封面》、《标题》等。没做完的，2 件卡住，1 件等你定。')).toBe('Done: 《封面》、《标题》 and more. Not done: 2 stuck, 1 waiting for you.')
         expect(fromHub('冬季橱窗用哪张海报？')).toBe('冬季橱窗用哪张海报？')
+        // Two employees who ask each other: the card of today, its two lines, and the cards of older versions.
+        expect(['主管和小哈互相提问 6 次，还想接着问', '主管和小哈互相提问 6 次，还要让他们接着问吗？', '主管和小哈为「改首页」互相提问 6 次，还要让他们接着问吗？', '主管这次想问小哈，没有送出：one or two?', '主管和小哈来回问了 6 次，还没定'].map(fromHub)).toEqual([
+            'Supervisor and Xiaoha asked each other 6 times and want to go on', 'Supervisor and Xiaoha asked each other 6 times. Let them go on asking?', 'Supervisor and Xiaoha asked each other 6 times about “改首页”. Let them go on asking?', 'Supervisor now wants to ask Xiaoha (not sent): one or two?', 'Supervisor and Xiaoha asked each other 6 times without an answer',
+        ])
     })
     it('only in the fields of the hub: a title a person wrote stays', () => {
         setHubWords(enHub)

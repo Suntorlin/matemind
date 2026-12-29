@@ -54,7 +54,7 @@ export async function killProcess(pid: number, force: boolean = false): Promise<
  * Recursively collects all descendant PIDs of a process (depth-first).
  * Returns PIDs in child-first order (leaves first, root last).
  */
-function collectProcessTree(pid: number): number[] {
+export function collectProcessTree(pid: number): number[] {
   const pids: number[] = [];
 
   try {

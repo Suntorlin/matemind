@@ -55,3 +55,9 @@ export const orAgain = (error: unknown, label: string, run: () => void): { label
 
 /** A thin rule of Chinese typesetting: a space between Chinese and Latin words. 「交给Matemind了」 → 「交给 Matemind 了」. */
 export const spaced = (text: string) => text.replace(/([\u4e00-\u9fff])([A-Za-z0-9])/g, '$1 $2').replace(/([A-Za-z0-9%])([\u4e00-\u9fff])/g, '$1 $2')
+
+/** When something was handed in or asked, exact enough to tell two of one day apart: 14:10 today, else 12-26 16:20. */
+export function stamp(at: number, now = Date.now()): string {
+    const d = new Date(at), two = (n: number) => String(n).padStart(2, '0'), time = `${two(d.getHours())}:${two(d.getMinutes())}`
+    return d.toDateString() === new Date(now).toDateString() ? time : `${two(d.getMonth() + 1)}-${two(d.getDate())} ${time}`
+}

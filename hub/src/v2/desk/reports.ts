@@ -8,6 +8,7 @@
  * (539 of them on main lines), and reports.session_id is NULL for all 4,506. This does not depend on a
  * date, so a second migration before the cutover changes nothing.
  */
+import { changesOf } from '../kernel/changes'
 import type { V2Kernel } from '../kernel/ports'
 import { parseDecisions, type DecideQuestion } from './decide'
 import { tableExists } from './util'
@@ -46,6 +47,11 @@ export class ReportAsks {
     /** Reports with at least one question. `only` = one report id: found also when it came from the old system. */
     list(only?: string): AskedReport[] {
         if (!this.hasReports()) return []
+        // All of them are asked for several times in one request, and by the ticker.
+        return only ? this.read(only) : changesOf(this.kernel.db).cached('reportAsks', this.kernel.clock.now(), () => this.read())
+    }
+
+    private read(only?: string): AskedReport[] {
         const { db, namespace } = this.kernel
         const rows = db.query(`${only ? `SELECT * FROM (${ANY}) WHERE rid = (SELECT rowid FROM reports WHERE id = ?)` : NATIVE}`).all(...(only ? [only] : [])) as { rid: number; line_id: string; rank: number; at: number }[]
         if (rows.length === 0) return []
@@ -64,7 +70,7 @@ export class ReportAsks {
         for (const { rid, updated_at } of stamps) {
             const line = lineOf.get(rid)
             if (!line) continue
-            const head = this.read(rid, updated_at)
+            const head = this.head(rid, updated_at)
             if (head.questions.length === 0) continue
             const spec = employee.get(line.line_id) as { employee_id: string | null } | null
             out.push({ id: head.id, title: head.title, createdAt: line.rank === 0 ? Math.max(line.at, head.createdAt) : head.createdAt, lineId: line.line_id, employeeId: spec?.employee_id ?? null, questions: head.questions })
@@ -88,7 +94,7 @@ export class ReportAsks {
         return this.kernel.db.query(`SELECT 1 FROM (${NATIVE}) WHERE rid = (SELECT rowid FROM reports WHERE id = ?) LIMIT 1`).get(reportId) === null
     }
 
-    private read(rid: number, updatedAt: number): Cached {
+    private head(rid: number, updatedAt: number): Cached {
         const hit = this.cache.get(rid)
         if (hit?.updatedAt === updatedAt) return hit
         const row = this.kernel.db.query('SELECT id, title, markdown, created_at FROM reports WHERE rowid = ?').get(rid) as { id: string; title: string; markdown: string; created_at: number }

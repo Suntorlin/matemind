@@ -1,6 +1,6 @@
 import { useHandover } from '../api/hooks'
 import type { Handover } from '../api/desk'
-import { BarHead, BriefCard, Dock, Few, Fold, IconDone, IconHalf, IconRedo, IconSettled, Load, P, Page, Row, Section, Work, addsTo, listError, useEmployeeMap, type StatOf } from '../kit'
+import { BarHead, BriefCard, Dock, Few, Fold, IconDone, IconHalf, IconRedo, IconRepeat, IconSettled, Load, P, Page, Row, Section, Work, addsTo, listError, useEmployeeMap, type StatOf } from '../kit'
 import { useCompose } from './Plan'
 
 /** 「昨晚的交班」, or the day when the last one is older than today. */
@@ -53,7 +53,7 @@ function Letter(props: { h: Handover }) {
             {text ? <p>{text}</p> : null}
             {h.items.length ? (
                 <Section title="值得看的" note={h.items.length}>
-                    <Few items={h.items} rowsLabel="值得看的">{(i) => <Row key={`${i.lineId}${i.reportId}${i.title}`} who={i.employeeId} state={i.state} title={i.title} note={addsTo(i.title, i.note)} to={i.lineId ? P.item(i.lineId, i.reportId ?? undefined) : i.reportId ? P.report(i.reportId) : undefined} />}</Few>
+                    <Few items={h.items} rowsLabel="值得看的">{(i) => <Row key={`${i.lineId}${i.reportId}${i.title}`} who={i.employeeId} state={i.state} title={i.title} note={addsTo(i.title, i.note)} stats={i.runs ? [{ icon: IconRepeat, n: i.runs, label: '做了几次' }] : undefined} to={i.lineId ? P.item(i.lineId, i.reportId ?? undefined) : i.reportId ? P.report(i.reportId) : undefined} />}</Few>
                 </Section>
             ) : null}
             {h.held.length ? (

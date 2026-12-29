@@ -1,3 +1,4 @@
+import { linePolicy } from '@/v2/plugins/linePolicy';
 import { hubStart } from '@/agent/utils/hubStart';
 import React from 'react';
 import { randomUUID } from 'node:crypto';
@@ -431,7 +432,8 @@ class CodexRemoteLauncher extends RemoteLauncherBase {
         const planInterruptedTurns = new Set<string>();
 
         const permissionHandler = new CodexPermissionHandler(session.client, {
-            getPermissionMode: () => session.getPermissionMode() as EnhancedMode['permissionMode'] | undefined,
+            // Read-only for a line that only hands work out: a request to get past it is not approved by itself either.
+            getPermissionMode: () => linePolicy.readOnly ? 'read-only' : session.getPermissionMode() as EnhancedMode['permissionMode'] | undefined,
             onRequest: ({ id, toolName, input }) => {
                 if (isPlanApprovalToolName(toolName)) {
                     return;

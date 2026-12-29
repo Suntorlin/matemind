@@ -3,37 +3,28 @@
  * It owns no work: employees come from employeeList, items open through compose and itemCreate, rules are kept
  * through memory_write. Reads work_lines, line_specs and deliveries (never writes them) to see who does what now.
  */
+import { join } from 'node:path'
 import { BACKGROUND_MARK } from '@matemind/protocol/v2'
 import type { V2Kernel, V2Module, V2Wiring } from '../kernel/ports'
 import { newId } from '../kernel/ids'
-import { dutyText } from './duty'
+import { forRouter } from './areas'
+import { forJudge, HISTORY_FILE, readHistory } from './history'
 import { buildPlan, type PlanContext, type PlanEmployee, type PlanLine } from './route'
 import { PlanRunner } from './run'
 import { PlanStore } from './store'
+import { viewedPage } from './whole'
 
 /** The whole plan answers within this, judge included. */
 export const PLAN_MS = 2000
 const LINE_LIMIT = 300
 const RECENT_LIMIT = 20
 
-/** Duty texts change by hand and rarely; reading them once a minute keeps a plan fast. */
-const DUTY_TTL_MS = 60_000
-export type DutyCache = Map<string, { at: number; text: string | null }>
-
-/** The whole duty from SOUL.md. The card has one line of at most 80 characters, often only 「我管两件事」. */
-async function duty(wiring: V2Wiring, cache: DutyCache, id: string, line: string | null, now: number): Promise<string | null> {
-    const seen = cache.get(id)
-    if (seen && now - seen.at < DUTY_TTL_MS) return seen.text
-    const detail = await wiring.router.invoke('employeeGet', { params: { id } })
-    const text = ('identity' in detail ? dutyText(detail.identity.soul) : '') || line
-    cache.set(id, { at: now, text })
-    return text
-}
+const historyFile = () => (process.env.MATEMIND_HOME ? readHistory(join(process.env.MATEMIND_HOME, HISTORY_FILE)) : [])
 
 /** A finished item can be gone on with this long. */
 export const OVER_DAYS = 30
 
-export async function loadContext(kernel: V2Kernel, wiring: V2Wiring, store: PlanStore, cache: DutyCache = new Map()): Promise<PlanContext> {
+export async function loadContext(kernel: V2Kernel, wiring: V2Wiring, store: PlanStore, words = ''): Promise<PlanContext> {
     const cards = await wiring.router.invoke('employeeList')
     if (!('items' in cards)) return { employees: [], lines: [], samples: [] }
     const registry = await wiring.router.invoke('memoryRegistry')
@@ -57,30 +48,30 @@ export async function loadContext(kernel: V2Kernel, wiring: V2Wiring, store: Pla
         if (['opening', 'running', 'blocked', 'delivered'].includes(r.status)) lines.push(line())
         else if (r.status === 'closed' && r.kind !== 'session' && (r.closed_at ?? 0) >= since) over.push({ ...line(), updatedAt: r.closed_at! })
     }
-    const roles = await Promise.all(cards.items.map((c) => duty(wiring, cache, c.id, c.role, kernel.clock.now())))
-    const employees: PlanEmployee[] = cards.items.map((c, i) => ({
-        id: c.id, name: c.name, role: roles[i] ?? null, position: c.position ?? 'staff',
+    const people = new Map((kernel.duties?.people() ?? []).map((p) => [p.id, p]))
+    const areas = (id: string): Pick<PlanEmployee, 'areas'> => { const p = people.get(id), text = p ? forRouter(p) : ''; return p && text ? { areas: { text, words: p.areas.list.flatMap((a) => a.words), moved: p.areas.moved } } : {} }
+    const employees: PlanEmployee[] = cards.items.map((c) => ({
+        id: c.id, name: c.name, role: people.get(c.id)?.duty || c.role, position: c.position ?? 'staff', ...areas(c.id),
         domains: c.domains.flatMap((d) => spoken.get(d) ?? [d]), recent: recent.get(c.id) ?? [],
     }))
-    return { employees, lines, over, samples: store.samples() }
+    return { employees, lines, over, samples: store.samples(), linked: store.reportOwner(words), given: forJudge([...store.given(), ...historyFile()]) /* these words leave the machine */ }
 }
 
 export interface PlanModuleOptions {
-    /** The name of an uploaded file, to hang it on the part that mentions it. Wired in boot.ts. */
-    attachmentName?: (id: string) => string | null
+    /** The list of files with their places, as a message carries it. Wired in boot.ts. */
+    describeFiles?: (ids: string[]) => string
 }
 
 export function createPlanModule(options: PlanModuleOptions = {}): V2Module {
     return {
         name: 'plan',
         install(kernel, wiring) {
-            const cache: DutyCache = new Map()
             const store = new PlanStore(kernel.db, kernel.namespace, () => kernel.clock.now())
-            const runner = new PlanRunner(kernel, wiring, store, options.attachmentName ?? (() => null))
-            wiring.router.handle('composeRun', ({ body }) => runner.run(body))
+            const runner = new PlanRunner(kernel, wiring, store, options.describeFiles ?? (() => ''))
+            wiring.router.handle('composeRun', ({ body, raw }) => runner.run(body, viewedPage(kernel.db, kernel.namespace, raw.headers.get('referer'))))
             wiring.router.handle('composePlan', async ({ body }) => {
                 const started = performance.now()
-                const ctx = await loadContext(kernel, wiring, store, cache)
+                const ctx = await loadContext(kernel, wiring, store, body.text)
                 if (body.employeeId && !ctx.employees.some((e) => e.id === body.employeeId)) return { ok: false, code: 'not_found', message: '找不到这位员工', next: '换一位员工，或者不选' }
                 const planId = newId('plan', kernel.clock.now())
                 const plan = await buildPlan(body.text, ctx, {

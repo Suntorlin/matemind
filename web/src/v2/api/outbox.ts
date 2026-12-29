@@ -14,7 +14,9 @@ export type Answer = { kind: 'answer'; ask: string; optionId?: string; note?: st
 /** key: what it is about, one at a time. sentAt: the hub has it; it stays until the dialogue shows it. */
 export type Out = (Say | Answer) & { id: string; key: string; at: number; sentAt?: number }
 /** What the page that wrote it does when it goes out. A page that is gone needs nothing. */
-type Live = { /** true: it told the user itself. */ done?: (r: { stillOpen?: boolean } | void) => boolean | void; failed?: (error: unknown) => void }
+/** went: the thing was over for good, and the words opened this one. */
+type Went = { stillOpen?: boolean; went?: string } | void
+type Live = { /** true: it told the user itself. */ done?: (r: Went) => boolean | void; failed?: (error: unknown) => void }
 
 const KEY = 'matemind.outbox', TRIED = 'matemind.outbox.tried'
 /** Sent, and the dialogue still does not show it: then something else is wrong, and a ghost must not stand there. */
@@ -96,8 +98,10 @@ const triedId = (s: Say) => { const id = tried()[triedKey(s)]?.id; return id && 
 const setTried = (s: Say, id: string | null) => { const t = tried(); if (id) t[triedKey(s)] = { id, at: Date.now() }; else delete t[triedKey(s)]; try { if (Object.keys(t).length) localStorage.setItem(TRIED, JSON.stringify(t)); else localStorage.removeItem(TRIED) } catch { /* then a retry is a new message, as without this */ } }
 
 /* ------------------------------------------------------------- going out */
-async function deliver(s: DataSource, o: Out): Promise<{ stillOpen?: boolean } | void> {
-    if (o.kind === 'say') return s.reply(o.line, o.text, o.files, o.id)
+/** The hub has it. It stays until the dialogue shows it, which the old one never does for words that opened a new item. */
+const arrive = (id: string, r: Went) => (r?.went ? remove(id) : patch(id, { sentAt: Date.now() }))
+async function deliver(s: DataSource, o: Out): Promise<Went> {
+    if (o.kind === 'say') { const went = await s.reply(o.line, o.text, o.files, o.id); return went ? { went } : undefined }
     // Off the disk before the answer goes: a second try must not take back what the first one said.
     if (o.again) { await s.reopenAsk(o.ask); patch(o.id, { again: false }) }
     return s.answerAsk(o.ask, o.note ? { note: o.note } : { optionId: o.optionId }, o.id)
@@ -120,7 +124,7 @@ export async function flush(s: DataSource, tellPage: Tell = {}, refresh: () => v
             flying.add(o.id); tell()
             try {
                 const r = await deliver(s, o)
-                if (o.kind === 'say') { setTried(o, null); patch(o.id, { sentAt: Date.now() }) } else remove(o.id)
+                if (o.kind === 'say') { setTried(o, null); arrive(o.id, r) } else remove(o.id)
                 if (page?.done?.(r) === true) told++; else sent++
             } catch (e) {
                 if (unreachable(e)) { stuck = true; break }
@@ -151,14 +155,15 @@ export const useWaits = (): Out[] => { useSyncExternalStore(subscribe, () => [..
 /** Says something in a dialogue. It resolves when the hub has it, or at once when there is no network: then it waits here. */
 export function useSay() {
     const s = useSource(), qc = useQueryClient(), [busy, setBusy] = useState(0)
-    const say = async (what: Omit<Say, 'kind'>, on: { kept?: (o: Out) => void } = {}): Promise<'sent' | 'kept'> => {
+    const say = async (what: Omit<Say, 'kind'>, on: { kept?: (o: Out) => void; /** They opened a new item: this one. */ went?: (item: string) => void } = {}): Promise<'sent' | 'kept'> => {
         const full: Say = { kind: 'say', ...what }, o = keep(`say:${newId()}`, full)
         on.kept?.(o)
         if (!online()) return 'kept'
         flying.add(o.id); setBusy((n) => n + 1); tell()
         try {
-            await deliver(s, o)
-            setTried(full, null); patch(o.id, { sentAt: Date.now() })
+            const r = await deliver(s, o)
+            setTried(full, null); arrive(o.id, r)
+            if (r?.went) on.went?.(r.went)
             return 'sent'
         } catch (e) { remove(o.id); setTried(full, unreachable(e) ? o.id : null); throw e } finally {
             flying.delete(o.id); setBusy((n) => n - 1); tell()

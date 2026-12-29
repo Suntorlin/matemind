@@ -20,6 +20,7 @@ import { NotificationHub } from './notifications/notificationHub'
 import type { NotificationChannel } from './notifications/notificationTypes'
 import { HappyBot } from './telegram/bot'
 import { startWebServer } from './web/server'
+import { BLOBS_FOLDER, BlobStore, bindBlobs } from './blobs/blobStore'
 import { bootV2, startV2Ticker } from './v2/boot'
 import { paidCallsFrozen, readInstanceFlags } from './v2/kernel/flags'
 import { connectLinesToV1 } from './v2/lines/executors/connectV1'
@@ -41,6 +42,10 @@ import { join } from 'node:path'
 import { getSettingsFile, readSettings } from './config/settings'
 import { mkdirSync } from 'node:fs'
 import { loadReportPublicBaseUrlSettings } from './config/reportPublicBaseUrl'
+import { backupJob, jobArgs } from './backup/job'
+import { BackupKeeper } from './backup/keeper'
+import { cleanupJob } from './cleanup/job'
+import { CleanupKeeper } from './cleanup/keeper'
 
 /** Format config source for logging */
 function formatSource(source: ConfigSource | 'generated'): string {
@@ -111,6 +116,9 @@ function mergeCorsOrigins(base: string[], extra: string[]): string[] {
     return Array.from(merged)
 }
 
+/** One card for each job that fails, however many days it does. */
+const jobCard = (job: string) => `${job}:failed`
+
 let syncEngine: SyncEngine | null = null
 let happyBot: HappyBot | null = null
 let webServer: BunServer<WebSocketData> | null = null
@@ -173,6 +181,8 @@ async function main() {
     }
 
     const store = new Store(config.dbPath)
+    // Large pictures of messages and report pages go into files, next to the attachments.
+    bindBlobs(store.database, new BlobStore(join(process.env.MATEMIND_V2_ATTACHMENTS_DIR ?? join(config.dataDir, 'v2-attachments'), BLOBS_FOLDER)))
     // MATEMIND_DRILL=1: virtual clock from the drill module, no real-time ticker (drills call /__drill/tick).
     const drill = process.env.MATEMIND_DRILL === '1'
     const drillClock = drill ? (await import('./v2/drill/clock')).createDrillClock() : undefined
@@ -251,7 +261,8 @@ async function main() {
             resumeSession: (from, machineId, directory, model, effort, account) => engine.resumePooledSession(from, machineId, directory, model, effort, account ?? null),
             sendMessage: (sessionId, payload, trusted) => engine.sendMessage(sessionId, payload as never, trusted) as never,
             roundRpc: (sessionId, method, params) => engine.roundRpc(sessionId, method, params),
-            archiveSession: (sessionId) => engine.archiveSession(sessionId),
+            cliConnection: (sessionId) => engine.cliConnection(sessionId),
+            archiveSession: (sessionId) => engine.archiveOrStop(sessionId),
             sessionExists: (sessionId) => engine.getSession(sessionId) != null,
             defaultPlacement: () => {
                 const own = engine.getOnlineMachinesByNamespace('default').find((m) => m.id === process.env.MATEMIND_V2_DEFAULT_MACHINE)
@@ -280,6 +291,19 @@ async function main() {
             return line ? lines.ownerOf(line.id) : null
         }))
     }
+
+    // The jobs of the night, each in a process of its own: 设置 › 备份, and the attachments of temporary reports (设置 › 用量和报告).
+    // Not in a drill, and not on a trial instance: a copy must not write into the storage of the first one, or clean its files.
+    const nightly = { dataDir: config.dataDir, mayRun: !drill && !instanceFlags.outboundDisabled }
+    const failedJob = (job: 'backup' | 'github' | 'cleanup', { title, detail }: { title: string; detail: string }) => {
+        v2App.kernel.db.transaction(() => v2App.kernel.inbox.put({ kind: 'fault', title, lineId: null, employeeId: null, dedupeKey: jobCard(job), payload: { ruleKey: job === 'cleanup' ? 'cleanup' : 'backup', target: job, detail } }))()
+        void pushService.sendToNamespace('default', { title, body: detail, tag: jobCard(job), data: { type: 'backup', sessionId: '', url: `/me/settings?g=${job === 'cleanup' ? 'data' : 'backup'}` } }).catch((error: unknown) => console.error(`[${job}] push failed:`, error instanceof Error ? error.message : error))
+    }
+    const settledJob = (job: string) => void v2App.kernel.inbox.settle?.(jobCard(job))
+    const backup = new BackupKeeper({ ...nightly, tell: (news) => failedJob(news.job, news), settled: settledJob })
+    const cleanup = new CleanupKeeper({ ...nightly, db: store.database, tell: (news) => failedJob('cleanup', news), settled: () => settledJob('cleanup') })
+    v2App.ticks.set('backup', (now) => backup.tick(now))
+    v2App.ticks.set('cleanup', (now) => cleanup.tick(now))
 
     const notificationChannels: NotificationChannel[] = [
         new PushNotificationChannel(pushService, sseManager, visibilityTracker, config.publicUrl)
@@ -357,7 +381,9 @@ async function main() {
         corsOrigins,
         relayMode: relayFlag.enabled,
         officialWebUrl,
-        v2: v2App
+        v2: v2App,
+        backup,
+        cleanup
     })
 
     // Start the bot if configured
@@ -442,6 +468,7 @@ async function main() {
         syncEngine?.stop()
         sseManager?.stop()
         webServer?.stop()
+        store.writes.flush()
         process.exit(0)
     }
 
@@ -451,6 +478,10 @@ async function main() {
     // Keep process running
     await new Promise(() => {})
 }
+
+// `matemind hub backup …`, `matemind hub cleanup …`: the process of a job, not a hub (backup/job.ts, cleanup/job.ts).
+const job = jobArgs(process.argv)
+if (job) process.exit(await (job.job === 'backup' ? backupJob : cleanupJob)(job.args))
 
 main().catch((error) => {
     console.error('Fatal error:', error)

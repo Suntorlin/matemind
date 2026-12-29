@@ -1,10 +1,11 @@
 import { inTwo } from '@/i18n/runtime'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useScheduleRuns } from '../api/hooks'
-import type { Schedule, ScheduleChange } from '../api/model'
+import { RUNS_MAX } from '../api/scheduleRuns'
+import type { Schedule, ScheduleChange, ScheduleRun } from '../api/model'
 import { SourceError, tooLong } from '../api/source'
 import { readTiming, zoneChoices, zoneName } from '../api/scheduleTime'
-import { Button, Cut, Fail, IconButton, IconDone, IconMore, IconPause, IconRun, IconStuck, InlineEdit, KV, Load, PlanText, Pick, PlanFiles, PlanHead, PlanTime, RunRow, Section, Sheet, Switch, plain, saysNo, toast, useEmployeeMap, useStaffChoices, why } from '../kit'
+import { Button, Cut, Fail, IconButton, IconDone, IconMore, IconPause, IconRun, IconStuck, Fold, InlineEdit, KV, Load, PlanText, Pick, PlanFiles, PlanHead, PlanTime, REPORT_CHOICES, RunRow, Section, Sheet, Switch, plain, saysNo, toast, useEmployeeMap, useStaffChoices, why } from '../kit'
 import { HELD, canTurn, type ScheduleActions } from './scheduleActions'
 
 /** The time, edited where it stands: write 「每周一早上 9 点」 or 「12-25 18:00」, Enter saves. What was read shows in the toast. */
@@ -58,6 +59,7 @@ export function ScheduleDetail(props: { s: Schedule; act: ScheduleActions; onClo
                 ['谁', <Pick key="who" label="谁来做" value={s.employeeId} show={who?.name ?? '没指定员工'} options={staff} onPick={(id) => put({ employeeId: id }, `交给${staff.find((x) => x.value === id)?.label ?? inTwo('员工', 'the employee')}了`)} />],
                 ['什么时候', <When key="when" s={s} act={act} zone />],
                 ['下一次', nextLine(s)],
+                ...(s.reports === undefined ? [] : [['做完后', <Pick key="report" label="做完后" value={s.reports ? 'yes' : s.reportsChosen ? 'no' : ''} show={s.reports ? '要汇报' : s.reportsChosen ? '不用汇报' : '还没选，照旧'} options={REPORT_CHOICES} onPick={(v) => act.report([s], v === 'yes')} />] as [string, ReactNode]]),
                 ...(s.targetLineId ? [['在哪做', '它的主对话里'] as [string, string]] : []),
             ]} />
             {error ? <Fail what={error.what} error={error.e} onRetry={error.again} again={clash(error.e) ? '还是改成我的' : undefined} /> : null}
@@ -72,13 +74,25 @@ export function ScheduleDetail(props: { s: Schedule; act: ScheduleActions; onClo
 
 const ICON = { busy: <IconRun />, done: <IconDone />, stuck: <IconStuck />, skipped: <IconPause /> }
 
+const Run = (props: { r: ScheduleRun }) => { const { r } = props; return <RunRow icon={ICON[r.state]} when={r.when} note={r.summary ? `${r.words}：${r.summary}` : r.words} end={r.byHand ? '你点的' : ''} to={r.to} /> }
+
+/** Fewer than this in a row stand each on a line of their own. */
+const FINE_FROM = 3
+/** Newest first. The ones that went well, one after the other, are one part: nothing in them needs a look. */
+export function runParts(list: ScheduleRun[]): ScheduleRun[][] {
+    const out: ScheduleRun[][] = []
+    for (const r of list) { const last = out.at(-1); if (r.fine && last?.[0]!.fine) last.push(r); else out.push([r]) }
+    return out.flatMap((p) => (p.length < FINE_FROM ? p.map((r) => [r]) : [p]))
+}
+
 /** The newest runs: when, and what came of each. A click opens the item or the report. */
 function Runs(props: { id: string }) {
     const q = useScheduleRuns(props.id)
     return (
-        <Section title="做过的" note={q.data?.length || undefined}>
+        <Section title="做过的" note={q.data?.length === RUNS_MAX ? `最近 ${RUNS_MAX} 次` : q.data?.length || undefined}>
             <Load q={q} what="做过的" rows={2}>{(list) => (list.length
-                ? <Cut items={list} label="做过的" unit="次">{(r) => <RunRow key={r.id} icon={ICON[r.state]} when={r.when} note={r.summary ? `${r.words}：${r.summary}` : r.words} end={r.byHand ? '你点的' : ''} to={r.to} />}</Cut>
+                ? <Cut items={runParts(list)} label="做过的" unit="行">{(p) => (p.length < FINE_FROM ? <Run key={p[0]!.id} r={p[0]!} />
+                    : <li key={p.at(-1)!.id}><Fold lead={ICON.done} title={`连续 ${p.length} 次正常`} note={p[0]!.summary ? `最近一次：${p[0]!.summary}` : undefined} end={`${p.at(-1)!.when} 起`}><Cut items={p} label={`连续 ${p.length} 次正常`} unit="次">{(r) => <Run key={r.id} r={r} />}</Cut></Fold></li>)}</Cut>
                 : <p className="m-note">还没做过。</p>)}</Load>
         </Section>
     )

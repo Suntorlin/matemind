@@ -38,3 +38,10 @@ it('what went along is shown without numbers and without the how-to for the empl
     expect(text).toBe('写招牌')
     expect(background).toBe('这是「官网改版」的一部分。另一半：文案员在做「标题」。\n你只做你这一份。要对接就直接问对方。\n相关的一件事「起店名」：好，就用半窗山色。')
 })
+
+it('the whole message goes along: folded under the words of this thing, and told to the user as theirs', () => {
+    const along = '用户的整段原话，以及哪几句归这件。\n—— 原话开始 ——\n让文案员写标题。另外让店面设计师出图\n—— 原话结束 ——\n归这件，由店面设计师（employee/cd34，就是你）做：「让店面设计师出图」\n归别的事，仅供理解，这件不要做：\n- 「让文案员写标题」：文案员（employee/ab12）在做「写标题」（line/63-a）\n他一起发的 2 个附件全都带上了，有的可能是给别的事的。\n要对接就直接问对方：send，to=employee/<id>，kind=ask。\n用户说这些话时正在看事项「官网改版」（line/77）。'
+    const { text, background } = cutBackground(`另外让店面设计师出图${BACKGROUND_MARK}${along}`)
+    expect(text).toBe('另外让店面设计师出图')
+    expect(background).toBe('你的整段原话，以及哪几句归这件。\n—— 原话开始 ——\n让文案员写标题。另外让店面设计师出图\n—— 原话结束 ——\n归这件，由店面设计师做：「让店面设计师出图」\n归别的事，仅供理解，这件不要做：\n- 「让文案员写标题」：文案员在做「写标题」\n你一起发的 2 个附件全都带上了，有的可能是给别的事的。\n要对接就直接问对方。\n你说这些话时正在看事项「官网改版」。')
+})

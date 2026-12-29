@@ -4,7 +4,7 @@ import { useAnswerAsk, useMarkAsks, useReopenAsk } from '../api/hooks'
 import type { Ask as AskItem, Lost, Marked } from '../api/desk'
 import { byAdvice } from '../api/matters'
 import { keep as keepOut, online, takeOut, useFlush, useWaits, type Answer, type Say } from '../api/outbox'
-import { Button, IconAsk, IconLock, IconStar, Stats, choicesHeld, plain, returnDraft, saysNo, toast, orAgain, why } from '../kit'
+import { Button, IconAsk, IconLock, IconStar, Stats, choicesHeld, plain, returnDraft, saysNo, toast, orAgain, untilDone, why } from '../kit'
 
 export { online }
 
@@ -13,7 +13,7 @@ export { online }
  * was: the answer the hub has now, when this one changes it. out: what goes to the hub. It is on this device, so it goes
  * out also when the page was closed or loaded again. done, failed: what the page does then, while it is still open.
  */
-type Kept = { was?: Done; out: Answer | Say; done?: (r: { stillOpen?: boolean } | void) => boolean | void; failed?: (error: unknown) => void }
+type Kept = { was?: Done; out: Answer | Say; done?: (r: { stillOpen?: boolean; went?: string } | void) => boolean | void; failed?: (error: unknown) => void }
 /** One question answered in this run, with how to take it back. */
 export type Done = { ask: AskItem; said: string; optionId?: string; note?: string; memoryId?: string; /** Decided on another page or device: what was picked there is not known here. */ elsewhere?: boolean; /** The question is not in its report any more: put away, with nothing to take back. */ gone?: boolean; /** gone, and the user sent their choice to the employee as a sentence. */ told?: boolean }
 
@@ -37,6 +37,8 @@ export function markedWords(l: AskItem[], r: Marked, done: (changed: AskItem[]) 
 export const goneDone = (ask: AskItem, why: string): Done => ({ ask, said: why || '收起了', gone: true })
 
 export const KEPT = '先存着，连上就发'
+/** What the user spoke to was over and could not open again, so the hub opened a new item with the words. */
+export const WENT = '原来那件已经结束，新开了一件接着做'
 
 const before = new Map<string, Done | undefined>()
 /** An answer as it waits on this device. draft: the box its words go back to when the hub says no. */
@@ -119,7 +121,7 @@ export function useAnswers(/** A question that is not there any more, and what w
     const post = async (d: Done) => {
         setFlying((n) => n + 1)
         try {
-            const r = await answer.mutateAsync([d.ask.id, d.note ? { note: d.note } : { optionId: d.optionId }])
+            const r = await untilDone(answer.mutateAsync([d.ask.id, d.note ? { note: d.note } : { optionId: d.optionId }]))
             if (r?.stillOpen) { toast('记下了你的话。这件还要你选一个'); return 'open' }
             keep(d.ask.id, d); return 'done'
         } catch (e) { return fell(d, e) } finally { setFlying((n) => n - 1) }

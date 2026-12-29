@@ -79,6 +79,9 @@ function checkedWrite(item: InboxWrite, namespace: string, now: number): InboxWr
     }
 }
 
+/** A card that was there changed. By whom is not said: every page reads it again. */
+export const tellInbox = (events: EventLogPort, inboxItemId: string): void => void events.append({ type: 'inbox_changed', lineId: null, data: { inboxItemId }, actor: 'system:inbox' })
+
 export class SqlInbox implements InboxPort {
     constructor(private readonly db: Database, private readonly clock: ClockPort, private readonly namespace: string, private readonly events: EventLogPort) {}
 
@@ -92,6 +95,7 @@ export class SqlInbox implements InboxPort {
                 .get(ns, item.dedupeKey) as { id: string } | null
             if (open) {
                 this.db.query('UPDATE inbox_items SET count = count + 1, updated_at = ?, kind = ?, title = ?, payload = ?, line_id = COALESCE(line_id, ?), employee_id = COALESCE(employee_id, ?) WHERE id = ?').run(now, item.kind, item.title, JSON.stringify(item.payload), item.lineId ?? null, item.employeeId ?? null, open.id)
+                tellInbox(this.events, open.id)
                 return open.id
             }
         }
@@ -105,8 +109,24 @@ export class SqlInbox implements InboxPort {
 
     settle(dedupeKey: string, namespace?: string): boolean {
         const ns = namespace ?? this.namespace
-        return this.db
-            .query("UPDATE inbox_items SET status = 'done', updated_at = ? WHERE namespace = ? AND dedupe_key IN (?, ?) AND status IN ('open','seen')")
-            .run(this.clock.now(), ns, dedupeKey, badKey(dedupeKey)).changes > 0
+        return this.closed(() => this.db
+            .query("UPDATE inbox_items SET status = 'done', updated_at = ? WHERE namespace = ? AND dedupe_key IN (?, ?) AND status IN ('open','seen') RETURNING id")
+            .all(this.clock.now(), ns, dedupeKey, badKey(dedupeKey))) > 0
+    }
+
+    settleLines(lineIds: string[], opts: { keepRuns?: boolean } = {}): number {
+        return this.closed(() => this.db
+            .query(`UPDATE inbox_items SET status = 'done', updated_at = ?1 WHERE namespace = ?2 AND kind IN ('delivery','fault') AND status IN ('open','seen') AND line_id IN (SELECT value FROM json_each(?3))
+                AND NOT (kind = 'fault' AND substr(json_extract(payload, '$.target'), 1, instr(json_extract(payload, '$.target'), ':')) IN (SELECT value FROM json_each(?4))) RETURNING id`)
+            .all(this.clock.now(), this.namespace, JSON.stringify(lineIds), JSON.stringify(['account:', 'machine:', 'issue:', ...(opts.keepRuns ? ['run:'] : [])])))
+    }
+
+    /** Cards that go without the user: their pages hear of it (events/stream.ts). The change and its event together. */
+    private closed(close: () => unknown[]): number {
+        return this.db.transaction(() => {
+            const rows = close() as { id: string }[]
+            for (const { id } of rows) tellInbox(this.events, id)
+            return rows.length
+        })()
     }
 }

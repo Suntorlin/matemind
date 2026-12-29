@@ -1,10 +1,9 @@
 import { API_V2_BASE } from '@matemind/protocol/v2'
-import { createMockSource } from './mock'
-import { createHubSource, type HubLink } from './hub'
+import { createHubSource, type Follow, type HubLink } from './hub'
 import type { DataSource } from './source'
 
 export type SourceKind = 'mock' | 'hub'
-export type SwitchingSource = DataSource & { ready: Promise<SourceKind> }
+export type SwitchingSource = DataSource & { ready: Promise<SourceKind>; /** Only of the hub, and there once ready is. */ follow?: Follow }
 
 /**
  * The app's data source.
@@ -16,13 +15,13 @@ export type SwitchingSource = DataSource & { ready: Promise<SourceKind> }
  */
 export function createSource(link: HubLink, opts: { allowDemo?: boolean } = {}): SwitchingSource {
     // The public demo (web/src/demo): made-up data, no hub at all.
-    if (import.meta.env.VITE_DEMO === '1') return Object.assign(createMockSource(), { ready: Promise.resolve('mock' as const) })
+    const demo = import.meta.env.VITE_DEMO === '1'
     const allowDemo = opts.allowDemo ?? import.meta.env.DEV
-    if (!allowDemo) return hubOnly(link)
-    const fromUrl = new URLSearchParams(window.location.search).get('source')
+    if (!demo && !allowDemo) return hubOnly(link)
+    const fromUrl = demo ? 'mock' : new URLSearchParams(window.location.search).get('source')
     if (fromUrl === 'mock' || fromUrl === 'hub') localStorage.setItem('v2.source', fromUrl)
     if (fromUrl === 'auto') localStorage.removeItem('v2.source')
-    const forced = localStorage.getItem('v2.source') as SourceKind | null
+    const forced = demo ? 'mock' : localStorage.getItem('v2.source') as SourceKind | null
 
     const probe = async (): Promise<SourceKind> => {
         if (forced) return forced
@@ -40,14 +39,19 @@ export function createSource(link: HubLink, opts: { allowDemo?: boolean } = {}):
             return 'mock'
         }
     }
-    const ready = probe()
-    let impl: DataSource | null = null
-    const get = async () => (impl ??= (await ready) === 'hub' ? createHubSource(link) : createMockSource())
+    let impl: (DataSource & { follow?: Follow }) | null = null
+    const ready = probe().then(async (kind) => {
+        // The demo data is not part of the app that users get.
+        impl = kind === 'hub' ? createHubSource(link) : (await import('./mock')).createMockSource()
+        return kind
+    })
+    const get = async () => { await ready; return impl! }
 
     return new Proxy({} as SwitchingSource, {
         get(_t, prop: string) {
             if (prop === 'ready') return ready
             if (prop === 'kind') return impl?.kind ?? 'mock'
+            if (prop === 'follow') return impl?.follow
             if (prop === 'then') return undefined
             return async (...args: unknown[]) => {
                 const s = await get()

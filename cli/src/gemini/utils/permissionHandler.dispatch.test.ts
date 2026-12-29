@@ -24,7 +24,7 @@ function setup(dispatchOnly: boolean) {
         rpcHandlerManager: { registerHandler: () => {} },
         updateAgentState: (update: (current: Record<string, unknown>) => Record<string, unknown>) => { state = update(state) }
     }
-    new GeminiPermissionHandler(client as never, backend, () => 'read-only', dispatchOnly)
+    new GeminiPermissionHandler(client as never, backend, () => 'read-only', () => dispatchOnly)
     return { ask: (req: PermissionRequest) => onRequest!(req), responses, state: () => state }
 }
 

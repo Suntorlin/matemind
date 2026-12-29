@@ -1,6 +1,8 @@
+import type { Turn } from './model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { API_V2_BASE, BACKGROUND_MARK, V2_ROUTES, type V2RouteName } from '@matemind/protocol/v2'
-import { askTitle, cleanTitle, createHubSource, domainName, goneWords, minuteOf, saidWords, isMachineTitle, lineTitle, lineStatusLine, refusalWords, residentMeta, toTurns, untitledLine, unwrapEnvelope, waited, when, wholeRole } from './hub'
+import type { Ask } from '@matemind/protocol/v2'
+import { askTitle, cleanTitle, createHubSource, domainName, goneWords, hintOf, minuteOf, saidWords, isMachineTitle, lineTitle, lineStatusLine, refusalWords, residentMeta, toTurns, untitledLine, unwrapEnvelope, waited, when, wholeRole } from './hub'
 import { draftFromSentence } from './draft'
 import { goneStaff } from './gone'
 
@@ -9,7 +11,10 @@ const line = (id: string, status: string, extra: Record<string, unknown> = {}) =
     id, namespace: 'default', kind: 'task', parentId: null, rootId: id, upstream: 'user', status, statusVersion: 1,
     expectedDelivery: 'report', currentSessionId: 's1', createdAt: now - 3_600_000, updatedAt: now - 60_000, closedAt: null, ...extra,
 })
+/** What the hub says of a line that nothing holds. Where it stands is its judgement (hub lines/standing.test.ts), not the page's. */
+const stands = (status: string): { place: string; out?: string } => (status === 'closed' || status === 'failed' ? { place: 'none', out: 'over' } : { place: ({ blocked: 'ask', delivered: 'given' } as Record<string, string>)[status] ?? 'doing' })
 const summary = (id: string, status: string, title: string, employeeId: string | null = 'e1') => ({
+    standing: stands(status),
     line: line(id, status), title, employeeId, employeeName: employeeId ? '店面设计师' : null, paused: false,
     childCount: 1, activeChildCount: status === 'running' ? 1 : 0, lastDelivery: null, lastActivityAt: now - 60_000,
 })
@@ -71,6 +76,20 @@ describe('refusalWords: what the page says of a refused call', () => {
 describe('hub source', () => {
     const link = { url: (p: string) => `http://hub${p}`, token: () => 't0' }
 
+    it('words to an item: a new item is named only when the hub opened one', async () => {
+        const calls = fakeHub({ 'POST /api/v2/compose': { ok: true, lineId: 'L7', queueIds: ['q1'] } }), s = createHubSource(link)
+        expect(await s.reply('L7', '再大一点', [], 'r')).toBeUndefined()
+        expect(await s.reply('L1', '再大一点', [], 'r')).toBe('L7')
+        expect(calls.map((c) => (c.body as { to: unknown }).to)).toEqual([{ kind: 'line', lineId: 'L7' }, { kind: 'line', lineId: 'L1' }])
+    })
+    it('what can go on after it is over: also a run of a schedule, never one that failed', async () => {
+        const item = async (kind: string, status: string) => {
+            const s = summary('L1', status, '巡检')
+            fakeHub({ 'GET /api/v2/items/L1': { item: { ...s, line: { ...s.line, kind } }, tree: { line: { ...s.line, kind }, spec: spec('L1'), paused: false, pauseReason: null, children: [] }, deliveries: [], injectedMemories: [] }, 'GET /api/v2/inbox': { items: [], nextCursor: null } })
+            return (await createHubSource(link).item('L1')).reopens
+        }
+        expect([await item('clone', 'closed'), await item('task', 'closed'), await item('run', 'closed'), await item('run', 'failed'), await item('session', 'closed')]).toEqual([true, true, true, false, false])
+    })
     it('keeps the order and the pins of the staff on the routes the hub had already', async () => {
         const sent: unknown[] = []
         vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => { sent.push([init.method, new URL(url).pathname, JSON.parse(String(init.body))]); return new Response('{}', { status: 200 }) }))
@@ -82,7 +101,7 @@ describe('hub source', () => {
     it('home: the oldest open decision becomes the big block; items sort waiting first', async () => {
         fakeHub({
             'GET /api/v2/inbox': { items: [decision], nextCursor: null },
-            'GET /api/v2/items': { items: [summary('L2', 'running', '书讯'), summary('L1', 'blocked', '读书会第一期'), summary('L3', 'opening', '问律师', null)], nextCursor: null },
+            'GET /api/v2/items': { items: [summary('L2', 'running', '书讯'), summary('L1', 'blocked', '读书会第一期'), { ...summary('L3', 'opening', '问律师', null), standing: { place: 'none', out: 'noted' } }], nextCursor: null },
         })
         const s = createHubSource(link)
         const h = await s.home()
@@ -104,6 +123,12 @@ describe('hub source', () => {
 
     describe('a question that is not there any more', () => {
         const at = new Date(2026, 11, 25, 18, 57).getTime(), G = { id: 'report:R1:0123456789abcdef', reportId: 'R1', title: '麻薯', employeeId: 'e1', updatedAt: at }
+        it('what the user wrote in the dialogue leaves no note on a card, on any page; an answer in another report does', () => {
+            const said = { reportId: 'R2', title: '毛绒风格', answer: '奶油米', at, picked: true }
+            const talk: Partial<Ask> = { replied: { at: 5 }, guess: { optionId: 'a', quote: '都做吧', at: 5 } }
+            expect(hintOf(talk)).toBeUndefined()
+            expect(hintOf({ ...talk, said })).toBe(saidWords(said))
+        })
         it('the words are what is on record: who and when, else less; never a guess', () => {
             expect(minuteOf(at, at + 60_000)).toBe('18:57'); expect(minuteOf(at, at + 86_400_000)).toBe('12-25 18:57')
             expect(goneWords(G, '小设')).toMatch(/^小设 (12-25 )?18:57 更新了报告，里面没有这道题了$/)
@@ -189,7 +214,7 @@ describe('hub source: 记一件事 and giving it later', () => {
         expect(sent).toEqual([['POST', '/api/employees/order', { ids: ['b', 'a'] }], ['POST', '/api/employees/order', { ids: [] }], ['PATCH', '/api/employees/a', { pinned: true }]])
     })
     it('note creates a draft item; dispatch on it assigns the employee', async () => {
-        const noted = { ...summary('L5', 'opening', '续费域名', null), paused: true }
+        const noted = { ...summary('L5', 'opening', '续费域名', null), standing: { place: 'none', out: 'noted' }, paused: true }
         const calls = fakeHub({
             'POST /api/v2/items': { ok: true, item: noted },
             'GET /api/v2/items/L5': { item: noted, tree: { line: noted.line, spec: spec('L5'), paused: true, children: [] }, deliveries: [], injectedMemories: [] },
@@ -420,11 +445,13 @@ describe('lineStatusLine', () => {
         expect(lineStatusLine(sum('clone', null))).toBe('断了，正在重新接上')
         expect(lineStatusLine(sum('clone', 's1'))).toBe('在做')
         expect(lineStatusLine(sum('main', null))).toBe('在做')
-        // Quiet since its answer: the session was ended, nothing is broken. Handed over without words: nothing starts it.
-        expect(lineStatusLine({ ...sum('clone', null), busy: false })).toBe('答完了，等你说')
-        expect(lineStatusLine({ ...sum('clone', null), busy: true })).toBe('断了，正在重新接上')
+        // Quiet since its answer: the session was ended, nothing is broken. Handed over a moment ago: it starts.
+        expect(lineStatusLine({ ...sum('clone', null), standing: { place: 'given' } })).toBe('答完了，等你说')
+        const waits = { who: 'Matemind', what: '今晚上线', since: 1, until: 2 }
+        expect((['doing', 'given'] as const).map((place) => lineStatusLine({ ...sum('clone', null), standing: { place, waits } }))).toEqual(['在等Matemind：今晚上线', '还没等到Matemind：今晚上线'])
+        expect(lineStatusLine({ ...sum('clone', null), standing: { place: 'doing' } })).toBe('断了，正在重新接上')
         const opening = { ...sum('task', null), line: { kind: 'task', status: 'opening', currentSessionId: null } } as unknown as Parameters<typeof lineStatusLine>[0]
-        expect([lineStatusLine({ ...opening, busy: false }), lineStatusLine({ ...opening, busy: true })]).toEqual(['还没开工，说一句他就开始', '正在开工'])
+        expect(lineStatusLine({ ...opening, standing: { place: 'doing' } })).toBe('正在开工')
     })
 })
 
@@ -543,7 +570,7 @@ describe('titles, roles and handing over', () => {
     })
     it('a noted item with an owner is assigned, not messaged; taking it back holds it as a draft again', async () => {
         const sent: { path: string; body: unknown }[] = []
-        const noted = { ...summary('L9', 'opening', '【订蛋糕】', 'e9'), paused: true, pauseReason: 'draft' }
+        const noted = { ...summary('L9', 'opening', '【订蛋糕】', 'e9'), standing: { place: 'none', out: 'noted' }, paused: true, pauseReason: 'draft' }
         vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
             const path = new URL(url).pathname.replace(API_V2_BASE, '')
             if (init?.method === 'POST') sent.push({ path, body: JSON.parse(String(init.body)) })
@@ -634,12 +661,20 @@ describe('what the user picked, and work after a hand-over', () => {
         items[1] = m('a1', 'agent', '三种：\n- 松树：四季常青\n- 柳树：长在水边', 30)
         expect(given('松树：四季常青。\n柳树：长在水边。')).toHaveLength(3)
     })
+    it('an open item that is older than the whole list goes stays in it', async () => {
+        const page = (items: object[]) => new Response(JSON.stringify({ items, nextCursor: null }), { headers: { 'content-type': 'application/json' } })
+        vi.stubGlobal('fetch', vi.fn(async (url: string) => (url.includes('/items?') ? page(url.includes('status=active') ? [summary('new', 'running', '新的'), summary('old', 'delivered', '旧的')] : [summary('new', 'running', '新的')]) : page([]))))
+        expect((await createHubSource({ url: (p: string) => `http://hub${p}`, token: () => null }).items()).items.map((i) => i.id)).toEqual(['new', 'old'])
+    })
     it('in the list: working, answered and working again after the hand-over are told apart', async () => {
-        const row = (id: string, status: string, busy: boolean | undefined) => ({ ...summary(id, status, id), employeeId: 'e1', activeChildCount: 0, line: { ...line(id, status), kind: 'clone', currentSessionId: 's' }, ...(busy === undefined ? {} : { busy }) })
-        fakeHub({ 'GET /api/v2/items': { items: [row('works', 'running', true), row('answered', 'running', false), row('again', 'delivered', true), row('done', 'delivered', false), row('older hub', 'running', undefined)], nextCursor: null }, 'GET /api/v2/employees': { items: [] }, 'GET /api/v2/item-marks': { items: [] } })
+        const stuck = { why: 'quiet', since: Date.now() - 40.5 * 60_000, lineId: 'helper' }
+        const row = (id: string, status: string, place?: string, more: object = {}) => ({ ...summary(id, status, id), employeeId: 'e1', activeChildCount: 0, line: { ...line(id, status), kind: 'clone', currentSessionId: 's' }, standing: place ? { place, ...more } : undefined })
+        fakeHub({ 'GET /api/v2/items': { items: [row('works', 'running', 'doing'), row('answered', 'running', 'given'), row('again', 'delivered', 'doing'), row('done', 'delivered', 'given'), row('hangs', 'delivered', 'stuck', { stuck }), row('asks', 'delivered', 'ask', { stuck }), row('nobody', 'opening', 'stuck', { stuck: { ...stuck, why: 'unopened' } }), row('older hub', 'running')], nextCursor: null }, 'GET /api/v2/employees': { items: [] }, 'GET /api/v2/item-marks': { items: [] } })
         const got = (await createHubSource({ url: (p: string) => `http://hub${p}`, token: () => null }).items()).items
-        expect(Object.fromEntries(got.map((i) => [i.id, i.side]))).toEqual({ works: 'team', answered: 'you', again: 'team', done: 'you', 'older hub': 'team' })
-        expect(got.find((i) => i.id === 'answered')!.status).toBe('答完了，等你说')
+        expect(Object.fromEntries(got.map((i) => [i.id, `${i.side}, ${i.state}, ${i.status}`]))).toEqual({
+            works: 'team, busy, 在做', answered: 'given, wait, 答完了，等你说', again: 'team, busy, 在接着做', done: 'given, wait, 交了，等你看', hangs: 'stuck, stuck, 卡住 40 分钟了', asks: 'ask, wait, 等你定，也卡住 40 分钟了', nobody: 'stuck, stuck, 交出去了，还没人开工', 'older hub': 'team, busy, 在做',
+        })
+        expect(got.find((i) => i.id === 'asks')!.hangs).toMatchObject({ line: 'helper', why: 'quiet' })
     })
     it('a report stands with the answer of the question it was written for, also when no link names it', () => {
         const m = (id: string, role: string, text: string, createdAt: number) => ({ id, role, text, createdAt, attachments: [] })
@@ -772,6 +807,17 @@ describe('toTurns: words that wait', () => {
 })
 
 describe('where a row of the inbox leads', () => {
+    it('only a card about a line that hangs offers 放开它', async () => {
+        const { toInbox } = await import('./hub')
+        const of = (ruleKey: string, lineId: string | null) => toInbox({ id: 'i', kind: 'fault', title: 't', lineId, employeeId: 'e', status: 'open', count: 1, createdAt: 1, updatedAt: 1, payload: { ruleKey, target: 'line:l1', detail: 'd' } } as never).release
+        expect([of('patrol.stuck', 'l1'), of('patrol.queue_wait', 'l1'), of('patrol.stuck', null), of('watch.machine_offline', 'l1')]).toEqual(['l1', 'l1', undefined, undefined])
+    })
+    it('the card of a schedule opens its newest bad run, or the schedule when that never came up; the count is in its title', async () => {
+        const { toInbox } = await import('./hub')
+        const card = (lineId: string | null) => toInbox({ id: 'i', kind: 'fault', title: '连续 3 次出问题：定时「巡检」没做成', lineId, employeeId: 'e', status: 'open', count: 3, dedupeKey: 'rule:watch.run_watchdog:schedule:s1', createdAt: 1, updatedAt: 1, payload: { ruleKey: 'watch.run_watchdog', target: 'run:r', detail: 'd' } } as never)
+        expect(card('l1')).toMatchObject({ to: { kind: 'item', id: 'l1' }, say: '连续 3 次出问题：定时「巡检」没做成', schedule: 's1' })
+        expect(card(null).to).toEqual({ kind: 'schedule', id: 's1' })
+    })
     it('a hand-in: its item at the newest answer, not the page of the report it named; a daily one keeps its report', async () => {
         const { toInbox } = await import('./hub')
         const row = (kind: string, payload: object) => toInbox({ id: 'i', kind, title: 't', lineId: 'l1', employeeId: 'e', status: 'open', count: 1, createdAt: 1, updatedAt: 1, payload } as never).to
@@ -826,6 +872,7 @@ describe('a long dialogue, part by part', () => {
         expect(asked).toEqual([null, 'p2', 'p1'])
         expect(await ids()).toEqual(['1,2,3,4,w', false])
         newest = { items: [m('4'), m('5')], hasMore: true, before: 'p3' }
+        s.follow.hint({ type: 'message', lineId: 'l', messageId: '5' })
         expect(await ids()).toEqual(['1,2,3,4,5', false])
         vi.unstubAllGlobals()
     })
@@ -845,9 +892,9 @@ describe('关闭 and 重启 are the one pair', () => {
         const mark = (lineId: string) => ({ lineId, pinnedAt: null, archivedAt: 1, snoozedUntil: null })
         const calls = fakeHub({ [`GET ${API_V2_BASE}/items`]: { items: [summary('L1', 'delivered', '交了的'), summary('L2', 'closed', '关了的'), summary('L3', 'delivered', '别的')], nextCursor: null }, [`GET ${API_V2_BASE}/item-marks`]: { items: [mark('L1'), mark('L2')] }, [`POST ${API_V2_BASE}/lines/L1/update`]: { ok: true, line: summary('L1', 'running', '交了的').line }, [`POST ${API_V2_BASE}/item-marks`]: { items: [] } })
         const s = createHubSource({ url: (p) => p, token: () => null })
-        expect((await s.items()).items.map((i) => [i.id, i.side])).toEqual([['L1', 'done'], ['L2', 'done'], ['L3', 'you']])
+        expect((await s.items()).items.map((i) => [i.id, i.side])).toEqual([['L1', 'done'], ['L2', 'done'], ['L3', 'given']])
         await s.reopenItem('L1', 'r1')
-        expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([{ op: 'reopen', requestId: 'r1' }, { lineIds: ['L1'], archived: false, snoozedUntil: null }])
+        expect(calls.filter((c) => c.method === 'POST').map((c) => c.body)).toEqual([{ op: 'reopen', requestId: 'r1' }, { lineIds: ['L1'], archived: false, snoozedUntil: null, seen: null }])
     })
 })
 
@@ -931,7 +978,7 @@ describe('between employees, and what 小哈 answers', () => {
         expect(got(['7'])).toEqual(['一周有几天？只回数字', '7'])
     })
     it('in the list and on the page it waits for 小哈 and is not held', async () => {
-        const row = (id: string, status: string, last: object | null) => ({ ...summary(id, status, id), employeeId: 'e1', busy: false, paused: true, pauseReason: 'quick', activeChildCount: 1, line: { ...line(id, status), kind: 'task', currentSessionId: null }, lastDelivery: last })
+        const row = (id: string, status: string, last: object | null) => ({ ...summary(id, status, id), employeeId: 'e1', busy: status !== 'delivered', standing: { place: status === 'delivered' ? 'given' : 'doing' }, paused: true, pauseReason: 'quick', activeChildCount: 1, line: { ...line(id, status), kind: 'task', currentSessionId: null }, lastDelivery: last })
         const given = { id: 'd', namespace: 'default', commandId: 'c', lineId: 'got', toLineId: null, kind: 'result', status: 'ok', verdict: null, text: '新增 120 个', reportId: null, links: [], memories: [], fromSessionId: null, fromBindingVersion: null, sourceRef: 'quick:overseer:d', queueId: null, late: false, acceptance: 'pending', createdAt: 5, decidedAt: null }
         const rows = [row('asked', 'opening', null), row('got', 'delivered', given)]
         fakeHub({
@@ -940,9 +987,84 @@ describe('between employees, and what 小哈 answers', () => {
                 [`GET /api/v2/lines/${r.line.id}/messages`, { items: [{ id: 'q', lineId: r.line.id, sessionId: null, roundId: null, role: 'user', from: null, text: '上周怎么样？', attachments: [], createdAt: 1, waiting: true, job: true }], hasMore: false, busy: false }]])),
         })
         const src = createHubSource({ url: (p: string) => `http://hub${p}`, token: () => null }), got = (await src.items()).items
-        expect(got.map((i) => [i.id, i.side, i.status, i.paused, i.quick, i.pauseReason])).toEqual([['asked', 'team', '等小哈回答', false, true, undefined], ['got', 'you', '小哈答的：新增 120 个', false, true, undefined]])
+        expect(got.map((i) => [i.id, i.side, i.status, i.paused, i.quick, i.pauseReason])).toEqual([['asked', 'team', '等小哈回答', false, true, undefined], ['got', 'given', '小哈答的：新增 120 个', false, true, undefined]])
         const [a, b] = [await src.conversation('asked'), await src.conversation('got')]
         expect([a.asksXiaoha, a.turns.map((t) => [t.role, 'waiting' in t])]).toEqual([true, [['me', false]]])
         expect([b.asksXiaoha, b.turns.map((t) => [t.role, t.text, t.role === 'agent' ? t.employeeId : ''])]).toEqual([undefined, [['me', '上周怎么样？', ''], ['agent', '新增 120 个', 'xh']]])
+    })
+})
+
+describe('最近动静', () => {
+    it('events that only tell pages to read again are no news; older ones take their place, and it does not read on for ever', async () => {
+        const at = 1_798_000_000_000, all = Array.from({ length: 100 }, (_, i) => ({ id: 100 - i, type: i < 40 && i % 10 ? 'inbox_changed' : 'round_end', lineId: i < 40 && i % 10 ? null : 'L', at, actor: 'x', data: { outcome: 'success' } }))
+        let events = all, asked: string[] = []
+        vi.stubGlobal('fetch', async (url: string) => {
+            const u = new URL(url)
+            if (u.pathname !== '/api/v2/ops/events') return new Response(JSON.stringify(u.pathname.endsWith('/lines') ? { roots: [] } : { items: [] }))
+            const before = Number(u.searchParams.get('before') ?? Infinity), limit = Number(u.searchParams.get('limit'))
+            asked.push(u.search)
+            return new Response(JSON.stringify({ items: events.filter((e) => e.id < before).slice(0, limit), cursor: 0 }))
+        })
+        const s = createHubSource({ url: (p) => `http://hub${p}`, token: () => null })
+        // 100, 90, 80 and 70 are news among the newest 40, and every one from 60 on.
+        expect((await s.recentEvents(10)).map((e) => e.id)).toEqual([100, 90, 80, 70])
+        expect(asked).toHaveLength(4)
+        expect((await s.recentEvents(30)).map((e) => e.id).slice(0, 6)).toEqual([100, 90, 80, 70, 60, 59])
+        events = all.slice(0, 5); asked = []
+        expect((await s.recentEvents(30)).map((e) => e.id)).toEqual([100])
+        expect(asked).toHaveLength(1)
+        vi.unstubAllGlobals()
+    })
+})
+
+describe('整条换人', () => {
+    const people = new Map([['ma', '小文'], ['fix', '小修'], ['des', '小图']])
+    const m = (id: string, role: string, text: string, sessionId = 's1', more: object = {}) => ({ id, role, text, sessionId, createdAt: Number(id.slice(1)), attachments: [], ...more })
+    const move = (from: string, to: string, by: string, note = '') => `[Matemind 换人] employee/${from} -> employee/${to} by=${by}\n${note ? `${note}\n` : ''}---\n这件事现在归你。\n这一轮先告诉用户：你接手了。`
+    const seen = (items: ReturnType<typeof m>[], now: string) => toTurns(items, now, undefined, people).map((t) => [t.role === 'agent' ? people.get(t.employeeId) : t.role, 'text' in t ? t.text : '', ...(t.role === 'me' && t.moved ? [t.moved] : [])])
+    it('one line says who gave it to whom and why; the words before stay with the one who said them', () => {
+        expect(seen([m('a1', 'user', '返回键没反应'), m('a2', 'agent', '我看看'), m('a3', 'system', `[notice] line/x\n${move('ma', 'fix', 'employee', '整件是网页的。\n还差正式版')}`, 's2'), m('a4', 'agent', '我接手了', 's2')], 'fix'))
+            .toEqual([['me', '返回键没反应'], ['小文', '我看看'], ['me', '小文把这件交给小修了：整件是网页的。\n还差正式版', 'ma'], ['小修', '我接手了']])
+    })
+    it('last words of the one who gave it away are not put in the mouth of the new one, also when they come late', () => {
+        expect(seen([m('a1', 'user', '好', 's1'), m('a2', 'user', '## 记忆（带上了 0 条）', 's2'), m('a3', 'system', `[notice] from Matemind line/x\n${move('ma', 'fix', 'employee')}`, 's2'), m('a4', 'agent', '我接手了', 's2'), m('a5', 'agent', '交给小修了', 's1'), m('a6', 'agent', '做完了', 's2')], 'fix'))
+            .toEqual([['me', '好'], ['小文', '交给小修了'], ['me', '小文把这件交给小修了', 'ma'], ['小修', '我接手了'], ['小修', '做完了']])
+    })
+    it('there and back, and words of the user in the same round: each stands for itself, no word is lost', () => {
+        const round = `[message] line/x\n快一点\n\n---\n\n[notice] line/x\n${move('ma', 'fix', 'user')}\n\n---\n\n[notice] line/x\n${move('fix', 'ma', 'user')}`
+        expect(seen([m('a1', 'user', '返回键没反应'), m('a2', 'agent', '我看看'), m('a3', 'user', round, 's3'), m('a4', 'agent', '接着做', 's3')], 'ma'))
+            .toEqual([['me', '返回键没反应'], ['小文', '我看看'], ['me', '你把这件交给小修了', 'ma'], ['me', '你把这件交给小文了', 'fix'], ['me', '快一点'], ['小文', '接着做']])
+    })
+    it('it shows while the new owner is not up yet; words that only quote it stay words; without such a line all is as before', () => {
+        expect(toTurns([m('a1', 'system', move('ma', 'fix', 'user'), undefined, { waiting: true })], 'fix', undefined, people)).toEqual([{ id: 'a1', role: 'me', text: '你把这件交给小修了', files: [], moved: 'ma', waiting: true }])
+        expect(seen([m('a1', 'user', `看这句：${move('ma', 'fix', 'user')}`)], 'fix')[0]).toHaveLength(2)
+        expect(toTurns([{ id: '1', role: 'user', text: '好', createdAt: 1, attachments: [] }, { id: '2', role: 'agent', text: '嗯', createdAt: 2, attachments: [] }], 'ma', undefined, people).map((t) => (t.role === 'agent' ? t.employeeId : t.role))).toEqual(['me', 'ma'])
+    })
+})
+
+describe('what is said after the answer', () => {
+    const MIN = 60_000, link = (c: string) => `https://r.example.com/share/r/${c.repeat(24)}`
+    const user = (id: string, text: string, at: number) => ({ id, role: 'user', text, createdAt: at * MIN, attachments: [] })
+    const agent = (id: string, text: string, at: number, more: object = {}) => ({ id, role: 'agent', text, createdAt: at * MIN, attachments: [], ...more })
+    const from = (id: string, kind: string, text: string, at: number, role = 'line') => ({ id, role, from: 'c1', text: `[${kind}] from 分身 line/c1 \n${text}`, createdAt: at * MIN, attachments: [], colleague: true })
+    const late = (turns: Turn[]) => Object.fromEntries(turns.flatMap((t) => (t.role === 'agent' ? [[t.id, t.late ?? '-']] : [])))
+    const read = (items: object[], more: { reports?: { id: string; title: string; at: number[] }[]; given?: { id: string; text: string; at: number }[]; asked?: number[] } = {}) => late(toTurns(items as never, 'e1', undefined, undefined, more.reports, more.given, more.asked))
+
+    it('words after a hand-in or a notice are later ones; the answer, and all after new words of the user, are not', () => {
+        expect(read([user('q', '查一下', 1), agent('a', '在查了', 2), from('r', 'result', '查完了', 3), agent('b', '还差一步', 4), from('n', 'notice', '到点了', 5, 'system'), agent('c', '不用管', 6), user('q2', '好', 7), agent('d', '收到', 8)])).toEqual({ a: '-', b: 'more', c: 'more', d: '-' })
+    })
+
+    it('news: a link not seen before, a report written or changed then, a question on a card, a failure', () => {
+        const start = [user('q', '查一下', 1), agent('a', `在查了 ${link('a')}`, 2), from('r', 'result', '查完了', 3)]
+        expect(read([...start, agent('b', `还在做 ${link('a')}`, 4)]).b).toBe('more')
+        expect(read([...start, agent('b', `做完了 ${link('b')}`, 4)]).b).toBe('news')
+        expect(read([...start, agent('b', '改了报告', 4)], { reports: [{ id: 'R', title: 'R', at: [1.5 * MIN, 3.5 * MIN] }] }).b).toBe('news')
+        expect(read([...start, agent('b', '等你定', 4)], { asked: [3.5 * MIN] }).b).toBe('news')
+        expect(read([...start, agent('b', '等你定', 4)], { asked: [1.5 * MIN] }).b).toBe('more')
+        expect(read([...start, agent('b', '', 4, { failed: true })]).b).toBe('news')
+    })
+
+    it('handed in to the user in these very words: a result, not progress', () => {
+        expect(read([user('q', '查一下', 1), agent('a', '在查了', 2), from('r', 'result', '查完了', 3), agent('b', '一共十二款图标可以用。', 4)], { given: [{ id: 'g', text: '一共十二款图标可以用。', at: 4 * MIN }] }).b).toBe('news')
     })
 })

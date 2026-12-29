@@ -3,11 +3,11 @@ import { useState } from 'react'
 import { useEmployees, useOverview } from '../api/hooks'
 import type { Overview } from '../api/desk'
 import type { Employee } from '../api/model'
-import { BarHead, Board, Body, CountLinks, Faces, IconAsk, IconClock, IconDone, IconMemory, IconNote, IconPause, IconRun, IconStuck, Load, LoadTable, P, Page, PairColumns, keepLook, readLook, Row, Rows, Section, useEmployeeName, useGo, type LoadCol } from '../kit'
+import { BarHead, Board, Body, CountLinks, Faces, IconAsk, IconClock, IconDone, IconFile, IconMemory, IconNote, IconPause, IconRun, IconStuck, Load, LoadTable, P, Page, PairColumns, keepLook, readLook, Row, Rows, Section, useEmployeeName, useGo, type LoadCol } from '../kit'
 
 type Counts = Omit<Overview['employees'][number], 'employeeId'>
 type Person = Counts & { id: string; name: string; load: number }
-const NONE: Counts = { asks: 0, running: 0, held: 0, noted: 0, stuck: 0, delivered: 0, memories: 0, lastAt: null }
+const NONE: Counts = { asks: 0, running: 0, held: 0, noted: 0, stuck: 0, given: 0, delivered: 0, memories: 0, lastAt: null }
 const COLS: (LoadCol & { key: keyof Counts })[] = [
     { key: 'asks', label: '要你定', icon: IconAsk, tone: 'wait' }, { key: 'running', label: '在做', icon: IconRun }, { key: 'held', label: inTwo('暂停', 'Paused'), icon: IconPause }, { key: 'noted', label: '先记下', icon: IconNote },
     { key: 'stuck', label: '卡住', icon: IconStuck, tone: 'wait' }, { key: 'delivered', label: '7 天交付', icon: IconDone }, { key: 'memories', label: '记忆', icon: IconMemory },
@@ -21,13 +21,13 @@ function ago(ms: number): string {
 
 /** The team's totals. 我 shows the same ones. */
 export function totals(o: Overview): Omit<Counts, 'lastAt' | 'memories'> {
-    const sum = (k: 'asks' | 'running' | 'held' | 'noted' | 'stuck' | 'delivered') => o.employees.reduce((n, e) => n + e[k], 0)
-    return { asks: sum('asks'), running: sum('running'), held: sum('held'), noted: sum('noted'), stuck: sum('stuck'), delivered: sum('delivered') }
+    const sum = (k: 'asks' | 'running' | 'held' | 'noted' | 'stuck' | 'given' | 'delivered') => o.employees.reduce((n, e) => n + (e[k] ?? 0), 0)
+    return { asks: sum('asks'), running: sum('running'), held: sum('held'), noted: sum('noted'), stuck: sum('stuck'), given: sum('given'), delivered: sum('delivered') }
 }
 
 /** 任务总览: the counts, the 7 days with the question that waits longest, and one line for every employee. */
 export function OverviewPage() {
-    const q = useOverview(), people = useEmployees(), go = useGo()
+    const q = useOverview(), people = useEmployees({ states: true }), go = useGo()
     // As it was, after a look at one of them and back.
     const [sort, put] = useState(() => { const [key, way] = readLook('overview.sort')?.split(' ') ?? []; return key ? { key, down: way !== 'up' } : { key: 'asks', down: true } })
     const setSort = (s: { key: string; down: boolean }) => { keepLook('overview.sort', `${s.key} ${s.down ? 'down' : 'up'}`); put(s) }
@@ -42,6 +42,7 @@ export function OverviewPage() {
                         { icon: IconPause, n: t.held, label: inTwo('暂停', 'Paused'), onClick: () => go(P.items) },
                         { icon: IconNote, n: t.noted, label: '先记下', onClick: () => go(P.items) },
                         { icon: IconStuck, n: t.stuck, label: '卡住', tone: 'wait', onClick: () => go(P.runtime) },
+                        { icon: IconFile, n: t.given ?? 0, label: '交给你看的', onClick: () => go(P.items) },
                         { icon: IconDone, n: t.delivered, label: '近 7 天交付', onClick: () => setSort({ key: 'delivered', down: true }) },
                     ]} /> : null} />
                 <Load q={q} what="任务总览">{(d) => <Board side={<><Week o={d} /><Oldest o={d} /></>}><Team o={d} employees={people.data ?? []} sort={sort} onSort={by} /></Board>}</Load>

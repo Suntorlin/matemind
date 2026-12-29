@@ -687,6 +687,66 @@ export type ReportDomainResponse = {
     settings: ReportDomainSettings
 }
 
+export type BackupStorage = { kind: 'r2' | 's3'; accountId: string; endpoint: string; region: string; bucket: string; folder: string }
+
+/** How a job that runs once a day stands. */
+export type DailyJobView<Last> = {
+    next: number | null
+    running: { startedAt: number; step: string; done?: number; total?: number } | null
+    last: Last | null
+    fail: { at: number; message: string } | null
+}
+
+/** 设置 › 备份. Of the access key and the token only the last 4 characters come here. */
+export type BackupView = DailyJobView<{ run: string; startedAt: number; endedAt: number; sent: number; sentFiles: number; stored: number; unread: number }> & {
+    enabled: boolean
+    storage: BackupStorage
+    /** HH:MM in timeZone, the zone of the machine that runs the backup. */
+    at: string
+    timeZone: string
+    attachments: 'useful' | 'all'
+    database: boolean
+    memory: boolean
+    keepDatabaseDays: number
+    keepMemoryDays: number
+    accessKeyId: string | null
+    secretAccessKey: string | null
+    key: { made: boolean; savedAt: number | null; publicKey: string | null }
+    /** What has to be filled in before a backup can run. */
+    missing: string[]
+    github: GithubBackupView
+}
+
+/** The text of the reports in a private repository. held: reports that were not sent, because their text looks like it has a key in it. */
+export type GithubBackupView = DailyJobView<{ startedAt: number; endedAt: number; commit: string | null; added: number; changed: number; total: number; held: { id: string; title: string; why: string; line: number }[] }> & {
+    enabled: boolean
+    repo: string
+    login: 'token' | 'git'
+    token: string | null
+    missing: string[]
+}
+
+export type BackupPatch = Partial<Pick<BackupView, 'enabled' | 'at' | 'attachments' | 'database' | 'memory' | 'keepDatabaseDays' | 'keepMemoryDays'>> & {
+    storage?: Partial<BackupStorage>; accessKeyId?: string; secretAccessKey?: string; keySaved?: true
+    github?: Partial<Pick<GithubBackupView, 'enabled' | 'repo' | 'login'>>; githubToken?: string
+}
+
+export type CleanedReport = { report: string; title: string; updatedAt: number; files: number; bytes: number }
+
+/** 设置 › 用量和报告: attachments of temporary reports. on: false = the daily list only. due: what the last list has, the largest first. */
+export type CleanupView = {
+    on: boolean
+    days: number
+    /** Reports made before this moment are never cleaned. null: no such limit. */
+    since: number | null
+    running: boolean
+    next: number | null
+    last: { startedAt: number; endedAt: number; moved: boolean; days: number; since: number | null; files: number; bytes: number; reports: number; aside: number; deleted: number; back: number } | null
+    fail: { at: number; message: string } | null
+    due: CleanedReport[]
+    aside: { files: number; bytes: number; reports: (CleanedReport & { goesAt: number })[] }
+}
+
 export type ProjectOfflineSettingsResponse = {
     directories: string[]
 }

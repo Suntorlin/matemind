@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ClaudeHookEvent } from '@/claude/hooks';
-import { hubHasNoPublicShares, isShortAnswer, shareLinkReminder } from './shareLinkReminder';
+import { hubHasNoPublicShares, isShortAnswer, newReportReminder, shareLinkReminder, TurnReports } from './shareLinkReminder';
 
 /** A reply too long to count as a short answer. */
 const LONG = '改好了，测试全过。'.repeat(30);
@@ -77,5 +77,37 @@ describe('hubHasNoPublicShares', () => {
     it('with no public links the reminder holds nothing', async () => {
         const off = await hubHasNoPublicShares('a6', async () => ({ publicShares: false }), {});
         expect(shareLinkReminder(stop(LONG), true && !off)).toBeUndefined();
+    });
+});
+
+describe("requireShareLink: 'new'", () => {
+    const A = 'https://r.example.com/share/r/aaaaaaaaaaaaaaaaaaaaaaaa', B = 'https://r.example.com/share/r/bbbbbbbbbbbbbbbbbbbbbbbb';
+
+    it('no report in this turn: a long reply passes, also one with an old link or none', () => {
+        expect(newReportReminder(stop(LONG), new TurnReports())).toBeUndefined();
+        expect(newReportReminder(stop(LONG + A), new TurnReports())).toBeUndefined();
+    });
+
+    it('a report was made or changed: a reply without it is held once, a short one and one with an old link too, and reads which link', () => {
+        for (const reply of [LONG, '发好了。', `见 ${A}`]) {
+            const reports = new TurnReports();
+            reports.add(B);
+            const held = newReportReminder(stop(reply), reports);
+            expect(JSON.parse(held!.stdout!).decision).toBe('block');
+            expect(JSON.parse(held!.stdout!).reason).toContain(B);
+            expect(newReportReminder(stop(reply, true), reports)).toBeUndefined(); // never twice in a row
+            expect(newReportReminder(stop(reply), reports)).toBeUndefined(); // and the next turn starts anew
+        }
+    });
+
+    it('one of several is enough; a report without a public link asks nothing; another event changes nothing', () => {
+        const reports = new TurnReports();
+        reports.add(A); reports.add(B); reports.add(null);
+        expect(newReportReminder({ hook_event_name: 'UserPromptSubmit' } as ClaudeHookEvent, reports)).toBeUndefined();
+        expect(reports.missing('x')).toBe(B);
+        expect(newReportReminder(stop(`见 ${A}`), reports)).toBeUndefined();
+        const none = new TurnReports();
+        none.add(null);
+        expect(newReportReminder(stop(LONG), none)).toBeUndefined();
     });
 });

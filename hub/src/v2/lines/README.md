@@ -7,6 +7,8 @@
 | 文件 | 内容 |
 |---|---|
 | `scheduler.ts` | LineScheduler：唯一写线表的地方。open / post / deliver / update / tick / recover，以及 CLI 回调 onRoundAck / onReady / onSessionReplaced / onRunnerReconnect |
+| `goOn.ts` | 用户对已经结束的事项说话（compose 用）：分身、任务、定时的一次都重开，在原来那件里接着说；开不回来的（没做成、session、任务的子任务）给同一位员工新开一件。返回实际收下这句话的 lineId |
+| `quotaWait.ts` | 没有账号有额度时：这一轮算没做成，话退回队里，等到恢复时间再送一次。等到几点记在 line_queue.error（`quota:<毫秒>`） |
 | `store.ts` | 线表的行读写，没有业务规则 |
 | `usages.ts` | 分身、ask、tell、群聊、任务、定时都是线的不同用法 |
 | `schedules.ts` | 定时：按（schedule, slot）占位，再用 request id `sched:<id>:<slot>` 开线 |
@@ -42,6 +44,7 @@
 | send to=user / xiaoha 写一条 acceptance=n/a 的交付和一个收件箱项，不改线状态 | v2 收件箱是唯一的用户出口 |
 | 群回复不自动镜像；代理用 send to=group/<id> 显式回 | 一轮只回一个目标 |
 | 会话只是离线时，队列和已发的轮次原地等；重连后用原 roundId 重发；不自动起新会话（revive 只走 outbox line.revive） | 离线不等于死了，起第二个会话会两边干活 |
+| 会话连续报「忙」35 分钟（falseBusyMs），却没有进行中的轮次，也没调用过工具：按空闲派活，不另起会话。line.revive 之后消息还在等，就补记一条 ok:false 的 heal | 压缩被额度拒绝后，CLI 可能一直报忙，主线就收不到消息 |
 | uncertain 只来自监测的 queue.settle 兜底，或换号时旧会话账本说不清的已开始轮次 | 恢复决策表：能证明没收到就重发 |
 | 通知带标记 [failed:x]/[uncertain:x]/[timeout:x]，引用原文时去掉 [m:x] | 人读句子，规则和演练读标记 |
 | 分身交回后停在 delivered，等上游 accept / rework / close；闲置的由监测规则归档 | 和演练一致；上游决定验收 |

@@ -8,7 +8,9 @@ import {
 } from '@matemind/protocol/schemas'
 import type { ModelMode, PermissionMode } from '@matemind/protocol/types'
 import { z } from 'zod'
-import { InjectRoundSchema } from '@matemind/protocol/v2'
+// The parts, not the v2 index: the index builds every hub schema (about 20 MB per process).
+import { InjectRoundSchema } from '@matemind/protocol/v2/line'
+import { LinePluginsMetaSchema } from '@matemind/protocol/v2/plugins'
 import { UsageSchema } from '@/claude/types'
 
 export type Usage = z.infer<typeof UsageSchema>
@@ -155,7 +157,9 @@ export const MessageMetaSchema = z.object({
     disallowedTools: z.array(z.string()).nullable().optional(),
     routeContext: MessageRouteContextSchema.optional(),
     /** v2 injection protocol: the round this message carries (roundId, binding version, items). */
-    round: InjectRoundSchema.optional()
+    round: InjectRoundSchema.optional(),
+    /** What the plugins of the work line ask of this session (cli/src/v2/plugins). Set by the hub only. */
+    linePlugins: LinePluginsMetaSchema.optional().catch(undefined)
 })
 
 export type MessageMeta = z.infer<typeof MessageMetaSchema>

@@ -38,6 +38,10 @@ import { createEmployeeRoutes } from './routes/employees'
 import { createProtocolRoutes } from './routes/protocol'
 import { createInboundRoutes } from './routes/inbound'
 import { createSettingsRoutes } from './routes/settings'
+import { createBackupRoutes } from './routes/backup'
+import type { BackupKeeper } from '../backup/keeper'
+import { createCleanupRoutes } from './routes/cleanup'
+import type { CleanupKeeper } from '../cleanup/keeper'
 import type { SSEManager } from '../sse/sseManager'
 import type { VisibilityTracker } from '../visibility/visibilityTracker'
 import type { Server as BunServer } from 'bun'
@@ -124,6 +128,8 @@ function createWebApp(options: {
     relayMode?: boolean
     officialWebUrl?: string
     v2?: V2App
+    backup?: BackupKeeper
+    cleanup?: CleanupKeeper
 }): Hono<WebAppEnv> {
     const app = new Hono<WebAppEnv>()
 
@@ -175,6 +181,8 @@ function createWebApp(options: {
     app.route('/api', createMemoriesRoutes(options.getSyncEngine, options.v2))
     app.route('/api', createCompanionJournalRoutes(options.store))
     app.route('/api', createSettingsRoutes(options.store, undefined, options.getSyncEngine))
+    if (options.backup) app.route('/api', createBackupRoutes(options.backup))
+    if (options.cleanup) app.route('/api', createCleanupRoutes(options.cleanup))
     app.route('/api', createEmployeeRoutes(options.getSyncEngine))
     app.route('/api', createProtocolRoutes(options.getSyncEngine, options.store, async (path, init) => app.request(path, init)))
     const reportPublicBaseUrlState: { value: ReportPublicBaseUrlSettings } = {
@@ -341,6 +349,8 @@ export async function startWebServer(options: {
     relayMode?: boolean
     officialWebUrl?: string
     v2?: V2App
+    backup?: BackupKeeper
+    cleanup?: CleanupKeeper
 }): Promise<BunServer<WebSocketData>> {
     const isCompiled = isBunCompiled()
     const embeddedAssetMap = isCompiled ? await loadEmbeddedAssetMap() : null
@@ -359,7 +369,9 @@ export async function startWebServer(options: {
         embeddedAssetMap,
         relayMode: options.relayMode,
         officialWebUrl: options.officialWebUrl,
-        v2: options.v2
+        v2: options.v2,
+        backup: options.backup,
+        cleanup: options.cleanup
     })
 
     const socketHandler = options.socketEngine.handler()

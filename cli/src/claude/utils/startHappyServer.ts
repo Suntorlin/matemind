@@ -36,7 +36,9 @@ function summarizeJson(payload: unknown): string {
     return JSON.stringify(payload, null, 2);
 }
 
-export async function startHappyServer(client: ApiSessionClient) {
+/** onReport: a report was made or changed; its public link, when it has one. */
+export async function startHappyServer(client: ApiSessionClient, on: { onReport?: (url: string | null) => void } = {}) {
+    const madeReport = (payload: JsonObject) => { const url = (payload.report as JsonObject | undefined)?.publicShareUrl; on.onReport?.(typeof url === 'string' ? url : null); };
 
 
     /** The page is read here, on the session's machine, so the hub never reads local paths. */
@@ -289,6 +291,7 @@ export async function startHappyServer(client: ApiSessionClient) {
                     shareExpiresInHours: args.share_expires_in_hours
                 })
             });
+            madeReport(payload);
             const report = payload.report as JsonObject | undefined;
             const reportId = typeof report?.id === 'string' ? report.id : null;
             const media = reportId ? await uploadLocalMedia(reportId, args.markdown) : { markdown: args.markdown, uploaded: 0, failed: [] };
@@ -387,6 +390,7 @@ export async function startHappyServer(client: ApiSessionClient) {
                     handoff: toHandoffBody(args.handoff)
                 })
             });
+            madeReport(payload);
             return buildReportResult(`Report updated: ${args.report_id}${args.section ? ` (part "${args.section}")` : ''}\n${reportLine(payload)}${media.uploaded ? `\nUploaded ${media.uploaded} local file(s) into the text.` : ''}${formatUploadFailures(media.failed)}${handoffLine(payload)}${reportKitWarning(pageHtml)}${pageHtml ? '' : reportLayoutHints(markdown)}`
                 // Only what this call wrote: with section, the one part, not the whole stored report.
                 + aiToneNotice([args.title, args.markdown, pageHtml || undefined], args.report_id));

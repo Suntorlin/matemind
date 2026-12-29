@@ -2,13 +2,15 @@
  * Segments → parts: who does each piece of work, which open item it continues, and what belongs together.
  * Pure: everything it knows comes in as PlanContext. The judge is optional and never needed for an answer.
  *
- * Order for a piece of work: picked or named by the user → an item someone is doing now → duties, domains,
- * past work and past hand-overs → the supervisor. The overseer (小哈) never gets work.
+ * Order for a piece of work: picked or named by the user → an item someone is doing now → the judge, which sees every
+ * employee with the duty and the most alike earlier requests → without a judge: duties, domains, past work and past
+ * hand-overs → the supervisor. The overseer (小哈) never gets work.
  */
 import type { JudgeAnswer, JudgePort, JudgeQuestion, Plan, PlanPart, RunWith } from '@matemind/protocol/v2'
 import { CLAUDE_MODELS, MODELS_OF, resolveModel } from '@matemind/protocol/v2'
-import { cleanNoun, Duties, readDuty, spaced, type Duty, type Evidence } from './duty'
-import { classifyAll, clauseTexts, isCourtesy, splitSegments, type SegmentKind } from './split'
+import { cleanNoun, Duties, readDuty, saysWord, spaced, type Duty, type Evidence } from './duty'
+import { History, type Given } from './history'
+import { classifyAll, clauseTexts, isCourtesy, PROGRESS, splitSegments, type SegmentKind } from './split'
 import { contentLength, core, grams, likeness, shorten, stripFiller, tidy, TOPIC_SWITCH } from './text'
 
 export interface PlanEmployee {
@@ -16,6 +18,8 @@ export interface PlanEmployee {
     name: string
     /** The whole duty text (duty.ts dutyText), or one line of it. */
     role: string | null
+    /** 「## 我管什么」 of the employee (areas.ts). Without it the duty text says who they are. */
+    areas?: { /** For the judge. */ text: string; words: string[]; /** From things the user moved to them. */ moved: string[] }
     /** Domain names and their aliases, as people say them. */
     domains: string[]
     position: 'staff' | 'supervisor' | 'overseer'
@@ -26,7 +30,7 @@ export interface PlanLine { id: string; title: string; about: string; employeeId
 /** One earlier hand-over: the words, who got it in the end, and whom the system had suggested. */
 export interface PlanSample { words: string; employeeId: string; suggestedId: string | null }
 /** over: items finished in the last 30 days (updatedAt = when). They are offered, no work goes to them by itself. */
-export interface PlanContext { employees: PlanEmployee[]; lines: PlanLine[]; over?: PlanLine[]; samples: PlanSample[] }
+export interface PlanContext { employees: PlanEmployee[]; lines: PlanLine[]; over?: PlanLine[]; samples: PlanSample[]; given?: Given[]; /** Who handed in the report whose link stands in the words. */ linked?: string | null }
 
 export type Basis = 'picked' | 'named' | 'line' | 'learned' | 'duty' | 'recent' | 'judge' | 'inherit' | 'supervisor' | 'none'
 export interface PlannedPart extends PlanPart { basis: Basis | null; words: string }
@@ -48,9 +52,22 @@ export const LIMITS = {
     /** Past hand-overs less alike than this say nothing. */
     sample: 0.3,
     judgeSure: 0.5,
-    judgeEmployees: 10,
+    /** 「Nobody fits」 is said too easily: only from here on the supervisor gets it. */
+    judgeNone: 0.6,
+    /** Below this a guess is no better than the supervisor. */
+    judgeWeak: 0.25,
+    /** One sentence goes to another employee than the message as a whole only from here on. */
+    judgeApart: 0.9,
+    /** … or from here on when the rules say the same. */
+    judgeAgreed: 0.7,
+    /** … or from here on when the user changed the subject (「对了」, 「另外」): then the message as a whole is about nothing. */
+    judgeSwitched: 0.45,
+    /** Below this the reason says who else it may be. */
+    judgeDoubt: 0.6,
+    judgeGiven: 4,
     judgeLines: 5,
 } as const
+import { blocksOf, isRemark, type Sentence } from './keep'
 import { commonRun, goalsOf } from './together'
 
 /** 「出一份灯笼海报」 and 「出一份粽子海报」 say nearly the same and are two things: another name stands right before what they share. */
@@ -86,7 +103,7 @@ export function runWithOf(text: string): RunWith | undefined {
 }
 
 /** The user says that it is a new one. */
-const SEPARATE = /单独(?:的)?(?:开)?一件|另(?:外)?(?:开|起)一件|新开一件/
+export const SEPARATE = /单独(?:的)?(?:开)?一件|另(?:外)?(?:开|起)一件|新开一件/
 /** 「潮汐那句再改短一点」: it changes something that was made before. */
 const CHANGES = /那(?:一)?[句段首篇份版张条页个件]|再(?:改|加|补|短|长|来|写|调|换|减|删)|改(?:短|长|小|大|成)/
 
@@ -97,7 +114,7 @@ const COMMON_LEAD = /[一下看改做写出把给让的再个份版些张重新�
 const CONTINUES = /接着|继续|刚才|刚刚|上次|上回|之前(?:那|说|做|的)|昨天(?:那|做|说|的)|正在(?:做|弄|改)|还在(?:做|弄|改)|那(?:件|个活|份|版|篇|条|张|套)/
 /** 「给我、帮我订…」: a fresh errand. With no evidence it does not follow the sentence before it. */
 /** 还有 and 第二个 add to the same subject; 另外 and 对了 change it. */
-const NEW_SUBJECT = /^(?:另外|对了|除此之外)/
+export const NEW_SUBJECT = /^(?:另外|对了|除此之外)/
 const FRESH = /^(?:你|您)?(?:再|也|先)?(?:帮(?:我|忙)|麻烦|请|给我|让|叫)/
 
 /** 「让所有员工都写一份指南，面包 橱窗 搜索各个部门」: the fields it lists say for whom, not whose work it is. */
@@ -108,8 +125,8 @@ const TELLS_ALL = /(?:让|叫|请|通知|要求)\s*(?:所有|全部|全体|每[�
 const ABOUT_HIM = /(?<![其吉])[他她](?!们|人|国)/
 /** 「为什么点不开」, 「怎么没有呢」: put as a question, meant as a defect. 「跑了没有」 and 「在哪」 only ask. */
 const COMPLAINS = /为什么|为啥|怎么[^，,。？?]{0,10}(?:没|不(?!错)|还)|怎么[^。？?]{0,30}没有呢/
-/** 「然后把这份指南放上去」: the thing the sentence before it makes. */
-const goesOnWith = (text: string, before: string): boolean => [...text.matchAll(/(?:这个|这份|这些|这套|那个|那份)([㐀-鿿]{2})/g)].some((m) => before.includes(m[1]!))
+/** 「然后把这个海报挂上去」: the thing the sentence before it makes. */
+export const goesOnWith = (text: string, before: string): boolean => [...text.matchAll(/(?:这个|这份|这些|这套|那个|那份)([㐀-鿿]{2})/g)].some((m) => before.includes(m[1]!))
 
 /** 「让 A 别用红色」 tells A how, not what. */
 const ONLY_HOW = /(?:让|叫|请)[^，,。]{2,24}?(?:别|不要|注意|记得|小心)/
@@ -122,7 +139,7 @@ const cleanName = (name: string) => name.replace(/[\p{Extended_Pictographic}\p{S
 
 interface Mention { e: PlanEmployee; name: string; at: number }
 /** Every place a name of someone who takes work stands in the text. */
-function mentions(text: string, employees: readonly PlanEmployee[]): Mention[] {
+export function mentions(text: string, employees: readonly PlanEmployee[]): Mention[] {
     return employees.flatMap((e) => {
         const words = e.name.replace(/[\p{Extended_Pictographic}\p{S}]+/gu, '').trim()
         if (cleanName(words).length < 2) return []
@@ -190,6 +207,20 @@ function hideNames(text: string, employees: readonly PlanEmployee[]): string {
 const REFERS_BEFORE = /(?:参考|参照|按照?|照着?|根据|像|学|对比|沿用|仿照?)\s*$/
 const REFERS_AFTER = /^\s*(?:上次|上回|之前|昨天|刚才|那[版张个份篇套条]|的(?!话)|[说做写给画定出改]的)/
 
+/** 「A 和 B，一起想几个方案吧」「Matemind，首页打不开」: the message opens with whom it is for. All of them, in order. */
+export function addressed(text: string, employees: readonly PlanEmployee[]): PlanEmployee[] {
+    const out: PlanEmployee[] = []
+    let end = 0
+    for (const { e, name, at } of mentions(text, employees.filter((x) => x.position !== 'overseer'))) {
+        if (at < end) continue
+        const between = text.slice(end, at)
+        if (!(out.length ? LISTED : /^[\s，,。@嗯呃哦]*$/).test(between)) break
+        out.push(e)
+        end = at + name.length
+    }
+    return out.length && /^\s*(?:[，,：:]|你|一起|帮|麻烦|请)/.test(text.slice(end)) ? out : []
+}
+
 export function namedEmployee(text: string, employees: readonly PlanEmployee[]): PlanEmployee | null {
     const pool = employees.filter((e) => e.position !== 'overseer')
     const refused = refusedEmployees(text, employees)
@@ -197,6 +228,8 @@ export function namedEmployee(text: string, employees: readonly PlanEmployee[]):
     // 「让 A 做，参考 B 那版」: the one after 让 wins.
     const told = hits.find(({ at }) => TOLD.test(text.slice(0, at)))
     if (told) return told.e
+    const opens = addressed(text, pool).find((e) => !refused.has(e.id))
+    if (opens) return opens
     // A Latin name is often a product too (「Matemind 的首页」): without 让 or 你 it is evidence, not an address.
     const spoken = hits.find(({ name, at }) => (!/^[\x20-\x7e]+$/.test(name) && !REFERS_BEFORE.test(text.slice(0, at)) && !REFERS_AFTER.test(text.slice(at + name.length))) || /^\s*[，,]?\s*你/.test(text.slice(at + name.length)) || text[at - 1] === '@')
     if (spoken) return spoken.e
@@ -232,12 +265,17 @@ class Matcher {
         this.supervisor = boss && !refused.has(boss.id) ? boss : null
         this.overseer = ctx.employees.find((e) => e.position === 'overseer') ?? null
         this.staff = ctx.employees.filter((e) => e.position === 'staff')
-        this.profiles = this.staff.map((e) => ({ e, duty: readDuty(cleanName(e.name) === e.name ? e.name : e.name.replace(/[\p{Extended_Pictographic}\p{S}]+/gu, '').trim(), e.role, e.domains), recent: e.recent.slice(0, 20).map((title) => ({ title, grams: grams(title) })) }))
+        this.profiles = this.staff.map((e) => ({ e, duty: readDuty(cleanName(e.name) === e.name ? e.name : e.name.replace(/[\p{Extended_Pictographic}\p{S}]+/gu, '').trim(), e.role, e.domains, e.areas), recent: e.recent.slice(0, 20).map((title) => ({ title, grams: grams(title) })) }))
         this.duties = new Duties(this.profiles.map((p) => p.duty))
         const workers = new Set(ctx.employees.filter((e) => e.position !== 'overseer' && !refused.has(e.id)).map((e) => e.id))
         this.lines = ctx.lines.filter((l) => workers.has(l.employeeId)).map((line) => ({ line, title: grams(matterOf(line.title, ctx.employees)), about: grams(line.about) }))
         for (const l of this.lines) for (const g of l.title) this.lineDf.set(g, (this.lineDf.get(g) ?? 0) + 1)
         this.samples = ctx.samples.filter((s) => this.staff.some((e) => e.id === s.employeeId)).map((s) => ({ s, grams: grams(s.words) }))
+    }
+
+    /** Who can get work here: staff the user did not rule out. */
+    get free(): PlanEmployee[] {
+        return this.staff.filter((e) => !this.refused.has(e.id))
     }
 
     employee(id: string): PlanEmployee | null {
@@ -375,7 +413,25 @@ class Matcher {
         return this.sure(ranked) && !ranked[0]!.evidence.widgetsOnly ? ranked[0]!.employee.id : null
     }
 
-    /** 「挂起以后为什么还在列表里」: a defect of this program put as a question. Who builds it gets it, not 小哈. */
+    /** Names a thing of its own: a product, or this program. Common words of a trade are not enough to tell two things apart. */
+    ownSubject(text: string): boolean {
+        const ranked = this.scores(withoutNames(text, this.ctx.employees))
+        return this.sure(ranked) && (!!ranked[0]!.evidence.product || !!ranked[0]!.evidence.own)
+    }
+
+    /** One employee for sentences that are one thing: named in it, else what the judge says of the whole, else the first one that is sure. */
+    together(text: string, targets: Target[], judged: Target | null): Target {
+        if (new Set(targets.map((t) => `${t.employeeId}|${t.lineId}`)).size === 1) return targets[0]!
+        const sure = targets.filter((t) => t.sure && t.employeeId && t.basis !== 'supervisor')
+        const named = sure.find((t) => t.basis === 'named')
+        if (named || judged?.sure) return named ?? judged!
+        if (sure.length && new Set(sure.map((t) => t.employeeId)).size === 1) return sure.find((t) => t.lineId) ?? sure[0]!
+        if (judged) return judged
+        const t = this.route(text, null, null)
+        return t.sure || !sure.length ? t : sure[0]!
+    }
+
+    /** 「保存之后怎么还要登录」: a defect of this program put as a question. Who builds it gets it, not 小哈. */
     ownDefect(text: string): boolean {
         if (!COMPLAINS.test(text)) return false
         const ranked = this.scores(withoutNames(text, this.ctx.employees))
@@ -418,6 +474,8 @@ class Matcher {
         const about = withoutNames(text, this.ctx.employees)
         const line = this.sureLine(about, null)
         if (line) return this.onLine(line)
+        // Words written down for the supervisor are the user's word that nobody else gets this. Who fits it best does not matter.
+        if (this.supervisor?.areas?.words.some((w) => saysWord(about, w))) return { ...this.toSupervisor(), reason: '说好了这类事归主管', sure: true }
         const ranked = this.scores(about, before)
         const first = ranked[0]
         const fresh = NEW_SUBJECT.test(stripFiller(text)) || FRESH.test(core(text))
@@ -430,6 +488,9 @@ class Matcher {
         if (this.sure(ranked) && !(follows && first!.evidence.widgetsOnly)) return { employeeId: first!.employee.id, lineId: null, ...this.dutyReason(first!), sure: true }
         // 「颜色也调一下」 names nobody and nothing known: it goes on with the sentence before it.
         if (previous && !fresh) return { ...previous, basis: 'inherit', sure: previous.sure }
+        // 「<link of a report> 这个恢复下」: nothing else says whose it is.
+        const by = this.free.find((e) => e.id === this.ctx.linked)
+        if (by) return { employeeId: by.id, lineId: null, basis: 'recent', reason: '这份报告是它交的', sure: (first?.score ?? 0) < LIMITS.weakScore }
         return this.toSupervisor((first?.score ?? 0) >= LIMITS.weakScore)
     }
 }
@@ -462,27 +523,46 @@ const KINDS: Record<string, { covers: string; example?: string }> = {
     context: { covers: 'Background for the sentence next to it. Asks for nothing by itself.', example: '昨天那版我看过了' },
 }
 
-function judgeQuestions(m: Matcher, segments: string[], unsureKind: number[], unsureWho: number[]): JudgeQuestion[] {
+/** The judge is not asked about these: the user said it, or the work is already with someone. */
+const SETTLED: ReadonlySet<Basis> = new Set(['picked', 'named', 'line'])
+
+function judgeQuestions(m: Matcher, history: History, segments: string[], unsureKind: number[], unsureWho: number[]): JudgeQuestion[] {
     // One candidate for every question, so the adapter sends one request.
     const candidate = segments.map((s, i) => `[${i + 1}] ${s.trim()}`).join('\n').slice(0, 6000)
     const out: JudgeQuestion[] = unsureKind.map((i) => ({ id: `kind:${i}`, type: 'choice', candidate, options: KINDS, instructions: `\`candidate\` is one voice message from a user to a team of AI employees, cut into numbered sentences. What is sentence [${i + 1}]?` }))
-    for (const i of unsureWho) {
-        const options: Record<string, { covers: string }> = {}
-        const ranked = m.scores(segments[i]!)
-        for (const { employee: e } of ranked.slice(0, LIMITS.judgeEmployees)) {
-            options[`employee:${e.id}`] = { covers: `A new job for ${e.name}. ${[e.role?.replace(/\s+/g, ' ').slice(0, 200), e.domains.slice(0, 4).join('、'), e.recent.slice(0, 2).map((t) => shorten(t, 30)).join('；')].filter(Boolean).join(' / ')}`.slice(0, 300) }
+    if (!unsureWho.length) return out
+    // Everybody is on the list: the rules know least where the judge is needed, so their ranking must not cut it.
+    const options = (text: string): Record<string, { covers: string }> => {
+        const before = history.like(text, LIMITS.judgeGiven)
+        const list: Record<string, { covers: string }> = {}
+        for (const e of m.free) {
+            const given = before.get(e.id) ?? []
+            list[`employee:${e.id}`] = { covers: `${e.name}. ${[e.areas?.text || e.role?.replace(/\s+/g, ' '), e.domains.slice(0, 4).join('、')].filter(Boolean).join(' / ')}${given.length ? ` Earlier requests the user gave this employee: ${given.map((t) => `「${t}」`).join(' ')}` : ''}` }
         }
-        for (const { line, cover } of m.linesFor(segments[i]!, null).slice(0, LIMITS.judgeLines)) {
+        for (const { line, cover } of m.linesFor(text, null).slice(0, LIMITS.judgeLines)) {
             if (cover < LIMITS.lineMaybe) continue
-            options[`line:${line.id}`] = { covers: `Goes on with the open item 「${shorten(line.title, 60)}」 of ${m.employee(line.employeeId)?.name ?? 'an employee'}.` }
+            list[`line:${line.id}`] = { covers: `Goes on with the open item 「${shorten(line.title, 60)}」 of ${m.employee(line.employeeId)?.name ?? 'an employee'}.` }
         }
-        if (Object.keys(options).length === 0) continue
-        options.none = { covers: 'An errand that fits none of these employees or items.' }
-        out.push({ id: `who:${i}`, type: 'choice', candidate, options, instructions: `Sentence [${i + 1}] of \`candidate\` asks for work. The other sentences are context. Which option fits it best?` })
+        // What is written down for the supervisor belongs to nobody on the list, however near somebody seems.
+        list.none = { covers: `None of these employees fits, or everybody is asked to do it.${m.supervisor?.areas?.text ? ` Also all of this, which none of them does: ${m.supervisor.areas.text}` : ''}` }
+        return list
     }
+    const whole = segments.join('')
+    const by = m.free.find((e) => e.id === m.ctx.linked)
+    const ask = `${by ? `The report linked in it was handed in by ${by.name}; with no other sign it is their work. ` : ''}The user often speaks, with typos. Each option is one employee: what they answer for, and earlier requests like this one. Whom does the user most likely want to do`
+    out.push({ id: 'who:all', type: 'choice', candidate, options: options(whole), instructions: `\`candidate\` is one message from the user of a team of AI employees, cut into numbered sentences. ${ask} this?` })
+    if (segments.length > 1) for (const i of unsureWho) out.push({ id: `who:${i}`, type: 'choice', candidate, options: options(segments[i]!), instructions: `\`candidate\` is one message from the user of a team of AI employees, cut into numbered sentences. ${ask} sentence [${i + 1}]? The other sentences are context.` })
     return out
 }
 
+interface Guess { choice: string; p: number; second: string | null }
+const guess = (a: JudgeAnswer | undefined): Guess | null => {
+    const all = Object.entries(a?.probabilities ?? {}).sort((x, y) => y[1] - x[1])
+    if (!all[0]) return null
+    if (all[0][0] === 'none' && all[0][1] >= LIMITS.judgeNone) return { choice: 'none', p: all[0][1], second: null }
+    const [first, second] = all.filter(([k]) => k !== 'none')
+    return first ? { choice: first[0], p: first[1], second: second?.[0] ?? null } : null
+}
 const top = (a: JudgeAnswer | undefined): string | null => {
     const best = Object.entries(a?.probabilities ?? {}).sort((x, y) => y[1] - x[1])[0]
     return best && best[1] >= LIMITS.judgeSure ? best[0] : null
@@ -499,6 +579,8 @@ async function within<T>(ms: number, work: () => Promise<T>): Promise<T | null> 
     }
 }
 
+const doubtOf = (other: PlanEmployee): string => `不太有把握，也可能是${/^[A-Za-z]/.test(other.name) ? ' ' : ''}${other.name}`
+
 /** Says that something is coming, and asks nobody for anything: 「官网要改版」, 「我们准备搞圣诞活动」. */
 const ANNOUNCES = /^(?!.*(?:帮我|麻烦|请|把|一下|修))[^，,。]{0,14}(?:要|准备|打算|计划)(?:改版|重做|升级|上线|发布|更新|换新|推广|开(?:始|张|业)|(?:搞|办|做|出|上|推)[^，,。]{0,10})[：:，,\s]*$/
 
@@ -510,7 +592,7 @@ function groupWork(work: { i: number; target: Target; text: string }[]): Group[]
     const groups: (Group & { grams: Set<string> })[] = []
     for (const { i, target, text } of work) {
         const said = grams(text)
-        const alone = SEPARATE.test(text), marked = alone || TOPIC_SWITCH.test(stripFiller(text))
+        const alone = SEPARATE.test(text), marked = alone || NEW_SUBJECT.test(stripFiller(text))
         const same = alone ? [] : groups.filter((g) => g.target.employeeId === target.employeeId)
         const onLine = target.lineId ? same.find((g) => g.target.lineId === target.lineId) : undefined
         // Two things for one employee stay two only when the user changed the subject and nothing connects them.
@@ -578,9 +660,11 @@ export async function buildPlan(text: string, ctx: PlanContext, opts: PlanOption
     const cut = joinBare(splitSegments(hideNames(text, ctx.employees)).map((s) => text.slice(from, (from += s.length))), ctx.employees)
     const segments = picked ? cut : joinBare(m.refine(cut), ctx.employees)
     // 「二维码的图找设计师要」: telling someone to do it is work, whatever the verb.
-    const told = (t: string) => { const e = namedEmployee(t, ctx.employees); return !!e && mentions(t, [e]).some(({ at }) => TOLD.test(t.slice(0, at))) }
+    const told = (t: string) => { const e = namedEmployee(t, ctx.employees); return !!e && (mentions(t, [e]).some(({ at }) => TOLD.test(t.slice(0, at))) || addressed(t, ctx.employees).includes(e)) }
+    /** 「让 A 说说哪个颜色好」 is for A, though it reads as a question. 「让 A 写的标题好了吗」 is one. */
+    const askedOf = (t: string) => { const c = core(t), e = PROGRESS.test(c) ? null : namedEmployee(t, ctx.employees); return !!e && mentions(c, [e]).some(({ at }) => /^(?:让|叫|找|请|麻烦)\s*$/.test(c.slice(0, at))) }
     const thanks = (t: string) => isCourtesy(withoutNames(t, ctx.employees))
-    const kinds = classifyAll(segments.map((t) => hideNames(t, ctx.employees))).map((k, i) => (k.kind === 'context' && told(segments[i]!) ? { kind: 'do' as const, sure: true } : k.kind === 'question' && !picked && m.ownDefect(segments[i]!) ? { kind: 'do' as const, sure: true } : k))
+    const kinds = classifyAll(segments.map((t) => hideNames(t, ctx.employees))).map((k, i) => ((k.kind === 'context' && told(segments[i]!)) || (k.kind === 'question' && askedOf(segments[i]!)) ? { kind: 'do' as const, sure: true } : k.kind === 'question' && !picked && m.ownDefect(segments[i]!) ? { kind: 'do' as const, sure: true } : k))
     const kind: SegmentKind[] = kinds.map((k) => k.kind)
 
     // A statement nobody can place is shown as work, never dropped: the user removes one line, but does not see a lost one.
@@ -631,38 +715,57 @@ export async function buildPlan(text: string, ctx: PlanContext, opts: PlanOption
         })
         return moved ? routeAll() : targets
     }
-    const guess = [...kind]
+    const firstKind = [...kind]
     let targets = place()
+    const byRules = targets
 
     let judged = false
+    /** Whom the judge gives the message as a whole. */
+    let wholeSaid: Target | null = null
     if (opts.judge) {
         const unsureKind = kinds.flatMap((k, i) => (k.sure || contentLength(segments[i]!) < 2 ? [] : [i]))
         const unsureWho = segments.flatMap((_, i) => {
             const t = targets.get(i)
-            return (t ? !t.sure : unsureKind.includes(i) && !picked) ? [i] : []
+            return (t ? !SETTLED.has(t.basis) && !(t.basis === 'supervisor' && t.sure) : unsureKind.includes(i) && !picked) ? [i] : []
         })
-        const questions = judgeQuestions(m, segments, unsureKind, unsureWho)
+        const questions = judgeQuestions(m, new History(ctx.given ?? []), segments, unsureKind, unsureWho)
         const answers = questions.length ? await within(opts.judgeMs ?? 1800, () => opts.judge!.ask(questions)) : null
         if (answers) {
             const byId = new Map(answers.map((a) => [a.id, a]))
-            kind.splice(0, kind.length, ...guess)
+            kind.splice(0, kind.length, ...firstKind)
             for (const i of unsureKind) {
                 const k = top(byId.get(`kind:${i}`))
                 if (k && k in KINDS) { kind[i] = k as SegmentKind; judged = true }
             }
             targets = place()
-            let previous: Target | null = null
+            const whole = guess(byId.get('who:all'))
+            if (whole && whole.choice !== 'none' && whole.p >= LIMITS.judgeWeak) {
+                const line = whole.choice.startsWith('line:') ? m.line(whole.choice.slice(5)) : null, id = line?.employeeId ?? whole.choice.slice('employee:'.length), other = whole.second?.startsWith('employee:') ? m.employee(whole.second.slice('employee:'.length)) : null
+                const sure = whole.p >= LIMITS.judgeDoubt
+                // Not sure of the open item: a new one, so that nothing lands in the wrong dialogue.
+                if (m.employee(id)) wholeSaid = line && sure ? m.onLine(line) : { employeeId: id, lineId: null, basis: 'judge', reason: !sure && other && other.id !== id ? doubtOf(other) : '按职责和以前的事分给它', sure }
+            }
+            const apart = segments.some((t, i) => i > 0 && TOPIC_SWITCH.test(stripFiller(t))) ? LIMITS.judgeSwitched : LIMITS.judgeApart
             for (const [i, t] of targets) {
-                const choice = t.sure ? null : top(byId.get(`who:${i}`))
-                if (choice === 'none') targets.set(i, m.toSupervisor())
-                else if (choice?.startsWith('line:') && m.line(choice.slice(5))) targets.set(i, m.onLine(m.line(choice.slice(5))!))
-                else if (choice?.startsWith('employee:') && m.employee(choice.slice(9))) {
-                    const s = m.scores(segments[i]!).find((x) => x.employee.id === choice.slice(9))
-                    const why = s && s.score >= LIMITS.weakScore ? m.dutyReason(s) : { reason: '按职责分给它', basis: 'judge' as const }
-                    targets.set(i, { employeeId: choice.slice(9), lineId: null, ...why, sure: true })
-                } else if (t.basis === 'inherit' && previous) targets.set(i, { ...(previous as Target), basis: 'inherit' })
-                if (choice) judged = true
-                previous = targets.get(i)!
+                if (!unsureWho.includes(i) || SETTLED.has(t.basis) || (t.basis === 'supervisor' && t.sure)) continue
+                const alone = guess(byId.get(`who:${i}`))
+                // One message, two employees: a sentence goes its own way when the judge is very sure, or the rules say the same.
+                const agreed = t.sure && (alone?.p ?? 0) >= LIMITS.judgeAgreed && alone?.choice === `employee:${t.employeeId}`
+                const best = alone && (!whole || agreed || alone.p >= apart) ? alone : whole
+                if (!best) continue
+                judged = true
+                // The judge is in doubt and the rules are not: their word stands.
+                if (t.sure && t.basis !== 'inherit' && best.p < LIMITS.judgeDoubt) continue
+                if (best.choice === 'none' || best.p < LIMITS.judgeWeak) { targets.set(i, m.toSupervisor(best.choice !== 'none')); continue }
+                const line = best.choice.startsWith('line:') ? m.line(best.choice.slice(5)) : null
+                if (line) { targets.set(i, m.onLine(line)); continue }
+                const id = best.choice.slice('employee:'.length)
+                if (!m.employee(id)) continue
+                const s = m.scores(segments[i]!).find((x) => x.employee.id === id)
+                const why = s && s.score >= LIMITS.weakScore ? m.dutyReason(s) : { reason: '按职责和以前的事分给它', basis: 'judge' as const }
+                const other = best.second?.startsWith('employee:') ? m.employee(best.second.slice('employee:'.length)) : null
+                const doubt = best.p < LIMITS.judgeDoubt && other
+                targets.set(i, { employeeId: id, lineId: null, basis: 'judge', reason: doubt ? doubtOf(other) : why.reason, sure: !doubt })
             }
         }
     }
@@ -675,8 +778,27 @@ export async function buildPlan(text: string, ctx: PlanContext, opts: PlanOption
         if (who.size >= 2) { kind[i] = 'context'; targets.delete(i) }
     })
 
+    // Not sure that these are several things = one thing, for one employee. keep.ts says where a cut stands.
+    const sentences = segments.flatMap((text, i): Sentence[] => (kind[i] !== 'do' && kind[i] !== 'question' ? [] : [{
+        i, text, about: withoutNames(text, ctx.employees), question: kind[i] === 'question', sure: kinds[i]!.sure && kinds[i]!.kind === kind[i],
+        employeeId: picked ?? targets.get(i)?.employeeId ?? null, named: targets.get(i)?.basis === 'named',
+        // Whose a mere statement is, only the rules know: the judge must name somebody, also for 「（部署测试）」.
+        placed: !!targets.get(i)?.sure && (kinds[i]!.kind !== 'context' || !!byRules.get(i)?.sure), known: !!byRules.get(i)?.sure && byRules.get(i)?.basis !== 'inherit', own: () => m.ownSubject(text), refused: refusedEmployees(text, ctx.employees),
+    }]))
+    /** Held together although they looked like several things: a list of steps would be the message once more, sentence by sentence. */
+    const glued = new Set<number>()
+    for (const block of blocksOf(sentences, !!picked)) {
+        if (block.length < 2) continue
+        const does = block.filter((x) => !x.question)
+        // A remark beside a question (「（部署测试）」, 「只回数字」) is no work of its own.
+        if (!does.length || (!picked && block.some((x) => x.question && x.sure) && does.every((x) => isRemark(x.text) || (kinds[x.i]!.kind === 'context' && !x.placed)))) { for (const x of does) { kind[x.i] = 'question'; targets.delete(x.i) } continue }
+        const whole = m.together(block.map((x) => x.text).join(''), does.map((x) => targets.get(x.i)!), wholeSaid)
+        if (does.length < block.length || does.some((x) => targets.get(x.i)!.employeeId !== whole.employeeId)) for (const x of block) glued.add(x.i)
+        for (const x of block) { kind[x.i] = 'do'; targets.set(x.i, whole) }
+    }
+
     // Background goes to the work after it, else to the work before it, else there is nothing to do with it.
-    const work = [...targets].map(([i, target]) => ({ i, target, text: segments[i]! }))
+    const work = [...targets].sort(([a], [b]) => a - b).map(([i, target]) => ({ i, target, text: segments[i]! }))
     const groups = groupWork(work)
     const owner = new Map<number, Group>()
     for (const g of groups) for (const i of g.items) owner.set(i, g)
@@ -692,7 +814,7 @@ export async function buildPlan(text: string, ctx: PlanContext, opts: PlanOption
 
     const id = opts.newId ?? ((i: number) => `p${i + 1}`)
     const parts: (Omit<PlannedPart, 'id'> & { at: number })[] = groups.map((g) => {
-        const points = g.items.map((i) => tidy(workOf(segments[i]!, ctx.employees)))
+        const all = g.items.map((i) => tidy(workOf(segments[i]!, ctx.employees))), points = g.items.some((i) => glued.has(i)) ? all.slice(0, 1) : all
         const from = [...g.items, ...(extra.get(g) ?? [])].sort((a, b) => a - b)
         const lead = shorten(points[0]!, points.length > 1 ? 32 : 40)
         return {

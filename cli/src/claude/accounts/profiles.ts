@@ -80,6 +80,7 @@ export function accountEnvironment(base: NodeJS.ProcessEnv, profile: AccountProf
 }
 
 const CHECK_FAILED = '账号身份检查失败，请在隔离目录内登录后重试';
+const ANSWER_CUT_OFF = '账号检查没跑完：没有拿到完整的回答，机器可能太忙。这不代表登录失效，先不用重新登录';
 const CHECK_TIMEOUT_MS = 15_000;
 
 /**
@@ -88,7 +89,7 @@ const CHECK_TIMEOUT_MS = 15_000;
  * "timeout" out of the text: the hub reads those as "a session may have started", and here none did.
  */
 function checkDidNotRun(error: { code?: unknown; signal?: unknown; killed?: boolean }, timeoutMs: number): Error {
-    const why = error.killed && !error.code ? `${timeoutMs / 1000} 秒内没有结果，机器可能太忙`
+    const why = error.killed ? `${timeoutMs / 1000} 秒内没有结果，机器可能太忙`
         : error.signal ? `中途被 ${String(error.signal)} 停掉，机器可能太忙`
         : `claude 没能启动或中途出错（${String(error.code ?? '原因不明').slice(0, 60)}）`;
     return new Error(`账号检查没跑完：${why}。这不代表登录失效，先不用重新登录`);
@@ -99,13 +100,17 @@ export async function verifyAccount(executable: string, cwd: string, env: NodeJS
     const { exitedNonZero, output } = await new Promise<{ exitedNonZero: boolean; output: string }>((resolve, reject) => {
         execFile(executable, ['auth', 'status', '--json'], { cwd, env, timeout: timeoutMs, maxBuffer: 64 * 1024 }, (error, stdout) => {
             // A logged-out `auth status` exits 1 but still prints its JSON. A spawn error, timeout or signal means the check never ran.
-            if (error && typeof error.code !== 'number') reject(checkDidNotRun(error, timeoutMs));
+            // killed: the time was up. Claude then often ends by itself with 143, which is a number too.
+            if (error && (error.killed || typeof error.code !== 'number')) reject(checkDidNotRun(error, timeoutMs));
             else resolve({ exitedNonZero: error !== null, output: stdout });
         });
     });
     const value = (() => { try { return JSON.parse(output) as unknown; } catch { return null; } })();
     const status = z.object({ loggedIn: z.boolean(), email: z.string().optional(), authMethod: z.string().optional() }).safeParse(value);
-    const loggedOut = status.success && !status.data.loggedIn;
+    // Nothing, or half of it: on a machine that is out of memory. It says nothing about the login (read as a wrong one,
+    // the hub takes the account for logged out and moves its sessions away).
+    if (!status.success) throw new Error(ANSWER_CUT_OFF);
+    const loggedOut = !status.data.loggedIn;
     if (exitedNonZero && !loggedOut) throw new Error(CHECK_FAILED);
     if (loggedOut) {
         throw new Error(`账号 ${profile.email} 尚未在隔离目录登录，请先执行 CLAUDE_CONFIG_DIR="${profile.configDir}" claude auth login`
@@ -113,7 +118,7 @@ export async function verifyAccount(executable: string, cwd: string, env: NodeJS
     }
     // A long-lived token carries no email in `auth status`. It comes from the token file in this
     // account's own dir (accountEnvironment), so the file location is the identity.
-    if (env.CLAUDE_CODE_OAUTH_TOKEN && status.success && status.data.loggedIn && status.data.authMethod === 'oauth_token') {
+    if (env.CLAUDE_CODE_OAUTH_TOKEN && status.data.loggedIn && status.data.authMethod === 'oauth_token') {
         return;
     }
     const parsed = z.object({

@@ -4,7 +4,7 @@
  */
 
 import { existsSync } from 'node:fs'
-import { execSync } from 'node:child_process'
+import { execFileSync, execSync } from 'node:child_process'
 import { homedir } from 'node:os'
 import { logger } from '@/ui/logger'
 
@@ -112,6 +112,35 @@ export function getDefaultClaudeCodePath(): string {
         throw new Error('Claude Code CLI not found on PATH. Install Claude Code or set MATEMIND_CLAUDE_PATH.')
     }
     return globalPath
+}
+
+/** By path. A Claude Code that is updated while this process runs is a newer one: the answer stays right. */
+const snapshotFlag = new Map<string, boolean>()
+
+/**
+ * Does this Claude Code have --system-prompt-snapshot (2.1.267 and later)? An older one stops at an option it does not know.
+ * No version to read counts as no.
+ */
+export function knowsPromptSnapshot(claudePath: string): boolean {
+    let known = snapshotFlag.get(claudePath)
+    if (known === undefined) {
+        let version = ''
+        try {
+            version = execFileSync(claudePath, ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], cwd: homedir(), timeout: 10_000 })
+        } catch (error) {
+            logger.debug('[Claude SDK] no version from Claude Code', error)
+        }
+        known = hasPromptSnapshot(version)
+        snapshotFlag.set(claudePath, known)
+    }
+    return known
+}
+
+export function hasPromptSnapshot(version: string): boolean {
+    const m = /^(\d+)\.(\d+)\.(\d+)/.exec(version.trim())
+    if (!m) return false
+    const [major, minor, patch] = [Number(m[1]), Number(m[2]), Number(m[3])]
+    return major !== 2 ? major > 2 : minor !== 1 ? minor > 1 : patch >= 267
 }
 
 /**

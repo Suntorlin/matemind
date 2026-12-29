@@ -2,21 +2,24 @@
  * HTTP routes owned by the lines context (V2_ROUTES): compose, items, lineUpdate, conversation,
  * schedules. The caller of these routes is the user (auth is applied by the hub mount).
  */
-import { isAsleep } from './sleep'
 import { workOf } from './steps'
 import { modelList } from './models'
-import type { Actor } from '@matemind/protocol/v2'
+import type { Actor, LineNode } from '@matemind/protocol/v2'
 import type { V2Router } from '../api/router'
 import type { V2Kernel } from '../kernel/ports'
-import { conclusionOf } from './conclusion'
+import { conclusionFrom } from './conclusion'
 import { toConversation } from './conversation'
 import { discardedBy, discardNote } from './discard'
 import { refuse } from './errors'
+import { sayTo } from './goOn'
+import { HANDED_MARK } from './handoff'
+import { ownWords } from '../kernel/ownWords'
+import { wordsOfItem } from '../plan/store'
 import type { LinesRuntime } from './runtime'
 import type { ScheduleRow, ScheduleRunner } from './schedules'
-import type { LineRow } from './store'
-import { refusing } from './tools'
-import { EMPLOYEE_GONE } from './usages'
+import type { DeliveryRow, LineRow, SpecRow } from './store'
+import { QUICK_ANSWERED } from './scheduler'
+import { refusing, refusingNow } from './tools'
 import { deliveryView, lineView, specView } from './views'
 import { AttachmentStore } from './attachments'
 
@@ -27,32 +30,33 @@ export function registerLineRoutes(kernel: V2Kernel, rt: LinesRuntime, schedules
     const db = kernel.db
     const attachments = new AttachmentStore()
 
-    const itemSummary = (l: LineRow) => {
-        const spec = s.store.spec(l.id)
-        const sub = s.store.subtree(l.id).slice(1)
-        const kids = { n: sub.length, a: sub.filter((k) => ['opening', 'running', 'blocked'].includes(k.status)).length } // one that handed in helps no more
-        const last = s.store.deliveriesOf(l.id).at(-1) ?? null
-        const activity = db.query<{ t: number | null }, [string]>('SELECT MAX(updated_at) AS t FROM line_queue WHERE work_line_id = ?').get(l.id)!.t
+    /** at: one for all items of a request, with all of them loaded (Standings.load), so that no item reads anything by itself. */
+    const itemSummary = (l: LineRow, at = rt.standings().load([l])) => {
+        const { facts } = at, spec = facts.specs.get(l.id)
+        const sub = facts.tree(l).slice(1), { busy, ...standing } = at.of(l)
+        const last = facts.last.get(l.id) ?? null, pauseReason = facts.pauseReason(l.id), run = facts.runs.get(l.id)
         return {
             line: lineView(l),
             title: spec?.title ?? spec?.brief?.slice(0, 80) ?? l.kind,
             // Every item has an owner (AD-35); an old line without one shows its root's owner or the supervisor.
-            employeeId: spec?.employee_id ?? s.ownerOf(l.id),
+            employeeId: facts.ownerOf(l),
             employeeName: null,
-            paused: s.isPaused(l.id),
-            pauseReason: s.pauseReason(l.id),
-            childCount: kids.n,
-            activeChildCount: kids.a ?? 0,
+            paused: pauseReason !== null,
+            pauseReason,
+            childCount: sub.length,
+            activeChildCount: sub.filter((k) => ['opening', 'running', 'blocked'].includes(k.status)).length, // one that handed in helps no more
             lastDelivery: last ? deliveryView(last) : null,
-            busy: s.store.busyUnder(l.id),
-            asleep: isAsleep(db, l.id),
-            conclusion: conclusionOf(db, l.id)?.text ?? null,
-            lastActivityAt: Math.max(l.updated_at, activity ?? 0, last?.created_at ?? 0),
+            standing,
+            busy,
+            asleep: facts.asleep.has(l.id),
+            conclusion: conclusionFrom(db, l.id, facts.words.get(l.id)!, kernel.clock.now())?.text ?? null,
+            lastActivityAt: Math.max(l.updated_at, facts.touched.get(l.id) ?? 0, last?.created_at ?? 0),
             legacyRef: spec?.legacy_ref ?? null,
+            ...(run ? { schedule: { id: run.scheduleId, name: run.name, reports: run.reports, quiet: run.quiet, at: run.at } } : {}),
         }
     }
 
-    const tree = (l: LineRow): import('@matemind/protocol/v2').LineNode => ({
+    const tree = (l: LineRow): LineNode => ({
         line: lineView(l),
         spec: specView(s.store.spec(l.id)!),
         paused: s.isPaused(l.id),
@@ -64,18 +68,16 @@ export function registerLineRoutes(kernel: V2Kernel, rt: LinesRuntime, schedules
         refusing(async () => {
             const to = body.to
             const text = body.text + attachments.describe(body.attachmentIds)
-            const post = async (lineId: string) => {
-                const line = s.line(lineId)
-                if (!line) refuse('not_found', `Line ${lineId} not found.`)
-                if ((line.status === 'closed' || line.status === 'failed') && rt.usages.isGone(s.store.spec(line.id)?.employee_id ?? null)) refuse('conflict', EMPLOYEE_GONE)
-                const res = await s.post(USER, { requestId: body.requestId, to: [lineId], kind: 'message', text, workLineId: lineId, scope: `private:${lineId}` })
-                return { ok: true as const, lineId, queueIds: res.queueIds }
+            // Finished things too (goOn.ts): the answer says which item has the words.
+            const say = async (lineId: string) => {
+                const around = { before: () => schedules.settle(), after: () => router.invoke('itemMark', { body: { lineIds: [lineId], archived: false, snoozedUntil: null, seen: null } }) }
+                return { ok: true as const, ...(await sayTo(kernel, rt, { requestId: body.requestId, lineId, text, title: ownWords(body.text).slice(0, 80) }, around)) }
             }
             switch (to.kind) {
                 case 'employee':
-                    return post(rt.usages.resolve(USER, `employee/${to.employeeId}`))
+                    return say(rt.usages.resolve(USER, `employee/${to.employeeId}`))
                 case 'line':
-                    return post(to.lineId)
+                    return say(to.lineId)
                 case 'auto':
                 case 'new_item': {
                     // No employee picked: the supervisor (主管) owns it (AD-35). It runs as a clone of the
@@ -130,7 +132,9 @@ export function registerLineRoutes(kernel: V2Kernel, rt: LinesRuntime, schedules
             if (!line) refuse('not_found', `Line ${lineId} not found.`)
             const mainLineId = rt.usages.resolve(USER, `employee/${body.employeeId}`) // the employee must have a main line
             // T9: owner, parent, placement and the draft hold in one transaction. Trial freeze: the draft hold stays.
+            const from = s.store.spec(lineId)?.employee_id ?? null
             await s.assignItem(USER, { requestId: body.requestId, lineId, employeeId: body.employeeId, mainLineId })
+            if (from) kernel.duties?.moved(wordsOfItem(db, kernel.namespace, lineId), from, body.employeeId)
             if (body.note) await s.post(USER, { requestId: `${body.requestId}:note`, to: [lineId], kind: 'message', text: body.note, workLineId: lineId })
             return { ok: true as const, item: itemSummary(s.line(lineId)!) }
         }),
@@ -175,8 +179,8 @@ export function registerLineRoutes(kernel: V2Kernel, rt: LinesRuntime, schedules
         return new Response(Bun.file(a.path), { headers: { 'content-type': a.mime, 'content-disposition': `inline; filename="${encodeURIComponent(a.name)}"` } })
     })
 
-    router.handle('itemList', async ({ query }) =>
-        refusing(async () => {
+    router.read('itemList', ({ query }) =>
+        refusingNow(() => {
             const status =
                 query.status === 'active' ? `AND l.status IN ('opening','running','blocked','delivered')` : query.status === 'done' ? `AND l.status IN ('closed','failed')` : ''
             const params: (string | number)[] = [kernel.namespace]
@@ -205,21 +209,27 @@ export function registerLineRoutes(kernel: V2Kernel, rt: LinesRuntime, schedules
                 .all(...params)
             const more = rows.length > query.limit
             const page = rows.slice(0, query.limit)
-            return { items: page.map(itemSummary), nextCursor: more ? String(page.at(-1)!.created_at) : null }
+            const at = rt.standings().load(page)
+            return { items: page.map((l) => itemSummary(l, at)), nextCursor: more ? String(page.at(-1)!.created_at) : null }
         }),
     )
 
     router.handle('modelList', async () => modelList(s))
 
-    router.handle('itemGet', async ({ params }) =>
-        refusing(async () => {
+    router.read('itemGet', ({ params }) =>
+        refusingNow(() => {
             const l = s.line(params.lineId!)
             if (!l) refuse('not_found', `Line ${params.lineId} not found.`)
+            const at = rt.standings().load([l]), { facts } = at, all = facts.tree(l), ids = JSON.stringify(all.map((x) => x.id))
             // The item's own subtree only (an item under a main line shares the main line's root).
-            const deliveries = s.store.subtree(l.id).flatMap((x) => s.store.deliveriesOf(x.id)).sort((x, y) => x.created_at - y.created_at)
+            const handed = new Map<string, DeliveryRow[]>(all.map((x) => [x.id, []]))
+            for (const d of db.query('SELECT * FROM deliveries WHERE line_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, rowid').all(ids) as DeliveryRow[]) handed.get(d.line_id)!.push(d)
+            const deliveries = [...handed.values()].flat().sort((x, y) => x.created_at - y.created_at)
+            const specs = new Map((db.query('SELECT * FROM line_specs WHERE line_id IN (SELECT value FROM json_each(?))').all(ids) as SpecRow[]).map((x) => [x.line_id, x]))
+            const node = (x: LineRow): LineNode => { const pauseReason = facts.pauseReason(x.id); return { line: lineView(x), spec: specView(specs.get(x.id)!), paused: pauseReason !== null, pauseReason, children: facts.children(x.id).map(node) } }
             const now = s.effectivePlacement(l.id), own = JSON.parse(s.store.spec(l.id)?.placement || '{}') as { model?: string; effort?: typeof now.effort; account?: string }
             const runs = { model: now.model ?? null, effort: now.effort ?? null, own: { model: own.model ?? null, effort: own.effort ?? null, ...(own.account ? { account: own.account } : {}) } }
-            return { item: itemSummary(l), runs, tree: tree(l), deliveries: deliveries.map(deliveryView), injectedMemories: [] }
+            return { item: itemSummary(l, at), runs, tree: node(all[0]!), deliveries: deliveries.map(deliveryView), injectedMemories: [] }
         }),
     )
 
@@ -247,6 +257,9 @@ export function registerLineRoutes(kernel: V2Kernel, rt: LinesRuntime, schedules
                 case 'stop':
                     await s.stopRounds(USER, base)
                     break
+                case 'release':
+                    await s.release(USER, base)
+                    break
                 case 'pause':
                     await s.update(USER, { ...base, action: 'pause', reason: String(b.reason ?? 'user'), force: Boolean(b.force), until: (b.until as number | undefined) ?? null })
                     break
@@ -264,6 +277,7 @@ export function registerLineRoutes(kernel: V2Kernel, rt: LinesRuntime, schedules
                     await s.update(USER, { ...base, action: 'close', force: Boolean(b.cascade) })
                     break
                 case 'reopen':
+                    schedules.settle()
                     await s.update(USER, { ...base, action: 'reopen' })
                     break
                 case 'settings':
@@ -291,24 +305,27 @@ export function registerLineRoutes(kernel: V2Kernel, rt: LinesRuntime, schedules
         }),
     )
 
-    router.handle('conversation', async ({ params, query }) =>
-        refusing(async () => {
+    router.read('conversation', ({ params, query }) =>
+        refusingNow(() => {
             const l = s.line(params.lineId!)
             if (!l) refuse('not_found', `Line ${params.lineId} not found.`)
             // What the user said and no session has yet: without it the words seem lost while the line is paused.
             // While it is only written down its first words are its title, so they are not said again. Once it is handed out the
             // page opens on them and says who gets them, also when it was opened as a note (then the system queued them).
             const loose = s.store.activeHoldsOn([l.id]).some((h) => h.reason === 'draft' || h.reason === 'migrated'), title = loose ? s.store.spec(l.id)?.title?.trim() : undefined
+            // That it changed hands shows at once too, not only when the new owner is up.
+            // An item 小哈 answered has no session: its question stands there settled (QUICK_ANSWERED), and is on its way again as asked:… once somebody goes on.
             const waiting = query.before ? [] : db
-                .query<{ id: string; text: string; created_at: number; kind: string }, [string, string]>(
+                .query<{ id: string; text: string; created_at: number; kind: string }, [string, string, string]>(
                     `SELECT q.id, q.text, q.created_at, q.kind FROM line_queue q JOIN line_commands c ON c.id = q.command_id
-                     WHERE q.work_line_id = ? AND q.status = 'pending' AND q.kind IN ('message','trigger') AND q.sender_line_id IS NULL AND (c.actor_id = 'user' OR c.request_id = ?) ORDER BY q.created_at, q.rowid`,
+                     WHERE q.work_line_id = ? AND (q.status = 'pending' OR q.error = ?) AND q.sender_line_id IS NULL AND ((q.kind = 'notice' AND q.text LIKE '${HANDED_MARK}%')
+                       OR (q.kind IN ('message','trigger') AND (c.actor_id = 'user' OR c.request_id = ? OR (c.request_id LIKE 'asked:%' AND q.kind = 'trigger')))) ORDER BY q.created_at, q.rowid`,
                 )
-                .all(l.id, !loose && l.upstream === 'user' ? `open:${l.id}` : '')
+                .all(l.id, QUICK_ANSWERED, !loose && l.upstream === 'user' ? `open:${l.id}` : '')
                 // The first message of a thing written down is most often its title once more.
-                .filter((q) => q.kind === 'message' || q.text.trim() !== title)
-                .map((q) => ({ id: q.id, lineId: l.id, sessionId: null, roundId: null, role: 'user' as const, from: null, text: q.text, attachments: [], createdAt: q.created_at, waiting: true, ...(q.kind === 'trigger' ? { job: true } : {}) }))
-            const busy = !!s.store.activeRoundForDest(l.id), stopped = !busy && s.stoppedLast(l.id)
+                .filter((q) => q.kind !== 'trigger' || q.text.trim() !== title)
+                .map((q) => ({ id: q.id, lineId: l.id, sessionId: null, roundId: null, role: q.kind === 'notice' ? 'system' as const : 'user' as const, from: null, text: q.text, attachments: [], createdAt: q.created_at, waiting: true, ...(q.kind === 'trigger' ? { job: true } : {}) }))
+            const busy = !!s.store.activeRoundForDest(l.id), stopped = !busy && s.stoppedLast(l.id), stopping = (busy && s.stopping(l.id)) || undefined
             const hasMessages = db.query<{ n: number }, []>(`SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'messages'`).get()!.n > 0
             if (!hasMessages) return { items: waiting, hasMore: false, busy, stopped }
             const sessions = db.query<{ session_id: string }, [string]>('SELECT session_id FROM line_bindings WHERE line_id = ? ORDER BY version').all(l.id).map((r) => r.session_id)
@@ -318,13 +335,15 @@ export function registerLineRoutes(kernel: V2Kernel, rt: LinesRuntime, schedules
             const [at = Number.MAX_SAFE_INTEGER, row = 0] = query.before ? query.before.split(':').map(Number) : []
             const rows = db
                 .query<{ id: string; session_id: string; content: string; created_at: number; n: number }, (string | number)[]>(
-                    `SELECT id, session_id, content, created_at, rowid AS n FROM messages WHERE session_id IN (${marks}) AND (created_at < ? OR (created_at = ? AND rowid < ?)) ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+// The index tells which rows; only those are read. A row can hold a screenshot.
+                    `SELECT m.id, m.session_id, m.content, m.created_at, m.rowid AS n FROM (SELECT rowid AS n FROM messages WHERE session_id IN (${marks}) AND (created_at < ? OR (created_at = ? AND rowid < ?)) ORDER BY created_at DESC, rowid DESC LIMIT ?) p
+                     JOIN messages m ON m.rowid = p.n ORDER BY m.created_at DESC, m.rowid DESC`,
                 )
                 .all(...sessions, at, at, row, query.limit + 1)
             const page = rows.slice(0, query.limit), oldest = page.at(-1), hasMore = rows.length > query.limit
             const items = markColleague(page.reverse().map((m) => toConversation(l.id, m, (roundId) => roundSource(db, roundId))))
                 .map((m) => (m.role === 'line' && m.from ? { ...m, fromEmployeeId: s.store.spec(m.from)?.employee_id ?? null } : m))
-            return { items: [...items.filter((i) => i.text), ...waiting], hasMore, before: hasMore && oldest ? `${oldest.created_at}:${oldest.n}` : null, busy, stopped, work: workOf(db, l.id, (oldest?.created_at ?? 0) - 5000, at) }
+            return { items: [...items.filter((i) => i.text), ...waiting], hasMore, before: hasMore && oldest ? `${oldest.created_at}:${oldest.n}` : null, busy, stopped, work: workOf(db, l.id, (oldest?.created_at ?? 0) - 5000, at), ...(stopping ? { stopping } : {}) }
         }),
     )
 
@@ -345,6 +364,8 @@ export function registerLineRoutes(kernel: V2Kernel, rt: LinesRuntime, schedules
             prompt: r.prompt,
             nextRunAt: r.next_run_at,
             held: schedules.held(r.employee_id),
+            reports: r.reports === 1,
+            reportsBy: r.reports_by,
             lastRun: last ? { id: last.id, status: last.status, at: last.updated_at, lineId: last.line_id, note: last.note } : null,
         }
     }
@@ -373,6 +394,8 @@ export function registerLineRoutes(kernel: V2Kernel, rt: LinesRuntime, schedules
                 enabled: body.enabled,
                 ownerLineId: main,
                 targetLineId: body.mode === 'main' ? main : null,
+                reports: body.reports ?? true,
+                reportsBy: body.reports === undefined ? null : 'user',
             })
             return { ok: true as const, item: scheduleView(created) }
         }),

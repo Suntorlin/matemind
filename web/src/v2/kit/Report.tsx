@@ -5,7 +5,7 @@ import { Pick } from './Controls'
 import { Markdown } from './Markdown'
 import { Notable, WholeNotes } from './parts/notes'
 import { PageFrame, ReportFrom } from './parts/read'
-import { parseReport, shownParts, unmark, type Part } from './reportParts'
+import { parseReport, pictureFor, shownParts, unmark, type Part } from './reportParts'
 export { parseReport, refsFor, sameQuestion, type Parsed } from './reportParts'
 
 const lines = (t: string) => t.split('\n').map((l) => l.trim()).filter(Boolean)
@@ -86,6 +86,9 @@ export function ReportView(props: { report: Report; beside?: string[]; notes?: s
         </ReportFrom.Provider>
     )
 }
+
+/** This question of the report is about a picture in it. A report that is a web page of its own cannot be asked. */
+export const hasPicture = (r: Report, a: { question: string; options: { label: string }[] }) => !r.page && !r.html && pictureFor(parseReport(r.markdown ?? r.body), a)
 
 /** From this many sections on a report has a 目录, as on the share page. */
 const CONTENTS_FROM = 3

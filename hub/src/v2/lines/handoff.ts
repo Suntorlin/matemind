@@ -9,7 +9,29 @@
  * Reads line tables, and read-only the v1 messages table and the inbox (same as the conversation route).
  */
 import { wordsOf } from './agentMessage'
+import { decisionsOf } from './conclusion'
+import { saidSince } from './decided'
+import { assignedTo } from '../plan/assigned'
+import type { PlanEmployee } from '../plan/route'
 import type { Database } from 'bun:sqlite'
+
+/** The head of the words a new owner gets first (scheduler.tellNewOwnerInTx). */
+export const HANDED_MARK = '[Matemind 换人]'
+/** When this item last moved from one employee to another after it was begun; with `from`: when that one last gave it away. Null: never. */
+export const handedAt = (db: Database, lineId: string, from = '') =>
+    db.query<{ at: number | null }, [string, string]>(`SELECT MAX(created_at) AS at FROM line_queue WHERE destination_line_id = ? AND kind = 'notice' AND text LIKE ? || '%'`).get(lineId, `${HANDED_MARK} employee/${from ? `${from} -> ` : ''}`)!.at
+/** After the last move the user named this employee, on a card or in plain words in the dialogue (plan/assigned.ts): then it may move once more. */
+export function userNamed(db: Database, lineId: string, employeeId: string): boolean {
+    const at = handedAt(db, lineId) ?? 0, people = db.query<{ id: string; name: string; position: PlanEmployee['position'] | null }, [string]>("SELECT e.id, e.name, r.position FROM employees e LEFT JOIN employee_roles r ON r.employee_id = e.id WHERE e.status = 'active' OR e.id = ?").all(employeeId)
+    const name = people.find((e) => e.id === employeeId)?.name
+    if (name && decisionsOf(db, lineId, 10).some((d) => d.at > at && d.choice.includes(name))) return true
+    const staff = people.map((e): PlanEmployee => ({ id: e.id, name: e.name, position: e.position ?? 'staff', role: null, domains: [], recent: [] }))
+    // The newest message that says whose it is counts: 「给 A 做」, then 「算了，不用换」.
+    for (const text of saidSince(db, lineId, at)) { const to = assignedTo(text, staff); if (to) return to === employeeId }
+    return false
+}
+/** The new owner was not there, so it gets more than a session that only starts anew. */
+export const HANDED_LIMITS = { maxTurns: 40, maxChars: 12_000, look: 500 }
 
 export const HANDOFF_MAX_TURNS = 10
 export const HANDOFF_MAX_CHARS = 4000
@@ -27,7 +49,8 @@ interface MessageRow {
 
 function messageText(content: string): { role: string; text: string } | null {
     try {
-        const c = JSON.parse(content) as { role?: string; content?: unknown }
+        const c = JSON.parse(content) as { role?: string; content?: unknown; meta?: { source?: string } }
+        if (c.meta?.source === 'status-pack') return null // what the session before was given at its start, not said by anybody
         const text = wordsOf(c.content as never).text.trim()
         if (!text || (c.role !== 'user' && c.role !== 'agent')) return null
         return { role: c.role === 'user' ? '收到' : '回复', text }
@@ -41,7 +64,7 @@ function tableExists(db: Database, name: string): boolean {
 }
 
 /** Null when the line never had a session before (its first spawn needs no handoff). */
-export function buildHandoff(db: Database, lineId: string, opts: { maxTurns?: number; maxChars?: number } = {}): Handoff | null {
+export function buildHandoff(db: Database, lineId: string, opts: { maxTurns?: number; maxChars?: number; /** Rows to look through: most hold tool calls and no words. */ look?: number } = {}): Handoff | null {
     const maxTurns = opts.maxTurns ?? HANDOFF_MAX_TURNS
     const maxChars = opts.maxChars ?? HANDOFF_MAX_CHARS
     const prev = db
@@ -63,7 +86,7 @@ export function buildHandoff(db: Database, lineId: string, opts: { maxTurns?: nu
     let truncated = false
     if (tableExists(db, 'messages')) {
         // One conversation may run through several sessions (it was asleep in between): look at the last few of them.
-        const rows = db.query<MessageRow, [string, number]>('SELECT content FROM messages WHERE session_id IN (SELECT session_id FROM line_bindings WHERE line_id = ? ORDER BY version DESC LIMIT 5) ORDER BY created_at DESC LIMIT ?').all(lineId, maxTurns * 4)
+        const rows = db.query<MessageRow, [string, number]>('SELECT content FROM messages WHERE session_id IN (SELECT session_id FROM line_bindings WHERE line_id = ? ORDER BY version DESC LIMIT 5) ORDER BY created_at DESC LIMIT ?').all(lineId, opts.look ?? maxTurns * 4)
         const picked: string[] = []
         let used = 0
         for (const r of rows) {
@@ -102,6 +125,8 @@ export function buildHandoff(db: Database, lineId: string, opts: { maxTurns?: nu
         const decisions = db
             .query<{ id: string; title: string }, [string]>(`SELECT id, title FROM inbox_items WHERE line_id = ? AND status IN ('open','seen') AND kind = 'decision' ORDER BY created_at`)
             .all(lineId)
+        const decided = decisionsOf(db, lineId, 10)
+        if (decided.length) parts.push(`## 用户定过的\n${[...decided].reverse().map((d) => `- ${d.question.slice(0, 200)} → ${d.choice.slice(0, 200)}`).join('\n')}`)
         if (decisions.length) parts.push(`## 等用户拍板的决定\n${decisions.map((d) => `- ${d.id}：${d.title.slice(0, 200)}`).join('\n')}`)
     }
 

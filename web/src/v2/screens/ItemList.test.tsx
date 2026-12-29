@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { createMockSource } from '../api/mock'
 import type { Item } from '../api/model'
 import { calm } from '../testing/calm'
 import { renderAt } from '../testing/renderPage'
@@ -31,6 +32,33 @@ describe('事项 in a wide window: three columns', () => {
         expect(screen.queryByRole('button', { name: '返回' })).toBeNull()
     })
 
+    it('概览: a question that went from the card by itself says why, and 找回 asks it again', async () => {
+        const markAsks = vi.fn(async () => ({ gone: [], decided: [] }))
+        renderAt('/items/i-x', { markAsks, notAsked: async () => [{ id: 'h', askId: 'inbox:9', question: '几点提醒？', why: '因为你选了「不收」，这题不用答了', when: '11:44' }, { id: 'k', question: '用哪个时区？', why: '你定过，北京时间', when: '10:02' }] })
+        fireEvent.click(await screen.findByRole('button', { name: '几点提醒？：找回' }))
+        await waitFor(() => expect(markAsks).toHaveBeenCalledWith(['inbox:9'], { op: 'open' }))
+        expect(screen.queryByRole('button', { name: '用哪个时区？：找回' })).toBeNull()
+    })
+    it('a question that did not come to the user stands in the 概览 of its item, with the words it stands on', async () => {
+        const notAsked = vi.fn(async (_: string) => [{ id: 'h', question: '现在上线吗？', why: '你在对话里说过「那你上线吧」，他交付说已经做完', when: '11:44' }])
+        renderAt('/items/i-x', { notAsked })
+        const list = await screen.findByRole('list', { name: '没来问你的' })
+        expect(within(list).getByText('现在上线吗？')).toBeTruthy()
+        expect(within(list).getByText(/那你上线吧/)).toBeTruthy()
+        expect(notAsked.mock.calls[0]).toEqual(['i-x'])
+    })
+    it('危险命令 that an item ran stand in its 概览, as a record; the dialogue of an employee has none', async () => {
+        const dangers = vi.fn(async (_?: string) => [{ id: 'd', what: '推送代码（git push）', employeeId: 'qh', item: 'i-x', when: '21:03' }])
+        renderAt('/items/i-x', { dangers })
+        expect(within(await screen.findByRole('list', { name: '跑过的危险命令' })).getByText('推送代码（git push）')).toBeTruthy()
+        expect(dangers.mock.calls[0]).toEqual(['i-x'])
+        cleanup(); dangers.mockClear()
+        const base = createMockSource({ latency: 0 }), all = await base.items()
+        renderAt('/items/i-x', { dangers, items: async () => ({ ...all, items: all.items.filter((i) => i.id !== 'i-x') }) })
+        await screen.findByRole('heading', { name: '概览' })
+        expect(dangers).not.toHaveBeenCalled()
+    })
+
     it('a right click on a row: 置顶 moves it to the top; 归档 and 放回列表 are gone', async () => {
         renderAt('/items/i-x')
         const nav = await list(), row = () => nav.querySelector('a[href="/items/i-x"]')!
@@ -47,7 +75,7 @@ describe('事项 in a wide window: three columns', () => {
     describe('关闭 and 重启 are one pair', () => {
         beforeEach(() => { localStorage.removeItem('matemind:closeAsked') })
         afterEach(() => { localStorage.removeItem('matemind:closeAsked') })
-        const base: Item = { id: 'in', title: '交了的', status: '交了，等你看', employeeId: 'mk', state: 'wait', side: 'you', handedIn: true, reopens: true, createdAt: 3, updatedAt: 1 }
+        const base: Item = { id: 'in', title: '交了的', status: '交了，等你看', employeeId: 'mk', state: 'wait', side: 'given', handedIn: true, reopens: true, createdAt: 3, updatedAt: 1 }
         const open = async (items: Item[]) => {
             const did: string[] = [], log = (what: string) => vi.fn(async (id: string) => { did.push(`${what} ${id}`) })
             renderAt(`/items/${items[0]!.id}`, { items: async () => ({ summary: '', items, doneCount: 0 }), closeItem: log('close'), reopenItem: log('reopen'), pauseItem: vi.fn(async (id: string, on: boolean) => { did.push(`${on ? 'pause' : 'go'} ${id}`) }) })
@@ -244,7 +272,7 @@ describe('事项 in a wide window: three columns', () => {
     it('a narrow window has the list page and the item page, as before', async () => {
         vi.restoreAllMocks(); wide(false)
         const { router } = renderAt('/items')
-        await screen.findByRole('region', { name: '要你的' })
+        await screen.findByRole('region', { name: '要你定的' })
         expect(router.state.location.pathname).toBe('/items')
         expect(document.querySelector('.m-three')).toBeNull()
     })

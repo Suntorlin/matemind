@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import type { ModelMode, PermissionMode } from '@matemind/protocol/types'
 import type { Store, StoredSession } from '../../../store'
+import { unlessLocked } from '../../../store/locked'
 import type { SyncEvent } from '../../../sync/syncEngine'
 import { extractTodoWriteTodosFromMessageContent } from '../../../sync/todos'
 import { extractTeamStateFromMessageContent, applyTeamStateDelta } from '../../../sync/teams'
@@ -119,55 +120,53 @@ export function registerSessionHandlers(socket: CliSocketWithData, deps: Session
         }
         const session = sessionAccess.value
 
-        const msg = store.messages.addMessage(sid, content, localId)
+        // The CLI does not wait for an answer, so a message that cannot be written now is kept until it can.
+        store.writes.run(() => store.messages.addMessage(sid, content, localId), (msg) => {
+            const told = (updated: boolean) => { if (updated) onWebappEvent?.({ type: 'session-updated', sessionId: sid, data: { sid } }) }
 
-        const todos = extractTodoWriteTodosFromMessageContent(content)
-        if (todos) {
-            const updated = store.sessions.setSessionTodos(sid, todos, msg.createdAt, session.namespace)
-            if (updated) {
-                onWebappEvent?.({ type: 'session-updated', sessionId: sid, data: { sid } })
+            const todos = extractTodoWriteTodosFromMessageContent(content)
+            if (todos) {
+                store.writes.run(() => store.sessions.setSessionTodos(sid, todos, msg.createdAt, session.namespace), told)
             }
-        }
 
-        const teamDelta = extractTeamStateFromMessageContent(content)
-        if (teamDelta) {
-            const existingSession = store.sessions.getSession(sid)
-            const existingTeamState = existingSession?.teamState as import('@matemind/protocol/types').TeamState | null | undefined
-            const newTeamState = applyTeamStateDelta(existingTeamState ?? null, teamDelta)
-            const updated = store.sessions.setSessionTeamState(sid, newTeamState, msg.createdAt, session.namespace)
-            if (updated) {
-                onWebappEvent?.({ type: 'session-updated', sessionId: sid, data: { sid } })
+            const teamDelta = extractTeamStateFromMessageContent(content)
+            if (teamDelta) {
+                store.writes.run(() => {
+                    const existingTeamState = store.sessions.getSession(sid)?.teamState as import('@matemind/protocol/types').TeamState | null | undefined
+                    return store.sessions.setSessionTeamState(sid, applyTeamStateDelta(existingTeamState ?? null, teamDelta), msg.createdAt, session.namespace)
+                }, told)
             }
-        }
 
-        const update = {
-            id: randomUUID(),
-            seq: msg.seq,
-            createdAt: Date.now(),
-            body: {
-                t: 'new-message' as const,
-                sid,
+            const update = {
+                id: randomUUID(),
+                seq: msg.seq,
+                createdAt: Date.now(),
+                body: {
+                    t: 'new-message' as const,
+                    sid,
+                    message: {
+                        id: msg.id,
+                        seq: msg.seq,
+                        createdAt: msg.createdAt,
+                        localId: msg.localId,
+                        content: msg.content
+                    }
+                }
+            }
+            socket.to(`session:${sid}`).emit('update', update)
+
+            // It writes too: the group of the session, facts for the monitor.
+            store.writes.run(() => onWebappEvent?.({
+                type: 'message-received',
+                sessionId: sid,
                 message: {
                     id: msg.id,
                     seq: msg.seq,
-                    createdAt: msg.createdAt,
                     localId: msg.localId,
-                    content: msg.content
+                    content: msg.content,
+                    createdAt: msg.createdAt
                 }
-            }
-        }
-        socket.to(`session:${sid}`).emit('update', update)
-
-        onWebappEvent?.({
-            type: 'message-received',
-            sessionId: sid,
-            message: {
-                id: msg.id,
-                seq: msg.seq,
-                localId: msg.localId,
-                content: msg.content,
-                createdAt: msg.createdAt
-            }
+            }))
         })
     })
 
@@ -217,7 +216,8 @@ export function registerSessionHandlers(socket: CliSocketWithData, deps: Session
         }
     }
 
-    socket.on('update-metadata', handleUpdateMetadata)
+    // After an error the CLI sends it again.
+    socket.on('update-metadata', (data: Parameters<typeof handleUpdateMetadata>[0], cb: Parameters<typeof handleUpdateMetadata>[1]) => unlessLocked('update-metadata', () => handleUpdateMetadata(data, cb), () => cb({ result: 'error' })))
 
     const handleUpdateState: UpdateStateHandler = (data, cb) => {
         const parsed = updateStateSchema.safeParse(data)
@@ -264,7 +264,8 @@ export function registerSessionHandlers(socket: CliSocketWithData, deps: Session
         }
     }
 
-    socket.on('update-state', handleUpdateState)
+    // After an error the CLI sends it again.
+    socket.on('update-state', (data: Parameters<typeof handleUpdateState>[0], cb: Parameters<typeof handleUpdateState>[1]) => unlessLocked('update-state', () => handleUpdateState(data, cb), () => cb({ result: 'error' })))
 
     socket.on('update-team-state', (data: unknown) => {
         const parsed = updateTeamStateSchema.safeParse(data)
@@ -279,16 +280,12 @@ export function registerSessionHandlers(socket: CliSocketWithData, deps: Session
             return
         }
 
-        const updated = store.sessions.setSessionTeamState(
-            sid,
-            teamState,
-            Date.now(),
-            sessionAccess.value.namespace
-        )
-
-        if (updated) {
-            onWebappEvent?.({ type: 'session-updated', sessionId: sid, data: { sid } })
-        }
+        const { namespace } = sessionAccess.value, now = Date.now()
+        store.writes.run(() => store.sessions.setSessionTeamState(sid, teamState, now, namespace), (updated) => {
+            if (updated) {
+                onWebappEvent?.({ type: 'session-updated', sessionId: sid, data: { sid } })
+            }
+        })
     })
 
     socket.on('session-alive', (data: SessionAlivePayload) => {
@@ -300,7 +297,8 @@ export function registerSessionHandlers(socket: CliSocketWithData, deps: Session
             emitAccessError('session', data.sid, sessionAccess.reason)
             return
         }
-        onSessionAlive?.(data)
+        // The next sign of life comes in seconds.
+        unlessLocked('session-alive', () => onSessionAlive?.(data))
     })
 
     socket.on('session-end', (data: SessionEndPayload) => {
@@ -312,6 +310,6 @@ export function registerSessionHandlers(socket: CliSocketWithData, deps: Session
             emitAccessError('session', data.sid, sessionAccess.reason)
             return
         }
-        onSessionEnd?.(data)
+        store.writes.run(() => onSessionEnd?.(data))
     })
 }

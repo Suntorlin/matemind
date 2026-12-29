@@ -7,6 +7,7 @@ import { instantToLocalTime, isValidTimezone, nextTiming, parseTiming } from '@m
 import type { Actor } from '@matemind/protocol/v2'
 import type { V2Kernel } from '../kernel/ports'
 import { newId } from '../kernel/ids'
+import { doneAt } from '../monitor/runs'
 import { refuse } from './errors'
 import type { LinesRuntime } from './runtime'
 
@@ -28,6 +29,10 @@ export interface ScheduleRow {
     max_minutes: number | null
     next_run_at: number | null
     legacy_ref: string | null
+    /** 1: its results go to the inbox of the user (runReports.ts). */
+    reports: number
+    /** Who chose that; null = nobody yet. */
+    reports_by: 'user' | 'employee' | null
     created_at: number
     updated_at: number
 }
@@ -55,6 +60,8 @@ export interface RunView {
     reportId: string | null
     note: string | null
     summary: string | null
+    /** Done, but after its time was over: the card of the monitor counts it as a bad one. */
+    late: boolean
 }
 
 export interface SchedulePatch {
@@ -67,12 +74,19 @@ export interface SchedulePatch {
     employeeId?: string | null
     /** Mode 'main' only: a line of the employee other than its main line. */
     targetLineId?: string
+    /** null: back to nobody chose it. */
+    reports?: boolean | null
+    /** Who asks; absent = the user. What the user chose for reports, an employee does not change. */
+    by?: 'user' | 'employee'
     /** What the fields were when the edit began: two pages that change the same one do not write over each other. */
     was?: { name?: string; prompt?: string; cron?: string; timezone?: string; employeeId?: string | null }
 }
 
 const NOBODY = '还没指定谁来做，先选一位员工'
 const MOVED = { name: '名字', prompt: '内容', cron: '时间', timezone: '时间', employeeId: '做的人' }
+
+/** As the rule watch.run_watchdog has it. */
+const DEFAULT_MAX_MINUTES = 120
 
 /** A claimed run older than this was interrupted (hub crash) and is fired again. */
 const RECLAIM_MS = 60_000
@@ -107,6 +121,9 @@ const isOnce = (cron: string) => cron.startsWith('@once')
  */
 const deletedNs = (namespace: string) => `${namespace}#deleted`
 
+/** The pages with this schedule read it again (events/stream.ts). */
+export const tellSchedule = (kernel: V2Kernel, scheduleId: string): void => void kernel.events.append({ type: 'schedule_changed', lineId: null, data: { scheduleId }, actor: 'system:schedule' })
+
 export class ScheduleRunner {
     constructor(
         private readonly kernel: V2Kernel,
@@ -115,6 +132,11 @@ export class ScheduleRunner {
 
     private get db() {
         return this.kernel.db
+    }
+
+    /** One write about this schedule or a run of it, and its event, together. Nothing changed: nothing is said. */
+    private write(id: string, sql: string, ...params: (string | number | null)[]): void {
+        this.db.transaction(() => { if (this.db.query(sql).run(...params).changes) tellSchedule(this.kernel, id) })()
     }
 
     get(id: string): ScheduleRow | null {
@@ -150,10 +172,12 @@ export class ScheduleRunner {
 
     runView(r: RunRow): RunView {
         const line = r.line_id ? this.rt.scheduler.line(r.line_id) : null
-        const given = line ? this.rt.scheduler.store.deliveriesOf(line.id) : []
+        // The user opened it again: how the run went stands, what came of it since is their item.
+        const theirs = !!line && line.upstream === 'user' && ['done', 'failed', 'skipped'].includes(r.status)
+        const given = (line ? this.rt.scheduler.store.deliveriesOf(line.id) : []).filter((d) => !theirs || d.created_at < this.openedAgainAt(r))
         const last = given.at(-1) ?? null
         const words = last?.text.split('\n').find((l) => l.trim())?.trim().slice(0, 200) ?? null
-        const over = !!line && ['delivered', 'closed', 'failed'].includes(line.status)
+        const over = !!line && !theirs && ['delivered', 'closed', 'failed'].includes(line.status)
         let status: RunView['status'] = r.status === 'done' || r.status === 'failed' || r.status === 'skipped' ? r.status : 'running'
         let note = r.note
         if (status === 'running' && over) {
@@ -173,7 +197,12 @@ export class ScheduleRunner {
             reportId: given.filter((d) => d.report_id).at(-1)?.report_id ?? null,
             note,
             summary: status === 'done' ? words : null,
+            late: status === 'done' && doneAt(this.db, r) - r.created_at >= (this.any(r.schedule_id)?.max_minutes ?? DEFAULT_MAX_MINUTES) * 60_000,
         }
+    }
+
+    private openedAgainAt(r: RunRow): number {
+        return (this.db.query("SELECT MIN(at) AS at FROM line_events WHERE line_id = ? AND type = 'line_status' AND json_extract(data, '$.transition') = 'reopen'").get(r.line_id!) as { at: number | null }).at ?? r.updated_at + 1
     }
 
     /** Change any part of a schedule. The next run is planned again only when its time or its switch changed. */
@@ -195,9 +224,10 @@ export class ScheduleRunner {
         const who = this.assignee(cur, p)
         // Nobody to do it: it would run under whoever stands in. Both ways in are shut: switched on, and its employee taken off.
         if (enabled && !who.employee && (turnedOn || cur.employee_id)) refuse('invalid_input', `Schedule ${id} has no employee, so it cannot be on.`, NOBODY)
-        this.db
-            .query('UPDATE schedules SET name = ?, enabled = ?, cron = ?, timezone = ?, prompt = ?, employee_id = ?, owner_line_id = ?, target_line_id = ?, next_run_at = ?, updated_at = ? WHERE id = ?')
-            .run(p.name ?? cur.name, enabled ? 1 : 0, cron, timezone, p.prompt ?? cur.prompt, who.employee, who.owner, who.target, next, now, id)
+        const by = p.by ?? 'user', reports = p.reports === undefined ? cur.reports : p.reports ? 1 : 0
+        if (by === 'employee' && cur.reports_by === 'user' && reports !== cur.reports) refuse('forbidden', `The user chose whether schedule ${id} reports.`, 'Leave report out. Only the user changes it, on the web page.')
+        this.write(id, 'UPDATE schedules SET reports = ?, reports_by = ?, name = ?, enabled = ?, cron = ?, timezone = ?, prompt = ?, employee_id = ?, owner_line_id = ?, target_line_id = ?, next_run_at = ?, updated_at = ? WHERE id = ?',
+            reports, p.reports === undefined || (by === 'employee' && cur.reports_by === 'user') ? cur.reports_by : p.reports === null ? null : by, p.name ?? cur.name, enabled ? 1 : 0, cron, timezone, p.prompt ?? cur.prompt, who.employee, who.owner, who.target, next, now, id)
         return this.get(id)!
     }
 
@@ -234,7 +264,7 @@ export class ScheduleRunner {
     /** Out of every list, and it fires no more. The row, its runs and what they made stay. A second call changes nothing. */
     remove(id: string): void {
         if (!this.any(id)) refuse('not_found', `Schedule ${id} not found.`)
-        this.db.query('UPDATE schedules SET namespace = ?, updated_at = ? WHERE id = ? AND namespace = ?').run(deletedNs(this.kernel.namespace), this.kernel.clock.now(), id, this.kernel.namespace)
+        this.write(id, 'UPDATE schedules SET namespace = ?, updated_at = ? WHERE id = ? AND namespace = ?', deletedNs(this.kernel.namespace), this.kernel.clock.now(), id, this.kernel.namespace)
     }
 
     /** Takes a delete back. Times that went by meanwhile are not made up for; a one-time one that is over comes back switched off. */
@@ -243,7 +273,7 @@ export class ScheduleRunner {
         if (!cur) refuse('not_found', `Schedule ${id} not found.`)
         if (cur.namespace === this.kernel.namespace) return cur
         const now = this.kernel.clock.now(), next = cur.enabled === 1 && cur.employee_id ? nextRun(cur.cron, cur.timezone, now) : null
-        this.db.query('UPDATE schedules SET namespace = ?, enabled = ?, next_run_at = ?, updated_at = ? WHERE id = ?').run(this.kernel.namespace, next === null ? 0 : 1, next, now, id)
+        this.write(id, 'UPDATE schedules SET namespace = ?, enabled = ?, next_run_at = ?, updated_at = ? WHERE id = ?', this.kernel.namespace, next === null ? 0 : 1, next, now, id)
         return this.get(id)!
     }
 
@@ -259,6 +289,8 @@ export class ScheduleRunner {
         enabled: boolean
         ownerLineId: string | null
         targetLineId: string | null
+        reports: boolean
+        reportsBy: ScheduleRow['reports_by']
     }): ScheduleRow {
         const id = `sch_${hashToInt(`${this.kernel.namespace}:${i.requestId}`).toString(36).replace('-', 'n')}`
         const existing = this.any(id)
@@ -268,12 +300,11 @@ export class ScheduleRunner {
         const cron = checkedTiming(i.cron, i.timezone, now), next = nextRun(cron, i.timezone, now)
         if (isOnce(cron) && next === null) refuse('invalid_input', `The time is over: ${cron}.`, '这个时间已经过了，换一个时间')
         const enabled = i.enabled && next !== null
-        this.db
-            .query(
-                `INSERT INTO schedules (id, namespace, name, cron, timezone, enabled, mode, owner_line_id, target_line_id, employee_id, prompt, placement, next_run_at, created_at, updated_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?)`,
-            )
-            .run(id, this.kernel.namespace, i.name, cron, i.timezone, enabled ? 1 : 0, i.mode, i.ownerLineId, i.targetLineId, i.employeeId, i.prompt, enabled ? next : null, now, now)
+        this.write(
+            id,
+            `INSERT INTO schedules (id, namespace, name, cron, timezone, enabled, mode, owner_line_id, target_line_id, employee_id, prompt, reports, reports_by, placement, next_run_at, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?)`,
+            id, this.kernel.namespace, i.name, cron, i.timezone, enabled ? 1 : 0, i.mode, i.ownerLineId, i.targetLineId, i.employeeId, i.prompt, i.reports ? 1 : 0, i.reportsBy, enabled ? next : null, now, now)
         return this.get(id)!
     }
 
@@ -290,6 +321,7 @@ export class ScheduleRunner {
                 const next = nextRun(s.cron, s.timezone, Math.max(now, slotAt))
                 this.db.query('UPDATE schedules SET next_run_at = ?, enabled = ?, updated_at = ? WHERE id = ?').run(next, next === null ? 0 : 1, now, s.id)
             }
+            if (res.changes || advance) tellSchedule(this.kernel, s.id)
             return res.changes === 1 ? id : null
         }).immediate()
     }
@@ -311,13 +343,13 @@ export class ScheduleRunner {
                 employeeId: s.employee_id,
             })
             if (res.skipped) {
-                this.db.query(`UPDATE schedule_runs SET status = 'skipped', note = ?, updated_at = ? WHERE id = ?`).run(res.reason, now(), runId)
+                this.write(s.id, `UPDATE schedule_runs SET status = 'skipped', note = ?, updated_at = ? WHERE id = ?`, res.reason, now(), runId)
                 return { status: 'skipped', lineId: null }
             }
-            this.db.query(`UPDATE schedule_runs SET status = 'started', line_id = ?, updated_at = ? WHERE id = ?`).run(res.lineId, now(), runId)
+            this.write(s.id, `UPDATE schedule_runs SET status = 'started', line_id = ?, updated_at = ? WHERE id = ?`, res.lineId, now(), runId)
             return { status: 'started', lineId: res.lineId }
         } catch (error) {
-            this.db.query(`UPDATE schedule_runs SET status = 'failed', note = ?, updated_at = ? WHERE id = ?`).run(String(error).slice(0, 500), now(), runId)
+            this.write(s.id, `UPDATE schedule_runs SET status = 'failed', note = ?, updated_at = ? WHERE id = ?`, String(error).slice(0, 500), now(), runId)
             return { status: 'failed', lineId: null }
         }
     }
@@ -341,12 +373,26 @@ export class ScheduleRunner {
     private passOver(now: number): void {
         for (const s of this.db.query<ScheduleRow, [string, number]>('SELECT * FROM schedules WHERE namespace = ? AND enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?').all(this.kernel.namespace, now)) {
             const next = nextRun(s.cron, s.timezone, now)
-            this.db.query('UPDATE schedules SET next_run_at = ?, enabled = ?, updated_at = ? WHERE id = ?').run(next, next === null ? 0 : 1, now, s.id)
+            this.write(s.id, 'UPDATE schedules SET next_run_at = ?, enabled = ?, updated_at = ? WHERE id = ?', next, next === null ? 0 : 1, now, s.id)
+        }
+    }
+
+    /**
+     * Writes down that a started run is over, as runView reads it from its line. Nobody did:
+     * each run stayed 'started', so a finished one was called late, was asked every hour why it stood still and answered again, and its
+     * line and session were never put away. updated_at = when it ended, so the rules count from there. Also right before the user opens a
+     * thing again (routes.ts): one that ended since the last tick would count as running once more.
+     */
+    settle(): void {
+        for (const r of this.db.query<RunRow, []>(`SELECT r.* FROM schedule_runs r JOIN work_lines w ON w.id = r.line_id WHERE r.status = 'started' AND w.status IN ('delivered','closed','failed')`).all()) {
+            const seen = this.runView(r)
+            if (seen.status !== 'running') this.write(r.schedule_id, `UPDATE schedule_runs SET status = ?, note = ?, updated_at = ? WHERE id = ? AND status = 'started'`, seen.status, seen.note, seen.endedAt ?? this.kernel.clock.now(), r.id)
         }
     }
 
     /** One tick: fire due enabled schedules, then re-fire runs a crash left in 'claimed'. */
     async tick(now = this.kernel.clock.now()): Promise<number> {
+        this.settle()
         // Safety gate (MATEMIND_SCHEDULES_PAUSED, kernel.flags): nothing fires on a trial instance.
         if (this.kernel.flags.schedulesPaused) { this.passOver(now); return 0 }
         let fired = 0
@@ -368,7 +414,7 @@ export class ScheduleRunner {
         for (const r of stale) {
             const s = this.get(r.schedule_id)
             if (s) await this.fire(s, r.id, r.slot_at)
-            else this.db.query(`UPDATE schedule_runs SET status = 'skipped', note = 'deleted', updated_at = ? WHERE id = ?`).run(now, r.id)
+            else this.write(r.schedule_id, `UPDATE schedule_runs SET status = 'skipped', note = 'deleted', updated_at = ? WHERE id = ?`, now, r.id)
         }
         return fired
     }

@@ -43,8 +43,8 @@ describe('memory_search of an agent', () => {
     })
     test('a session without a line sees what is shared and its employee\'s own', async () => {
         const w = await world()
-        w.add('发票每月 5 日寄出', { employee: 'ben' }); w.add('发票抬头写全称', {}); w.add('发票放在 Anna 那里', { employee: 'anna' })
-        expect((await w.search('发票', 's-ben')).map((h) => h.text).sort()).toEqual(['发票抬头写全称', '发票每月 5 日寄出'].sort())
+        w.add('发票每月 5 日开好', { employee: 'ben' }); w.add('发票抬头写全称', {}); w.add('发票放在 Anna 那里', { employee: 'anna' })
+        expect((await w.search('发票', 's-ben')).map((h) => h.text).sort()).toEqual(['发票抬头写全称', '发票每月 5 日开好'].sort())
     })
     test('a line that names its domain keeps to it', async () => {
         const w = await world()
@@ -59,6 +59,17 @@ describe('memory_search of an agent', () => {
         expect(await at('all')).toEqual(['密码本不外借', '密码本每季度换一次'].sort())
         expect(await at('@user:default,@employee:ben')).toEqual(['密码本不外借', '密码本每季度换一次'].sort())
         expect(await at('@domain:shop')).toEqual(['密码本每季度换一次'])
+    })
+    test('what the user decided stands under the memories, in the fields that the CLI prints', async () => {
+        const w = await world(); w.add('橱窗海报字数不超过六个', {})
+        const put = (id: string, employee: string | null, question: string, hour = 3) => w.db.query("INSERT INTO decision_records (id, namespace, question, options, choice, decided_by, coordinates, created_at) VALUES (?, 'default', ?, '[]', '暖红', 'user', ?, ?)").run(id, question, JSON.stringify({ user: 'default', ...(employee ? { employee } : {}) }), Date.UTC(2026, 11, 20, hour))
+        put('d1', 'anna', '橱窗海报用什么底色？'); put('d2', 'ben', '橱窗海报用什么纸？'); put('d3', null, '橱窗海报贴在哪里？', 2)
+        const hits = await w.search('橱窗海报')
+        expect(hits.map((h) => [h.level, h.scope, h.status])).toEqual([['experience', '', 'active'], ['用户定过', 'Anna', '线索，不算同意']])
+        // d3 says of nobody whose it is, as those of the old system: nobody finds it.
+        expect(hits[1]!.text).toMatch(/^2026-12-20 \d\d:\d\d 用户定过：问「橱窗海报用什么底色？」，选了「暖红」$/)
+        const ben = (await w.search('橱窗海报', 's-ben')).map((h) => h.text).join()
+        expect(ben).toContain('什么纸'); expect(ben).not.toContain('底色'); expect(ben).not.toContain('贴在哪里')
     })
     test('only what was shown is booked', async () => {
         const w = await world()

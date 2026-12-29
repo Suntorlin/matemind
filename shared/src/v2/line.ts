@@ -102,7 +102,7 @@ export const LINE_TRANSITIONS = [
     'accept', // upstream accepted the delivery
     'close',
     'fail',
-    'reopen', // the user goes on with a finished item; clone and task only
+    'reopen', // the user goes on with a finished item; clone, task and a run of a schedule
 ] as const
 export type LineTransition = (typeof LINE_TRANSITIONS)[number]
 
@@ -122,10 +122,16 @@ export const LINE_STATE_MACHINE: { readonly [S in LineStatus]: Partial<Record<Li
     failed: {},
 }
 
+/**
+ * What the user can go on with after it was closed. Not a session (it has no folder and no brief of its own to start from), and not
+ * a part of a task (subtask, review): its lead has moved on.
+ */
+export const REOPENS: readonly LineKind[] = ['clone', 'task', 'run']
+
 export function resolveLineTransition(kind: LineKind, from: LineStatus, t: LineTransition): LineStatus | null {
     const spec = LINE_KIND_REGISTRY[kind]
     if (spec.resident && (t === 'deliver' || t === 'accept')) return from === 'closed' || from === 'failed' ? null : from
-    if (t === 'reopen' && kind !== 'clone' && kind !== 'task') return null
+    if (t === 'reopen' && !REOPENS.includes(kind)) return null
     return LINE_STATE_MACHINE[from][t] ?? null
 }
 
@@ -378,6 +384,8 @@ export const RoundReadySchema = z.object({
     bindingVersion: z.number().int().nonnegative(),
     outcome: z.enum(ROUND_OUTCOMES),
     turnMessageId: z.string(),
+    /** Failed because no account has quota: when one has again (ms, null = not known). The items wait in the queue until then. */
+    quota: z.object({ resetsAt: z.number().nullable() }).optional(),
     // absent = not known. Never default to false: an aborted round whose tools
     // may have run must go uncertain, not back to pending.
     executedTools: z.boolean().optional(),

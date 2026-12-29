@@ -5,6 +5,7 @@
 import { BACKGROUND_MARK, type ItemGroup, type Refusal } from '@matemind/protocol/v2'
 import { command, isRefusal, refusal } from '../desk/util'
 import { newId } from '../kernel/ids'
+import { changesOf } from '../kernel/changes'
 import type { V2Kernel, V2Module, V2Wiring } from '../kernel/ports'
 import { conclusionOf } from '../lines/conclusion'
 import { GroupStore } from './store'
@@ -15,13 +16,25 @@ const TEXT_MAX = 1500
 
 export interface MemberState { id: string; title: string; who: string | null; employeeId: string | null; over: boolean; in: boolean }
 
+/** Whoever changes a group tells the other devices of the user (events/stream.ts). */
+export const groupStore = (kernel: V2Kernel): GroupStore =>
+    new GroupStore(kernel.db, kernel.namespace, () => kernel.clock.now(), (groupId) => void kernel.events.append({ type: 'item_grouped', lineId: null, data: { groupId }, actor: 'system:groups' }))
+
 export class Groups {
+    /** Which of a group are in, as the ticker saw it last. After a start the first look tells nothing: the pages read everything again then. */
+    private readonly wereIn = new Map<string, string>()
     readonly store: GroupStore
-    constructor(private readonly kernel: V2Kernel, private readonly wiring: V2Wiring) { this.store = new GroupStore(kernel.db, kernel.namespace, () => kernel.clock.now()) }
+    constructor(private readonly kernel: V2Kernel, private readonly wiring: V2Wiring) { this.store = groupStore(kernel) }
 
     /** in: its part of the goal is there. */
     members(g: ItemGroup): MemberState[] {
-        const { db } = this.kernel, now = this.kernel.clock.now()
+        const now = this.kernel.clock.now()
+        // The ticker asks every second.
+        return changesOf(this.kernel.db).cached(`group ${g.lineIds.join()}`, now, () => this.readMembers(g, now))
+    }
+
+    private readMembers(g: ItemGroup, now: number): MemberState[] {
+        const { db } = this.kernel
         return g.lineIds.flatMap((id): MemberState[] => {
             const r = db.query(`SELECT w.status, w.updated_at AS at, s.title, s.employee_id AS emp, e.name AS who,
                     EXISTS (SELECT 1 FROM line_rounds r WHERE r.destination_line_id = w.id AND r.status IN ('claimed','sent','running')) OR EXISTS (SELECT 1 FROM line_queue q WHERE q.destination_line_id = w.id AND q.status IN ('pending','enqueued','running')) AS busy,
@@ -31,6 +44,7 @@ export class Groups {
             if (!r) return []
             const over = r.status === 'closed' || r.status === 'failed'
             const rests = !r.busy && !r.asks && r.answered !== null
+            if (rests && r.answered! + QUIET_MS > now) changesOf(db).until(r.answered! + QUIET_MS)
             return [{ id, title: r.title ?? '', who: r.who, employeeId: r.emp, over, in: over || (rests && (r.status === 'delivered' || (r.status === 'running' && now - r.answered! >= QUIET_MS))) }]
         })
     }
@@ -111,7 +125,9 @@ export class Groups {
             // One of them was opened again, so the goal goes on.
             if (g.closedAt !== null) { if (this.members(g).some((m) => !m.over)) this.store.open(g.id); continue }
             if (!this.store.settle(g.id)) continue
-            const all = this.members(g)
+            const all = this.members(g), isIn = all.filter((m) => m.in).map((m) => m.id).join(), was = this.wereIn.get(g.id)
+            // The page shows 2/3. An answer counts two minutes after it came, and nothing else happens at that moment.
+            if (was !== isIn) { this.wereIn.set(g.id, isIn); if (was !== undefined) this.kernel.events.append({ type: 'item_grouped', lineId: null, data: { groupId: g.id }, actor: 'system:groups' }) }
             // The user closed all of it: nothing is left to say about it.
             if (all.every((m) => m.over)) { this.store.close(g.id); continue }
             if (g.summaryLineId === null && all.every((m) => m.in)) {
@@ -127,7 +143,7 @@ export const groupsModule: V2Module = {
     install(kernel, wiring) {
         const groups = new Groups(kernel, wiring)
         wiring.router
-            .handle('groupList', async () => ({ items: groups.store.list().map((g) => groups.view(g)) }))
+            .read('groupList', () => ({ items: groups.store.list().map((g) => groups.view(g)) }))
             .handle('groupCreate', async ({ body }) => groups.create(body))
             .handle('groupUpdate', async ({ params, body }) => groups.update(params.id ?? '', body as never))
         wiring.onTick('groups', async () => { await groups.tick() })

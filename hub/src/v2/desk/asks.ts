@@ -4,14 +4,19 @@
  * A stopped line keeps the message waiting; a frozen instance gets no message until it runs again.
  */
 import { LINE_KIND_REGISTRY, type Ask, type AskState, type GoneAsk, type ItemAsk, type LineKind, type OutboxPayload, type Refusal, type SaidBefore } from '@matemind/protocol/v2'
+import { changesOf } from '../kernel/changes'
 import type { V2Kernel } from '../kernel/ports'
 import { newId } from '../kernel/ids'
 import { decisionPayload } from '../inbox/store'
 import { parseOption, type DecideQuestion } from './decide'
 import { lockOf } from './locks'
 import type { DeskPorts } from './ports'
-import { askedAgain, sameAsked } from './older'
+import { Guesses } from './guesses'
+import { Moot } from './moot'
+import { askedAgain, rewordedOnly, sameAsked } from './older'
+import { Repeats, type Before } from './repeats'
 import { ReportAsks, type AskedReport } from './reports'
+import type { Gone } from './stale'
 import { command, isRefusal, questionKey, refusal, tableExists } from './util'
 
 type InboxRow = { id: string; title: string; line_id: string | null; employee_id: string | null; status: string; payload: string; created_at: number }
@@ -21,6 +26,8 @@ type Mark = { ask_id: string; question: string; title: string; line_id: string |
 /** How a closed question reads where answers stand. */
 export const CLOSED = '不用定了'
 export const MERGED = '新报告里又问了，在那边定'
+/** One question of a report the user is done with, in the words it had then. */
+type Settled = { key: string; question: string; choice: string | null; closed: boolean; answer: string }
 type SaidRow = { report_id: string; question_key: string; question: string; choice: string | null; note: string | null; answered_at: number; title: string }
 /** Questions whose words are kept in memory: some weeks of them. */
 const KNOWN_MAX = 5000
@@ -65,6 +72,11 @@ function optionIds(labels: string[]): string[] {
 
 export class Asks {
     readonly reports: ReportAsks
+    readonly guesses: Guesses
+    /** What an answer leaves without a point, and what was asked once more. */
+    readonly moot: Moot
+    /** The same question in another report. */
+    readonly repeats: Repeats
     private readonly texts = new WeakMap<DecideQuestion, { question: string; key: string; lock: Ask['lock']; options: Ask['options'] }>()
     private twins = new Map<string, Twin[]>()
     /** The words of every report question that was shown, by id: the id alone says nothing once its report was changed. Newest last. */
@@ -74,19 +86,35 @@ export class Asks {
 
     constructor(private readonly kernel: V2Kernel, private readonly ports: DeskPorts) {
         this.reports = new ReportAsks(kernel)
+        this.guesses = new Guesses(kernel, () => this.open().filter((a) => !this.isMemoryCard(a.id)), (id) => this.find(id) !== null, (ask, optionId, from) => this.answerSaid(ask, optionId, from))
+        this.moot = new Moot(kernel, { open: () => this.open(), itemOf: (id) => this.guesses.itemOf(id), isMemoryCard: (id) => this.isMemoryCard(id), close: (ask, gone, tell) => this.closeStale(ask, gone, tell), receiver: (id) => this.receiver(id), said: (round) => this.guesses.said(round) })
+        this.repeats = new Repeats(kernel, ports, { open: () => this.all(), before: (since) => this.before(since), closeAs: (ask, was, p) => this.closeAs(ask, was, p) })
     }
 
     /* ---------------------------------------------------------------- read */
 
     list(): Ask[] {
+        return this.guesses.decorate(this.open()).map((a) => this.withItem(a))
+    }
+
+    /** itemId: the item a question belongs to, also when a helper under it asked. Not in the contract; an older page does not read it. */
+    private withItem<T extends Ask>(a: T): T {
+        const itemId = a.lineId ? this.guesses.itemOf(a.lineId).at(-1) : undefined
+        return itemId ? { ...a, itemId } : a
+    }
+
+    /** The same, without what the user said about them since. */
+    open(): Ask[] {
         const now = this.kernel.clock.now(), marks = this.marks()
+        // One that is put off comes back by itself.
+        for (const m of marks.values()) if ((m.snoozed_until ?? 0) > now) changesOf(this.kernel.db).until(m.snoozed_until!)
         return this.all().filter((ask) => (marks.get(ask.id)?.snoozed_until ?? 0) <= now)
     }
 
     /** 先放着: not on the list until its time. The next one to come back stands first. */
     later(): Ask[] {
         const now = this.kernel.clock.now(), marks = this.marks()
-        return this.all().flatMap((ask) => { const until = marks.get(ask.id)?.snoozed_until ?? 0; return until > now ? [{ ...ask, snoozedUntil: until }] : [] }).sort((a, b) => a.snoozedUntil! - b.snoozedUntil!)
+        return this.all().flatMap((ask) => { const until = marks.get(ask.id)?.snoozed_until ?? 0; return until > now ? [this.withItem({ ...ask, snoozedUntil: until })] : [] }).sort((a, b) => a.snoozedUntil! - b.snoozedUntil!)
     }
 
     private all(): Ask[] {
@@ -103,7 +131,7 @@ export class Asks {
         }
         const answers = new Map<string, SaidRow[]>()
         const asks = [...inbox.values(), ...fromReports].map((ask): Ask => {
-            const older = [...into.values()].filter((x) => x.to === ask.id).map((x) => x.old), hint = maybe.get(ask.id), said = ask.id.startsWith('report:') ? this.saidBefore({ question: ask.question, options: ask.options.map((o) => o.label), lineId: ask.lineId }, ask.reportId!, answers) : null
+            const older = [...into.values()].filter((x) => x.to === ask.id).map((x) => x.old), hint = maybe.get(ask.id), said = ask.id.startsWith('report:') ? this.saidBefore({ question: ask.question, options: ask.options.map((o) => o.label), lineId: ask.lineId }, ask.reportId!, answers) ?? this.repeats.said(ask.id) : null
             return older.length || hint || said ? { ...ask, ...(older.length ? { older } : {}), ...(hint ? { maybeOld: hint } : {}), ...(said ? { said } : {}) } : ask
         })
         const blocking = this.blockingLines(asks.map((ask) => ask.lineId).filter((id): id is string => id !== null))
@@ -176,12 +204,16 @@ export class Asks {
         })
     }
 
-    private put(ask: Pick<Ask, 'id' | 'question' | 'title' | 'lineId'>, set: Partial<Pick<Mark, 'closed_at' | 'snoozed_until' | 'apart_at'>>): void {
+    private put(ask: Pick<Ask, 'id' | 'question' | 'title' | 'lineId'>, set: Partial<Pick<Mark, 'closed_at' | 'snoozed_until' | 'apart_at'>>, by: 'user' | 'system:desk' = 'user'): void {
         const { db, namespace } = this.kernel, m = { ...{ closed_at: null, snoozed_until: null, apart_at: null }, ...this.markOf(ask.id), ...set }
         db.query(`INSERT INTO ask_marks (namespace, ask_id, question, title, line_id, closed_at, snoozed_until, apart_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (namespace, ask_id) DO UPDATE SET closed_at = excluded.closed_at, snoozed_until = excluded.snoozed_until, apart_at = excluded.apart_at`)
             .run(namespace, ask.id, ask.question.slice(0, 500), ask.title.slice(0, 200), ask.lineId, m.closed_at, m.snoozed_until, m.apart_at)
+        this.tell(ask.id, by)
     }
+
+    /** Other devices of the user (events/stream.ts). */
+    private tell(askId: string, by: 'user' | 'system:desk' = 'user'): void { this.kernel.events.append({ type: 'ask_marked', lineId: null, data: { askId }, actor: by }) }
 
     /** The newest answer of the user to the same question in another report of the same item. rows: read once a line. */
     private saidBefore(asked: { question: string; options: string[]; lineId: string | null }, reportId: string, rows = new Map<string, SaidRow[]>()): SaidBefore | null {
@@ -200,7 +232,9 @@ export class Asks {
             if (!found || !ref) return { id: asked, state: 'gone', gone: this.goneOf(asked) }
             if (found.answered) {
                 const answer = ref.from === 'inbox' ? this.inboxAnswer(ref.id) ?? CLOSED : this.reportAnswer(ref.reportId, ref.key) ?? CLOSED
-                return answer === CLOSED ? { id: asked, state: 'closed' } : { id: asked, state: 'answered', answer }
+                const why = answer === CLOSED ? this.wentBecause(id) : null
+                // why: not in the contract; an older page does not read it.
+                return answer === CLOSED ? { id: asked, state: 'closed', ...why } as AskState : { id: asked, state: 'answered', answer }
             }
             return { id: asked, state: (this.markOf(id)?.snoozed_until ?? 0) > this.kernel.clock.now() ? 'later' : 'open' }
         })
@@ -248,7 +282,7 @@ export class Asks {
     }
 
     private bringBack(askId: string, now: number): { ok: true } | Refusal {
-        const { id } = this.canonical(askId), was = this.markOf(id)
+        const id = this.settledId(this.canonical(askId).id), was = this.markOf(id)
         if (was?.closed_at) return this.unclose(id)
         if (was?.snoozed_until) { this.put({ id, question: was.question, title: was.title, lineId: was.line_id }, { snoozed_until: null }); return OK }
         const ask = this.waiting(askId)
@@ -273,11 +307,82 @@ export class Asks {
             .filter((m) => (m.closed_at !== null || m.told !== null) && this.receiver(m.line_id) === lineId)
         if (!news.length) return ''
         for (const m of news) db.query('UPDATE ask_marks SET told = ?, told_round = ? WHERE namespace = ? AND ask_id = ?').run(m.closed_at !== null ? 'closed' : 'open', roundId, namespace, m.ask_id)
-        const line = (m: Mark) => `- 《${m.title}》：${m.question.split('\n')[0]}`, closed = news.filter((m) => m.closed_at !== null), open = news.filter((m) => m.closed_at === null)
+        const line = (m: Mark) => `- 《${m.title}》：${m.question.split('\n')[0]}`, went = news.filter((m) => m.closed_at !== null && this.wentBecause(m.ask_id)), back = went.filter((m) => this.takenBack(m)), merged = went.filter((m) => !back.includes(m)), closed = news.filter((m) => m.closed_at !== null && !went.includes(m)), open = news.filter((m) => m.closed_at === null)
         return [
             ...(closed.length ? ['用户关掉了下面的问题，说不用定了。这不是同意任何选项：不要按推荐的做，也不要再问同一题。', ...closed.map(line)] : []),
+            ...(merged.length ? ['你问的下面几题已经并进后来的题，从用户的卡上拿掉了。它们没有得到批准：不要按任何选项做，也不要再问，等新题的答案。', ...merged.map(line)] : []),
+            ...(back.length ? ['派活的人替你收回了下面的问题，原因在括号里。用户没有看，也没有同意：不要按任何选项做。以后真要问，可以再问。', ...back.map(line)] : []),
             ...(open.length ? ['下面的问题用户又打开了，还等他定。', ...open.map(line)] : []),
         ].join('\n')
+    }
+
+    private isMemoryCard(id: string): boolean {
+        const ref = parseAskId(id)
+        return ref?.from === 'inbox' && !!(this.kernel.db.query("SELECT json_extract(payload, '$.source') AS source FROM inbox_items WHERE id = ? AND json_valid(payload)").get(ref.id) as { source: string | null } | null)?.source?.startsWith('memory:')
+    }
+
+    /** Report questions the user picked an answer for, or closed, since then. Own words are left out: they mostly asked for another round. */
+    private before(since: number): Before[] {
+        const { db, namespace } = this.kernel
+        const picked = db.query(`SELECT a.report_id AS reportId, a.question_key AS key, a.question, a.choice, a.note, a.answered_at AS at, r.title FROM report_ask_answers a JOIN reports r ON r.id = a.report_id
+            WHERE a.namespace = ? AND a.withdrawn_at IS NULL AND a.choice IS NOT NULL AND a.answered_at >= ?`).all(namespace, since) as { reportId: string; key: string; question: string; choice: string; note: string | null; at: number; title: string }[]
+        // Closed by closeAs or closeStale at that very time, and not again by the user since.
+        const byItself = new Set((db.query("SELECT substr(dedupe_key, instr(dedupe_key, ':') + 1) || ':' || created_at AS k FROM held_asks WHERE namespace = ? AND substr(dedupe_key, 1, instr(dedupe_key, ':')) IN ('repeat:','done:','dropped:','closed:','moot:','again:')").all(namespace) as { k: string }[]).map((r) => r.k))
+        const closed = [...this.marks().values()].flatMap((m): Before[] => {
+            const ref = m.closed_at !== null && m.closed_at >= since && !byItself.has(`${m.ask_id}:${m.closed_at}`) ? parseAskId(m.ask_id) : null
+            return ref?.from === 'report' ? [{ reportId: ref.reportId, key: ref.key, question: m.question, title: m.title, answer: CLOSED, closed: true, at: m.closed_at! }] : []
+        })
+        return [...picked.map(({ choice, note, ...row }) => ({ ...row, answer: [choice, note].filter(Boolean).join('。'), closed: false })), ...closed]
+    }
+
+    /** Closed like the user's own 不用定了, once: a question they put off or opened again keeps its mark and is left alone. */
+    private closeAs(ask: Ask, was: Before, probability: number): void {
+        if (this.markOf(ask.id) || isRefusal(this.waiting(ask.id))) return
+        const { db, namespace, clock } = this.kernel, now = clock.now()
+        db.transaction(() => {
+            // On record with the questions that did not reach the user: which one it was taken for, and how sure that was.
+            db.query(`INSERT OR IGNORE INTO held_asks (id, namespace, mode, reason, question, how, reply, ref, probability, employee_id, line_id, dedupe_key, created_at) VALUES (?, ?, 'held', 'ruled', ?, ?, '{}', ?, ?, ?, ?, ?, ?)`)
+                .run(newId('ha', now), namespace, ask.question, `和你在《${was.title}》里关掉的「${was.question}」是同一题`, `report:${was.reportId}:${was.key}`, probability, ask.employeeId, ask.lineId, `repeat:${ask.id}`, now)
+            this.markClosed(ask, was, now)
+        })()
+    }
+    private markClosed(ask: Ask, was: Before, now: number): void {
+        this.put({ ...ask, question: `${ask.question}（和《${was.title}》里关掉的「${was.question}」是同一题）` }, { closed_at: now }, 'system:desk')
+    }
+
+    /** Out of date for certain (stale.ts): put away like 不用定了, once, with the reason on record. 撤回 opens it for good. Its employee is not told when it comes from them. */
+    closeStale(ask: Ask, gone: Gone, tell = false): boolean {
+        const ref = parseAskId(ask.id)
+        if (!ref || this.markOf(ask.id) || isRefusal(this.waiting(ask.id))) return false
+        const { db, namespace, clock } = this.kernel, now = clock.now()
+        return db.transaction(() => {
+            if (ref.from === 'inbox' && isRefusal(this.ports.inbox.dismiss(ref.id))) return false
+            db.query(`INSERT OR IGNORE INTO held_asks (id, namespace, mode, reason, question, how, reply, ref, probability, employee_id, line_id, dedupe_key, created_at) VALUES (?, ?, 'held', 'ruled', ?, ?, '{}', ?, ?, ?, ?, ?, ?)`)
+                .run(newId('ha', now), namespace, ask.question, gone.why, gone.ref, gone.probability, ask.employeeId, ask.lineId, `${gone.key}:${ask.id}`, now)
+            this.put({ ...ask, question: `${ask.question}（${gone.why}）` }, { closed_at: now }, 'system:desk')
+            if (!tell) db.query("UPDATE ask_marks SET told = 'closed' WHERE namespace = ? AND ask_id = ?").run(namespace, ask.id)
+            return true
+        })()
+    }
+
+    /** Why a question went by itself, in words for the user. Null: they closed it, or it is open. */
+    private wentBecause(askId: string): { why: string } | null {
+        const at = this.markOf(askId)?.closed_at
+        const row = at ? this.kernel.db.query("SELECT how AS why FROM held_asks WHERE namespace = ? AND created_at = ? AND dedupe_key IN (?, ?, ?, ?, ?)").get(this.kernel.namespace, at, ...['moot', 'again', 'dropped', 'done', 'closed'].map((k) => `${k}:${askId}`)) as { why: string } | null : null
+        return row
+    }
+
+    /** By the line that asked, or the one that opened it (stale.ts). */
+    private takenBack(m: Mark): boolean {
+        return this.kernel.db.query('SELECT 1 FROM held_asks WHERE namespace = ? AND created_at = ? AND dedupe_key = ?').get(this.kernel.namespace, m.closed_at, `dropped:${m.ask_id}`) !== null
+    }
+
+    /** The answer that made these needless was taken back: they are asked again. */
+    private reopenMoot(askId: string): void {
+        for (const { key } of this.kernel.db.query("SELECT dedupe_key AS key FROM held_asks WHERE namespace = ? AND ref = ? AND dedupe_key LIKE 'moot:%'").all(this.kernel.namespace, `answer:${askId}`) as { key: string }[]) {
+            const id = key.slice('moot:'.length)
+            if (this.wentBecause(id) && this.find(id)) this.unclose(id)
+        }
     }
 
     private inboxAsks(id?: string): Ask[] {
@@ -333,7 +438,30 @@ export class Asks {
             (this.kernel.db.query('SELECT report_id, question_key FROM report_ask_answers WHERE namespace = ? AND withdrawn_at IS NULL').all(this.kernel.namespace) as { report_id: string; question_key: string }[]).map((r) => `${r.report_id} ${r.question_key}`),
         )
         for (const m of this.marks().values()) { const ref = m.closed_at ? parseAskId(m.ask_id) : null; if (ref?.from === 'report') answered.add(`${ref.reportId} ${ref.key}`) }
-        return reports.flatMap((report) => report.questions.filter((q) => !answered.has(`${report.id} ${this.key(report, q)}`)).map((q) => ({ report, q })))
+        const settled = this.settled()
+        return reports.flatMap((report) => report.questions.filter((q) => !answered.has(`${report.id} ${this.key(report, q)}`) && !this.reworded(report, q, settled)).map((q) => ({ report, q })))
+    }
+
+    /** What the user answered or closed, by report. only = one report. */
+    private settled(only?: string): Map<string, Settled[]> {
+        const { db, namespace } = this.kernel, out = new Map<string, Settled[]>()
+        const put = (reportId: string, row: Settled) => out.set(reportId, [...(out.get(reportId) ?? []), row])
+        const rows = db.query(`SELECT report_id, question_key, question, choice, note FROM report_ask_answers WHERE namespace = ? AND withdrawn_at IS NULL ${only ? 'AND report_id = ?' : ''} ORDER BY answered_at DESC, rowid DESC`).all(...(only ? [namespace, only] : [namespace])) as SaidRow[]
+        for (const r of rows) put(r.report_id, { key: r.question_key, question: r.question, choice: r.choice, closed: false, answer: [r.choice, r.note].filter(Boolean).join('。') })
+        for (const m of this.marks().values()) {
+            const ref = m.closed_at ? parseAskId(m.ask_id) : null
+            if (ref?.from === 'report' && (!only || ref.reportId === only)) put(ref.reportId, { key: ref.key, question: m.question, choice: null, closed: true, answer: CLOSED })
+        }
+        return out
+    }
+
+    /** The question the user settled in this report before its employee changed the words. One that is still in the report stands for itself. */
+    private reworded(report: AskedReport, q: DecideQuestion, settled = this.settled(report.id)): Settled | null {
+        const rows = settled.get(report.id)
+        if (!rows) return null
+        const { question, options } = this.fixed(report, q), now = { question, options: options.map((o) => o.label) }
+        const there = new Set(report.questions.map((x) => this.key(report, x)))
+        return rows.find((r) => !there.has(r.key) && !this.markOf(`report:${report.id}:${this.key(report, q)}`)?.apart_at && rewordedOnly(now, r)) ?? null
     }
 
     /* An employee often asks the same thing twice: with ask_user and in its report. The inbox item is the one that
@@ -477,7 +605,9 @@ export class Asks {
 
     private reportAnswer(reportId: string, key: string): string | null {
         const said = this.openAnswer(reportId, key)
-        return said && [said.choice, said.note].filter(Boolean).join('。')
+        if (said) return [said.choice, said.note].filter(Boolean).join('。')
+        const at = this.markOf(`report:${reportId}:${key}`)?.closed_at ? null : this.reportQuestion({ from: 'report', reportId, key })
+        return at && (this.reworded(at.report, at.q)?.answer ?? null)
     }
 
     /** One ask with its state, or null when it does not exist (any more). */
@@ -494,7 +624,7 @@ const answered = row.status === 'done' || row.status === 'dismissed'
             return { ask: shown ?? ask, answered, memoryCard: !!payload?.source.startsWith('memory:'), ...(payload ? {} : { unreadable: true as const }) }
         }
         const at = this.reportQuestion(ref)
-        return at && { ask: this.reportAsk(at.report, at.q), answered: this.openAnswer(ref.reportId, ref.key) !== null || !!this.markOf(id)?.closed_at, memoryCard: false }
+        return at && { ask: this.reportAsk(at.report, at.q), answered: this.openAnswer(ref.reportId, ref.key) !== null || !!this.markOf(id)?.closed_at || this.reworded(at.report, at.q) !== null, memoryCard: false }
     }
 
     /**
@@ -560,8 +690,37 @@ const answered = row.status === 'done' || row.status === 'dismissed'
         this.kernel.db
             .query('INSERT INTO report_ask_answers (id, namespace, report_id, n, question_key, question, choice, note, line_id, answered_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
             .run(answerId, this.kernel.namespace, ref.reportId, q.n, ref.key, found.ask.question, option?.label ?? null, note ?? null, report.lineId, now)
+        this.tell(id)
         this.ports.memory.recordDecision({ question: found.ask.question, options: found.ask.options.map((o) => o.label), choice: option?.label ?? note!, lineId: report.lineId, sourceRef: `report_answer:${answerId}` })
         return OK
+    }
+
+    /**
+     * The user answered it in the dialogue (guesses.ts, settles.ts): kept like a press on the card, with their words. The line that asked hears of it like of
+     * any answer ('sent'), but not when it is the one that has the words in hand ('here'): it would read, and answer, the same thing twice.
+     * Once only: when the user took it back, their next press decides.
+     */
+    private answerSaid(ask: Ask, optionId: string, from: { queueId: string; sentence: string; lineId: string }): 'here' | 'sent' | null {
+        const { db, namespace, clock } = this.kernel, ref = parseAskId(ask.id), now = clock.now(), key = `said:${ask.id}`
+        if (!ref || this.saidRow(ask.id) || this.isMemoryCard(ask.id)) return null
+        const went = db.transaction((): 'here' | 'sent' | null => {
+            const option = ask.options.find((o) => o.id === optionId)!, here = this.receiver(ask.lineId) === from.lineId
+            if (isRefusal(this.record(ask.id, optionId, `在对话里说的：「${from.sentence}」`))) return null
+            db.query(`INSERT INTO held_asks (id, namespace, mode, reason, question, how, reply, ref, probability, employee_id, line_id, dedupe_key, created_at) VALUES (?, ?, 'held', 'ruled', ?, ?, '{}', ?, NULL, ?, ?, ?, ?)`)
+                .run(newId('ha', now), namespace, ask.question, `你在对话里说了「${from.sentence}」，按「${option.label}」定了`, `message:${from.queueId}`, ask.employeeId, ask.lineId, key, now)
+            if (!here) return 'sent'
+            if (ref.from === 'inbox') db.query("UPDATE outbox SET status = 'done', done_at = ?, error = 'said in the dialogue' WHERE topic = 'inbox.answered' AND status = 'pending' AND id LIKE ?").run(now, `inbox.answered:${ref.id}:%`)
+            else db.query('UPDATE report_ask_answers SET queue_id = ?, sent_to_line_id = ? WHERE namespace = ? AND report_id = ? AND question_key = ? AND withdrawn_at IS NULL').run(from.queueId, from.lineId, namespace, ref.reportId, ref.key)
+            return 'here'
+        }).immediate()
+        if (went === 'sent') void this.flush().catch((error) => console.error('[v2 desk] not sent yet, the tick tries again:', error instanceof Error ? error.message : error))
+        return went
+    }
+
+    /** The message that answered this question in the dialogue, when one did. */
+    private saidRow(askId: string): { queueId: string } | null {
+        const row = this.kernel.db.query('SELECT ref FROM held_asks WHERE namespace = ? AND dedupe_key = ?').get(this.kernel.namespace, `said:${askId}`) as { ref: string } | null
+        return row && { queueId: row.ref.slice('message:'.length) }
     }
 
     /** Puts a kept answer on a line. Leaves it unsent (queue_id NULL) when nothing may take it now. */
@@ -631,7 +790,7 @@ const answered = row.status === 'done' || row.status === 'dismissed'
     }
 
     private takeBack(askId: string): { ok: true } | Refusal {
-        const { id } = this.canonical(askId)
+        const id = this.settledId(this.canonical(askId).id)
         if (this.markOf(id)?.closed_at) return this.unclose(id)
         const ref = parseAskId(id)
         const found = this.find(id)
@@ -644,6 +803,7 @@ const answered = row.status === 'done' || row.status === 'dismissed'
             if (at && this.askedLater([at]).into.size) this.put(found!.ask, { apart_at: this.kernel.clock.now() })
             return OK
         }
+        this.reopenMoot(id)
         let lineId = found?.ask.lineId ?? null
         let state: 'recalled' | 'sent' | 'none'
         let what: string
@@ -652,14 +812,19 @@ const answered = row.status === 'done' || row.status === 'dismissed'
             const back = this.ports.inbox.reopen(ref.id)
             if (isRefusal(back)) return back
             state = found!.memoryCard ? 'none' : this.ports.lines.recallInboxAnswer(ref.id)
+            // Its employee read it in the dialogue; no message of the desk went out that could be called back.
+            if (state === 'none' && this.saidRow(id)) state = 'sent'
             this.ports.memory.withdraw(`inbox:${ref.id}`)
             what = `「${found!.ask.question}」`
         } else {
             this.kernel.db.query('UPDATE report_ask_answers SET withdrawn_at = ? WHERE id = ?').run(this.kernel.clock.now(), row!.id)
-            state = row!.queue_id ? this.ports.lines.recall(row!.queue_id) : 'none'
+            this.tell(id)
+            // The words themselves are the message then: they stay, and so does what else was learnt from them.
+            const words = row!.queue_id !== null && this.saidRow(id)?.queueId === row!.queue_id
+            state = words ? 'sent' : row!.queue_id ? this.ports.lines.recall(row!.queue_id) : 'none'
             lineId = row!.sent_to_line_id
             this.ports.memory.withdraw(`report_answer:${row!.id}`)
-            if (row!.queue_id) this.ports.memory.withdraw(`message:${row!.queue_id}`)
+            if (row!.queue_id && !words) this.ports.memory.withdraw(`message:${row!.queue_id}`)
             what = `《${this.reportTitle(ref.reportId)}》「${row!.question}」`
         }
         this.ports.memory.withdraw(`ask:${id}`) // the 「以后别问我」 rule made from this question
@@ -667,6 +832,14 @@ const answered = row.status === 'done' || row.status === 'dismissed'
         // The line has read the answer: it must also read that it no longer holds.
         this.kernel.outbox.enqueue('desk.say', { lineId, text: `撤回：${what}我刚才的决定先不算。先别按它做，等我重新定。` } satisfies OutboxPayload<'desk.say'>)
         return OK
+    }
+
+    /** The words of a report changed after the user settled a question: 撤回 on the new words takes back what stands under the old ones. */
+    private settledId(id: string): string {
+        const ref = parseAskId(id)
+        if (ref?.from !== 'report' || this.openAnswer(ref.reportId, ref.key) || this.markOf(id)?.closed_at) return id
+        const at = this.reportQuestion(ref), was = at && this.reworded(at.report, at.q)
+        return was ? `report:${ref.reportId}:${was.key}` : id
     }
 
     private reportTitle(id: string): string {

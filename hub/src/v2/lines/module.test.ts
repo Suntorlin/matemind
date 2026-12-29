@@ -217,6 +217,22 @@ describe('lines module and the v2 contracts (.2–.11)', () => {
         }
     })
 
+    test('how long a session says busy counts from the first time, keep-alives do not begin it anew; idle and offline end it', async () => {
+        const t = await app()
+        const p = t.rt.presence, from = t.clock.now()
+        t.rt.sessionAlive('x', true)
+        t.clock.advance(60_000)
+        t.rt.sessionAlive('x', true)
+        t.rt.sessionBusy('x')
+        expect(p.busySince('x')).toBe(from)
+        t.rt.sessionAlive('x', false)
+        expect(p.busySince('x')).toBeNull()
+        t.rt.sessionAlive('x', true)
+        expect(p.busySince('x')).toBe(from + 60_000)
+        t.rt.sessionOffline('x')
+        expect(p.busySince('x')).toBeNull()
+    })
+
     test('handles the outbox topics lines owns', async () => {
         const t = await app()
         t.runner.presence = (id: string) => t.rt.presence.presence(id)

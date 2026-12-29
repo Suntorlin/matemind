@@ -20,7 +20,16 @@ export function refuse(code: RefusalCode, message: string, next?: string): never
     throw new LineRefusal(code, message, next)
 }
 
+/** The conversation of the line cannot be taken up right now. Nothing was started; the start is tried again. */
+export class ResumeLater extends Error {
+    constructor(why: string) {
+        super(`暂时接不上原来的对话：${why}`)
+        this.name = 'ResumeLater'
+    }
+}
+
 /** Errors that say nothing about whether the runner built the session (timeout, broken link). */
 export function spawnOutcomeUnknown(error: unknown): boolean {
+    if (error instanceof ResumeLater) return false
     return /timed out|timeout|disconnect|socket (?:hang up|closed)|ECONNRESET|EPIPE|connection (?:closed|lost|reset)/i.test(String(error))
 }

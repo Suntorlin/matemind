@@ -1,6 +1,8 @@
 import type { Database } from 'bun:sqlite'
 import { randomBytes } from 'node:crypto'
 
+import { blobsOf } from '../blobs/blobStore'
+import { restorePage, storePage } from '../blobs/pageMedia'
 import type {
     StoredGalleryEntry,
     StoredReport,
@@ -120,15 +122,21 @@ export class ReportStore {
             this.db.prepare('DELETE FROM report_pages WHERE report_id = ? AND namespace = ?').run(reportId, namespace)
             return
         }
+        const blobs = blobsOf(this.db)
         this.db.prepare(`
             INSERT INTO report_pages (report_id, namespace, html, updated_at) VALUES (?, ?, ?, ?)
             ON CONFLICT(report_id) DO UPDATE SET html = excluded.html, updated_at = excluded.updated_at
-        `).run(reportId, namespace, html, Date.now())
+        `).run(reportId, namespace, blobs ? storePage(html, blobs) : html, Date.now())
     }
 
     getPage(reportId: string): { html: string; updatedAt: number } | null {
         const row = this.db.prepare('SELECT html, updated_at FROM report_pages WHERE report_id = ?').get(reportId) as { html: string; updated_at: number } | null
-        return row ? { html: row.html, updatedAt: row.updated_at } : null
+        return row ? { html: restorePage(row.html, blobsOf(this.db)), updatedAt: row.updated_at } : null
+    }
+
+    /** The page without its pictures, to look for links in it. */
+    getPageText(reportId: string): string | null {
+        return (this.db.prepare('SELECT html FROM report_pages WHERE report_id = ?').get(reportId) as { html: string } | null)?.html ?? null
     }
 
     /**

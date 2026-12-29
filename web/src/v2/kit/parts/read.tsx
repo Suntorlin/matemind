@@ -30,13 +30,13 @@ export function fileName(words: string, type: string): string {
 /** Loads one file of the report when it comes near the screen. The address lives as long as the picture is on the page. */
 function useAsset(id: string | null, near: boolean) {
     const from = useContext(ReportFrom), source = useSource(), report = from?.id
-    const [file, setFile] = useState<File | null>(null), [error, setError] = useState<{ text: string; gone: boolean } | null>(null), [tries, setTries] = useState(0)
+    const [file, setFile] = useState<File | null>(null), [error, setError] = useState<{ text: string; gone: boolean; cleaned?: boolean } | null>(null), [tries, setTries] = useState(0)
     useEffect(() => {
         if (!id || !near) return
         if (!report) { setError({ text: '不知道它属于哪份报告', gone: true }); return }
         let url = '', dead = false
         setError(null)
-        source.reportAsset(report, id).then((b) => { if (dead) return; url = URL.createObjectURL(b); setFile({ url, type: b.type }) }, (e: unknown) => { if (!dead) setError({ text: why(e), gone: (e as { code?: string }).code === 'not_found' }) })
+        source.reportAsset(report, id).then((b) => { if (dead) return; url = URL.createObjectURL(b); setFile({ url, type: b.type }) }, (e: unknown) => { if (!dead) setError({ text: why(e), gone: (e as { code?: string }).code === 'not_found', cleaned: (e as { code?: string }).code === 'cleaned' }) })
         return () => { dead = true; if (url) URL.revokeObjectURL(url) }
     }, [id, near, report, source, tries])
     return { file, error, retry: () => setTries((n) => n + 1) }
@@ -60,7 +60,7 @@ export function AssetMedia(props: { src: string; alt: string }) {
     const caption = /^[\w.-]+\.\w{2,5}$/.test(props.alt) ? '' : props.alt
     return (
         <span className="m-asset" ref={box} data-src={props.src} data-alt={props.alt}>
-            {fail ? <span className="m-note">图没取到：{props.alt || '没有说明'}。{fail}。{id && !error?.gone ? <> <button type="button" className="m-link" onClick={() => { setBroken(false); retry() }}>重试</button></> : null}</span>
+            {error?.cleaned ? <span className="m-note">已清理：{props.alt || '没有说明'}</span> : fail ? <span className="m-note">图没取到：{props.alt || '没有说明'}。{fail}。{id && !error?.gone ? <> <button type="button" className="m-link" onClick={() => { setBroken(false); retry() }}>重试</button></> : null}</span>
                 : !url ? <span className="m-asset__wait" role="status" aria-label="正在取图" />
                     : type.startsWith('image/') ? <button type="button" className="m-asset__open" aria-label={`放大看：${caption || '图'}`} onClick={() => openReportImage({ items: [{ src: url, caption, download: url, name: fileName(props.alt, type) }], index: 0 })}><img src={url} alt={props.alt} loading="lazy" decoding="async" onError={() => setBroken(true)} /></button>
                         : type.startsWith('video/') ? <video src={url} controls playsInline preload="metadata" aria-label={props.alt} />
@@ -169,10 +169,10 @@ export function PageFrame(props: { html: string; title: string }) {
 }
 
 /** A place in a list of questions. It comes to the top of its column when `here` turns true or `turn` changes; not when the page opens. */
-export function Slot(props: { here: boolean; turn: number; children: ReactNode }) {
+export function Slot(props: { here: boolean; turn: number; /** The question the user came for: a line beside it, so nobody takes the dark option for a choice already made. */ mark?: boolean; children: ReactNode }) {
     const box = useRef<HTMLDivElement>(null)
-    useEffect(() => { if (props.here && props.turn) box.current?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }) }, [props.here, props.turn])
-    return <div ref={box} className="m-slot">{props.children}</div>
+    useEffect(() => { if (props.here && props.turn) box.current?.scrollIntoView?.({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }) }, [props.here, props.turn])
+    return <div ref={box} className="m-slot" data-at={props.mark || undefined}>{props.children}</div>
 }
 
 /** A question that is answered: one line, 「question → answer」. onOpen: a click opens it again. end: a control of its own. */

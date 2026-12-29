@@ -117,6 +117,33 @@ describe('several answers to one question', () => {
     })
 })
 
+describe('the answer stays in its place', () => {
+    const gave: Turn = { id: 'p', role: 'peer', who: '分身', way: 'gave', text: '查完了' }
+    it('what came later is one line with the newest of it; a click opens all of it right there and closes it again', async () => {
+        renderAt('/items/i-x', talk([me('q', '怎么登录？'), him('a', '用登录码登录'), gave, him('b', '码在路上', { late: 'more', when: '17:00' }), him('c', '**新登录码来了**，17:09 前有效\n\n细节一行', { late: 'more', when: '17:01' })]))
+        expect(await screen.findByText('用登录码登录')).toBeInTheDocument()
+        const line = screen.getByRole('button', { name: /后来的进展 2 条/ })
+        expect(line).toHaveTextContent('17:01 新登录码来了，17:09 前有效'); expect(line).toHaveAttribute('aria-expanded', 'false')
+        expect(screen.queryByText('码在路上')).toBeNull()
+        click(line)
+        expect(within(screen.getByRole('group', { name: '后来的进展 2 条' })).getByText('码在路上')).toBeInTheDocument(); expect(screen.getByText('细节一行')).toBeInTheDocument()
+        expect(screen.getByText('用登录码登录')).toBeInTheDocument()
+        click(line); expect(screen.queryByText('细节一行')).toBeNull()
+    })
+    it('the last one with a report, a question or a failure stands whole under the answer, with a line over it that goes there; older ones go into the other line', async () => {
+        renderAt('/items/i-x', talk([me('q', '查一下'), him('a0', '我看一下'), him('a', '在查了'), gave, him('b', '第一份报告好了', { late: 'news' }), him('c', '第二份报告好了', { late: 'news' }), him('d', '收尾中', { late: 'more' })]))
+        expect(await screen.findByText('在查了')).toBeInTheDocument()
+        const whole = screen.getAllByText(/第二份报告好了/).at(-1)!.closest('.m-later__whole'); expect(screen.queryByText('第一份报告好了')).toBeNull()
+        click(screen.getByRole('button', { name: /要看的一条.*第二份报告好了/ })); expect(whole).toHaveClass('m-hit')
+        click(screen.getByRole('button', { name: /后来的进展 2 条/ })); expect(screen.getByText('第一份报告好了')).toBeInTheDocument()
+        click(screen.getByRole('button', { name: '前面还有 1 句' })); expect(await screen.findByText('我看一下')).toBeInTheDocument()
+    })
+    it('no answer before the hand-in: the last words are the answer, as before', async () => {
+        renderAt('/items/i-x', talk([me('q', '查一下'), gave, him('b', '十二款能用', { late: 'more' })]))
+        expect(await screen.findByText('十二款能用')).toBeInTheDocument(); expect(screen.queryByRole('button', { name: /后来的进展/ })).toBeNull()
+    })
+})
+
 describe('an answer that did not come', () => {
     it('says why in words, with 重试 and the original folded away', async () => {
         const reply = vi.fn(async () => {})
@@ -406,5 +433,49 @@ describe('between employees, and what 小哈 answers', () => {
         const decision = { id: 'd', question: '用什么颜色？', options: [{ id: 'a', label: '红', recommended: false }], answer: '浅蓝' }
         renderAt('/items/i-x', { asks: async () => [], asksOfItem: async () => [], ...talk([me('q', '问'), him('a', '答', { blocks: [{ kind: 'ask', decision }] })]) })
         expect(await screen.findByText(/你说：浅蓝/)).toBeTruthy()
+    })
+})
+
+describe('整条换人', () => {
+    const item = async (more: object = {}) => ({ ...(await base.item('i-x')), side: 'team' as const, state: 'busy' as const, ...more })
+    const over = (more: Partial<DataSource> = {}, own: object = {}) => {
+        const dispatch = vi.fn(async (i: DispatchInput) => ({ itemId: i.itemId!, conversationId: 'x' })), given: unknown[] = [], takeBackItem = vi.fn(async (...a: unknown[]) => { given.push(a.slice(0, 3)) })
+        return { dispatch, given, source: { item: () => item(own), items: async () => { const l = await base.items(); return { ...l, items: l.items.map((i) => (i.id === 'i-x' ? { ...i, side: 'team' as const, state: 'busy' as const, ...own } : i)) } }, dispatch, takeBackItem, ...more } as Partial<DataSource> }
+    }
+    it('概览: 归谁 is the name itself; picked where it stands, and 撤回 gives it back', async () => {
+        const { dispatch, given, source } = over()
+        renderAt('/items/i-x', source)
+        click(await screen.findByRole('button', { name: '概览' }))
+        const sheet = await screen.findByRole('dialog', { name: '概览' })
+        expect(within(sheet).queryByRole('link', { name: /橱窗编辑/ })).toBeNull()
+        click(await within(sheet).findByRole('button', { name: /^归谁/ }))
+        expect(screen.queryByRole('option', { name: /小哈/ })).toBeNull()
+        const other = screen.getAllByRole('option').find((o) => !/橱窗编辑/.test(o.textContent!))!
+        click(other)
+        await waitFor(() => expect(given).toEqual([['i-x', expect.not.stringMatching(/^qh$/), null]]))
+        click(await screen.findByRole('button', { name: '撤回' }))
+        await waitFor(() => expect(given[1]).toEqual(['i-x', 'qh', null]))
+        // No words go along: the title is not said to the new owner as if the user had said it.
+        expect(dispatch).not.toHaveBeenCalled()
+    })
+    it('a finished one is not given away: its name leads to the employee', async () => {
+        renderAt('/items/i-x', over({}, { side: 'done' }).source)
+        click(await screen.findByRole('button', { name: '概览' }))
+        const sheet = await screen.findByRole('dialog', { name: '概览' })
+        expect(await within(sheet).findByRole('link', { name: /橱窗编辑/ })).toBeInTheDocument()
+        expect(within(sheet).queryByRole('button', { name: /^归谁/ })).toBeNull()
+    })
+    it('撤回 stands at the newest line that says it changed hands, and only there; the one who did not finish is named', async () => {
+        const { given, source } = over(talk([me('q0', '先做首页'), me('h1', '你把这件交给小文了', { moved: 'mk' }), him('a1', '接手了'), me('h2', '小文把这件交给橱窗编辑了：是橱窗的事', { moved: 'mk' }), him('a2', '我来')]))
+        renderAt('/items/i-x', source)
+        click(await screen.findByRole('button', { name: '撤回' }))
+        await waitFor(() => expect(given).toEqual([['i-x', 'mk', null]]))
+        fireEvent.keyDown(document.body, { key: 'ArrowLeft' })
+        await screen.findByText('你把这件交给小文了')
+        const main = document.querySelector('.m-turn')!
+        expect(within(main as HTMLElement).queryByRole('button', { name: '撤回' })).toBeNull()
+        fireEvent.keyDown(document.body, { key: 'ArrowLeft' })
+        expect(await screen.findByText(/推广策划，停下了，没做完/)).toBeInTheDocument()
+        expect(screen.queryByText(/还没答/)).toBeNull()
     })
 })

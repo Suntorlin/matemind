@@ -60,6 +60,16 @@ describe('SyncEngine.resumeSession settings', () => {
         expect(rpcCalls[0]![9]).toBe('native-id')
     })
 
+    it('a session its line has left is not started beside the line, and stays as it is', async () => {
+        const { engine, store, rpcCalls } = createHarness()
+        const session = store.sessions.getOrCreateSession('slept', { path: '/repo', host: 'dev', machineId: 'machine-1', flavor: 'claude', claudeSessionId: 'native-id' }, null, 'default')
+        engine.setRoundSink({ leftByLine: (id: string) => id === session.id } as never)
+
+        expect(await engine.resumeSession(session.id, 'default')).toMatchObject({ type: 'error', code: 'resume_unavailable' })
+        expect(rpcCalls).toHaveLength(0)
+        expect(store.sessions.getSessionByNamespace(session.id, 'default')).not.toBeNull()
+    })
+
     // claudeAccount = 10, sourceClaudeAccountId = 11
     it('wakes a pinned session under its account, also on the fresh-process fallback', async () => {
         const { engine, store, rpcCalls, internals, spawnedSessionId } = createHarness()

@@ -6,7 +6,7 @@ import type { SyncEngine } from '../../sync/syncEngine'
 import type { WebAppEnv } from '../middleware/auth'
 import { createReportNotesRoutes } from './reportNotes'
 
-function setup(options: { active: boolean; namespace?: string; sessionId?: string | null }) {
+function setup(options: { active: boolean; /** The line of the session takes the words, or refuses them. */ line?: 'takes' | 'refuses'; namespace?: string; sessionId?: string | null }) {
     const store = new Store(':memory:')
     const session = store.sessions.getOrCreateSession('report-notes', {}, null, 'default')
     const report = store.reports.createReport({
@@ -18,7 +18,13 @@ function setup(options: { active: boolean; namespace?: string; sessionId?: strin
     const share = store.reports.createShare({ reportId: report.id, namespace: 'default' })
     const sent: Array<{ sessionId: string; text: string }> = []
     const resumed: string[] = []
+    const told: Array<{ sessionId: string; text: string }> = []
     const engine = {
+        tellLine: async (sessionId: string, text: string) => {
+            if (options.line === 'refuses') throw new Error('这个员工已经不在了')
+            if (options.line) told.push({ sessionId, text })
+            return options.line === 'takes'
+        },
         getSession: () => ({ active: options.active }),
         resumeSession: async (id: string) => {
             resumed.push(id === session.id ? 'session-1' : id)
@@ -39,7 +45,7 @@ function setup(options: { active: boolean; namespace?: string; sessionId?: strin
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text })
     })
-    return { post, sent, resumed, sessionId: session.id }
+    return { post, sent, resumed, told, sessionId: session.id }
 }
 
 describe('report notes to the session', () => {
@@ -59,6 +65,17 @@ describe('report notes to the session', () => {
         expect((await post('note')).status).toBe(200)
         expect(resumed).toEqual(['session-1'])
         expect(sent[0]?.sessionId).toBe('session-2')
+    })
+
+    it('a session that ended and belongs to a line: the line takes the notes, nothing is started beside it', async () => {
+        const { post, sent, resumed, told, sessionId } = setup({ active: false, line: 'takes' })
+        expect((await post('note 7')).status).toBe(200)
+        expect(told).toEqual([{ sessionId, text: expect.stringContaining('note 7') }])
+        expect([resumed, sent]).toEqual([[], []])
+        const refused = setup({ active: false, line: 'refuses' })
+        const response = await refused.post('note')
+        expect([response.status, (await response.json() as { error: string }).error]).toEqual([409, '这个员工已经不在了'])
+        expect(refused.resumed).toEqual([])
     })
 
     it('refuses another namespace and a report without a session', async () => {

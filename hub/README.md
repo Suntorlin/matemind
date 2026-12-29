@@ -102,6 +102,8 @@ See `src/web/routes/` for all endpoints.
 - `GET /api/sessions/:id/messages` - Get messages (paginated).
 - `POST /api/sessions/:id/messages` - Send message.
 
+- `GET /api/sessions/:id/messages/:messageId/media/:n` - Picture `n` of a message. The lists and the event stream send a picture without its bytes: `{ type: 'base64', media_type, data: '', omittedBytes, url }`; `url` is this route. It needs the login header, so a page loads it with `fetch` and shows a blob URL. Kept by the browser for a year.
+
 ### Permissions (`src/web/routes/permissions.ts`)
 
 - `POST /api/sessions/:id/permissions/:requestId/approve` - Approve permission.
@@ -123,7 +125,7 @@ See `src/web/routes/` for all endpoints.
 
 ### Events (`src/web/routes/events.ts`)
 
-- `GET /api/events` - SSE stream for live updates.
+- `GET /api/events` - SSE stream for live updates. `skip=<type>[,<type>]`: event types this client does not use, for example `session-updated`.
 - `POST /api/visibility` - Report client visibility state.
 
 ### Voice (`src/web/routes/voice.ts`)
@@ -253,6 +255,17 @@ See `src/store/index.ts` for SQLite persistence:
 - Machines with runner state.
 - Todo extraction from messages.
 - Users table for Telegram bindings (includes namespace).
+
+### Large pictures (`src/blobs`)
+
+A base64 picture of 8 KB or more in a message or in the HTML page of a report goes into a file, named by its SHA-256: `<MATEMIND_HOME>/v2-attachments/blobs/<2 hex>/<hash>`. The row keeps a reference. Rows from before stay readable. `scripts/v2-blobs.ts` works on them (without `--apply` it only counts):
+
+- `move` puts the pictures of old rows into files. The hub can run. Ctrl-C and a second run are fine. The database file gets smaller only with a `VACUUM`, with the hub stopped.
+- `restore` puts them back. Stop the hub first: it writes much and the hub would wait for seconds. Needed before a hub without `src/blobs` serves report pages.
+- `check` tells missing and damaged files.
+- `gc` puts files that no row names aside (after 24 hours) and deletes them 7 days later. A deleted session leaves its files until then. Nothing runs it by itself.
+
+Backup: `matemind.db` first, then the whole `v2-attachments` folder. In this order every file that the copy names is there. Keep `gc` off while you may still go back to a database copy older than 7 days.
 
 ## Source structure
 

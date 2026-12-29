@@ -15,7 +15,7 @@ export const MAX_CHANGES = 100
 /** memory_changes.action → the kind on the page. */
 const KINDS: Record<string, Kind> = {
     create: 'new', nightly_merge: 'merged', merge_promote: 'promoted', promote_used: 'promoted', promote_principle: 'promoted',
-    supersede: 'replaced', edit: 'replaced', nightly_expire: 'expired',
+    supersede: 'replaced', edit: 'replaced', nightly_expire: 'expired', not_adopted: 'expired',
 }
 
 export function memoryStages(kernel: V2Kernel): MemoryStages {
@@ -53,7 +53,8 @@ function noteOf(action: string, detail: Record<string, string | undefined>): str
     switch (action) {
         case 'create': return detail.status === 'candidate' ? '先当候选，多次用到再生效' : detail.origin === 'user_said' || detail.origin === 'user_edit' ? '你说的，直接生效' : '直接生效'
         case 'nightly_merge': return `合并了${other(detail.text)}`
-        case 'merge_promote': return '又提到了，转为生效'
+        case 'merge_promote': return detail.said ? `你答了${other(detail.said)}，转为生效` : '又提到了，转为生效'
+        case 'not_adopted': return `你答了${other(detail.said)}，和它相反，没采用`
         case 'promote_used': return '干活时用上了，转为生效'
         case 'promote_principle': return '升为原则'
         case 'supersede': return `替换了${other(detail.text)}`

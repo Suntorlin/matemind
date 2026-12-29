@@ -10,8 +10,9 @@ import { parseSpecialCommand } from '@/parsers/specialCommands';
 import { getEnvironmentInfo } from '@/ui/doctor';
 import { startHappyServer } from '@/claude/utils/startHappyServer';
 import { startHookServer } from '@/claude/utils/startHookServer';
-import { hubHasNoPublicShares, shareLinkReminder } from '@/claude/utils/shareLinkReminder';
+import { hubHasNoPublicShares, shareLinkReminder, newReportReminder, TurnReports } from '@/claude/utils/shareLinkReminder';
 import { icloudCdGuard } from '@/claude/utils/icloudCdGuard';
+import { linePolicy } from '@/v2/plugins/linePolicy';
 import { readSettings } from '@/persistence';
 import type { HookResponse } from '@/claude/hooks';
 import { generateHookSettingsFile, cleanupHookSettingsFile } from '@/modules/common/hooks/generateHookSettings';
@@ -177,7 +178,8 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
     });
 
     // Start Matemind MCP server
-    const happyServer = await startHappyServer(session);
+    const turnReports = new TurnReports();
+    const happyServer = await startHappyServer(session, { onReport: (url) => turnReports.add(url) });
     logger.debug(`[START] Matemind MCP server started at ${happyServer.url}`);
 
     // Variable to track current session instance (updated via onSessionReady callback)
@@ -194,17 +196,16 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
     // Start Hook server for receiving Claude session notifications
     const hookServer = await startHookServer({
         onClaudeHook: async (sessionId, data): Promise<HookResponse | void | undefined> => {
-            logger.debug(`[START] Session hook received: ${sessionId}`, data);
 
             if (data.hook_event_name === 'Stop') {
                 // A held Stop is not a turn end: Claude goes on, so the session must not read as ready.
-                const wanted = (await readSettings()).requireShareLink === true;
-                const held = shareLinkReminder(data, wanted && !(await hubHasNoPublicShares(sessionInfo.id, requestHubJson)));
+                const wanted = (await readSettings()).requireShareLink, shares = !!wanted && !(await hubHasNoPublicShares(sessionInfo.id, requestHubJson));
+                const held = wanted === 'new' && shares ? newReportReminder(data, turnReports) : shareLinkReminder(data, wanted === true && shares);
                 if (held) return held;
             }
 
             // Before the session sees it: a blocked tool gets no PostToolUse and would read as running.
-            const blocked = icloudCdGuard(data);
+            const blocked = icloudCdGuard(data) ?? linePolicy.guard(data);
             if (blocked) return blocked;
 
             return currentSessionRef.current?.applyClaudeHookEvent(data);
@@ -549,7 +550,7 @@ export async function runClaude(options: StartOptions = {}): Promise<void> {
         const specialCommand = parseSpecialCommand(message.content.text);
 
         // Format message text with attachments for Claude
-        const formattedText = withDispatchReminder(formatMessageWithAttachments(message.content.text, message.content.attachments));
+        const formattedText = linePolicy.take(withDispatchReminder(formatMessageWithAttachments(message.content.text, message.content.attachments)), message.meta);
 
         if (specialCommand.type === 'compact') {
             logger.debug('[start] Detected /compact command');

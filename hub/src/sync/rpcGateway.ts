@@ -192,13 +192,24 @@ export class RpcGateway {
         return await this.sessionRpc(sessionId, method, params, 10_000)
     }
 
+    /** The connection the CLI of a session answers on now, or null: none, or it has not said yet what it answers. A new one after each reconnect. */
+    cliConnection(sessionId: string): string | null {
+        const id = this.rpcRegistry.getSocketIdForMethod(`${sessionId}:round-query`)
+        return id && this.io.of('/cli').sockets.has(id) ? id : null
+    }
+
     /** 休眠: ps, lsof and closing what is left take a while on a busy machine. */
     async sleepRpc(sessionId: string, method: 'sleep-check' | 'sleep-now'): Promise<unknown> {
         return await this.sessionRpc(sessionId, method, {}, 45_000)
     }
 
-    async killSession(sessionId: string): Promise<void> {
-        await this.sessionRpc(sessionId, 'killSession', {})
+    async killSession(sessionId: string, timeoutMs?: number): Promise<void> {
+        await this.sessionRpc(sessionId, 'killSession', {}, timeoutMs)
+    }
+
+    /** The runner ends the process of a session itself: for one that does not hear killSession any more. */
+    async stopRunnerSession(machineId: string, sessionId: string): Promise<void> {
+        await this.machineRpc(machineId, 'stop-session', { sessionId })
     }
 
     async claudeAccounts(machineId: string, operation: 'get' | 'save' | 'check', payload: unknown = {}): Promise<unknown> {

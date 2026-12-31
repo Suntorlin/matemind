@@ -2,13 +2,13 @@ import { inTwo } from '@/i18n/runtime'
 import { useMemo, useRef } from 'react'
 import { useIsHandbook, useKeepHandbook } from '@/hooks/queries/useGallery'
 import { useAsks, useAsksOfItem, useDispatch, useReopenAsk, useReply, useReport } from '../api/hooks'
-import type { Ask as AskItem, ItemAsk } from '../api/desk'
+import { isAsked, type Ask as AskItem, type ItemAsk } from '../api/desk'
 import type { Attachment, Report } from '../api/model'
 import { Ask, Dock, Fail, IconBack, IconButton, P, Page, Slot, TextButton, Work, NoteAsk, jumpTo, parseReport, refsFor, toast, useBack, useEmployeeMap, useGo, useNoteSets, useOptionalApi, saysNo, why } from '../kit'
 import { hintOf } from '../api/hub'
 import { HeldNote } from './heldNote'
 import { LostQuestion, useLost } from './lostAsk'
-import { Advice, LockMark, WENT, answerWords, online, useAnswers } from './answering'
+import { Advice, AskedBack, LockMark, WENT, answerWords, online, useAnswers } from './answering'
 import { ItemReports } from './itemReports'
 import { ReportArticle, askDecision, leaveReport } from './reading'
 
@@ -19,7 +19,7 @@ export function ReportPage(props: { id: string; /** The question it was opened f
     const q = useReport(props.id), back = useBack(), go = useGo(), asks = useAsks(), late = useRef<ReturnType<typeof useLost>['late']>(() => undefined), answers = useAnswers((...x) => late.current(...x))
     const r = q.data, all = useAsksOfItem('-', r ? [r.id] : []).data ?? [], now = (asks.data ?? []).filter((a) => a.reportId && (a.reportId === props.id || a.reportId === r?.id))
     // Also what the list of open ones does not have: questions of a report of the old system, and what was answered before.
-    const more = r ? all.filter((a) => !now.some((x) => x.id === a.id)) : [], open = answers.arrange([...now, ...more.filter((a) => a.answer === null)])
+    const more = r ? all.filter((a) => !now.some((x) => x.id === a.id)) : [], open = answers.arrange([...now, ...more.filter(isAsked)])
     const before = more.filter((a) => a.answer !== null && !answers.settled.has(a.id)), unsaid = open.filter((a) => !answers.settled.has(a.id))
     const lost = useLost(answers.shown().filter((a) => !answers.settled.has(a.id)), asks.data ? [...now, ...all] : undefined)
     late.current = lost.late
@@ -33,9 +33,12 @@ export function ReportPage(props: { id: string; /** The question it was opened f
     )
 }
 
+/** The report itself says what it is about, and has the pictures. */
+const ALONE = { background: '', detail: undefined, pictures: undefined }
+
 function Side(props: { report: Report; lost: ReturnType<typeof useLost>; asks: AskItem[]; /** Comes to the top, and is the one at hand. */ here?: string; /** Answered on another day. */ before: ItemAsk[]; /** The ones that really wait: only these are taken by 全部按推荐. */ native: AskItem[]; answers: ReturnType<typeof useAnswers> }) {
     const reopen = useReopenAsk()
-    const { settled, pick, say, undo, drop, advise, busy, errors } = props.answers
+    const { settled, asked, pick, say, undo, drop, advise, busy, errors } = props.answers
     const parsed = useMemo(() => (props.report.page ? null : parseReport(props.report.markdown ?? props.report.body)), [props.report])
     const open = props.asks.filter((a) => !settled.has(a.id)), at = open.find((a) => a.id === props.here) ?? open[0], waiting = open.filter((a) => props.native.some((x) => x.id === a.id))
     return (
@@ -47,7 +50,7 @@ function Side(props: { report: Report; lost: ReturnType<typeof useLost>; asks: A
             {props.asks.map((a) => {
                 const said = settled.get(a.id)?.said
                 const refs = parsed && !said ? refsFor(parsed, `${a.question} ${a.why ?? ''} ${a.options.map((o) => o.label).join(' ')}`) : []
-                return <Slot key={a.id} here={a.id === at?.id} turn={props.here && at?.id === props.here ? 1 : 0} mark={!said && a.id === props.here && props.asks.length > 1}><Ask decision={{ ...askDecision(a), answer: said }} hint={said ? undefined : hintOf(a)} why={said ? undefined : a.why ?? undefined} refs={refs.map((x) => ({ label: x.label, onJump: () => jumpTo(x.id) }))} quiet={a !== at} onPick={(o) => pick(a, o)} own={said ? undefined : { draft: `own:${a.id}`, onSay: (t) => say(a, t) }} busy={busy} tools={nobody(props.report) ? a.lock ? <LockMark ask={a} /> : null : <>{a.lock ? <LockMark ask={a} /> : null}<NoteAsk report={props.report.id} question={a.question} /></>} foot={said ? <TextButton onClick={() => undo(a)}>撤回</TextButton> : <TextButton disabled={busy} onClick={() => drop(a)}>不用定了</TextButton>} />{!said && errors.has(a.id) ? <Fail what="没定成" error={errors.get(a.id)!.error} onRetry={saysNo(errors.get(a.id)!.error) ? undefined : errors.get(a.id)!.again} /> : null}</Slot>
+                return <Slot key={a.id} here={a.id === at?.id} turn={props.here && at?.id === props.here ? 1 : 0} mark={!said && a.id === props.here && props.asks.length > 1}><Ask decision={{ ...askDecision(a), ...(a.background === undefined ? {} : ALONE), answer: said }} hint={said ? undefined : hintOf(a)} why={said ? undefined : a.why ?? undefined} refs={refs.map((x) => ({ label: x.label, onJump: () => jumpTo(x.id) }))} quiet={a !== at} onPick={(o) => pick(a, o)} own={said ? undefined : { draft: `own:${a.id}`, onSay: (t) => say(a, t) }} busy={busy} tools={nobody(props.report) ? a.lock ? <LockMark ask={a} /> : null : <>{a.lock ? <LockMark ask={a} /> : null}<NoteAsk report={props.report.id} question={a.question} /></>} foot={said ? <TextButton onClick={() => undo(a)}>撤回</TextButton> : <TextButton disabled={busy} onClick={() => drop(a)}>不用定了</TextButton>} />{!said && errors.has(a.id) ? <Fail what="没定成" error={errors.get(a.id)!.error} onRetry={saysNo(errors.get(a.id)!.error) ? undefined : errors.get(a.id)!.again} /> : null}{!said && asked.has(a.id) ? <AskedBack who={a.employeeId} words={asked.get(a.id)!} busy={busy} onDecide={() => void say(a, asked.get(a.id)!, [], true)} /> : null}</Slot>
             })}
             {props.before.map((a) => <Slot key={a.id} here={false} turn={0}><Ask decision={{ ...askDecision(a), answer: answerWords({ answer: a.answer!, options: a.options }) }} onPick={() => undefined} foot={<TextButton onClick={() => { reopen.mutateAsync([a.id]).then(() => toast('撤回了'), (e: unknown) => toast(`没撤回：${why(e)}`)) }}>撤回</TextButton>} /></Slot>)}
         </>

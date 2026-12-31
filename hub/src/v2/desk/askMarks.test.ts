@@ -191,6 +191,20 @@ describe('先放着', () => {
         await t.mark('later', [id], { until: t.clock.now() + 1000 }); await t.mark('open', [id])
         expect((await t.list()).items).toHaveLength(1)
     })
+    test('nor is it asked anywhere else until then: 收件箱, its item, and its report', async () => {
+        const t = await desk(), id = await t.askUser(), until = t.clock.now() + 3_600_000
+        t.report('R1', '方案', DECIDE('先后？', '先甲', '先乙'), { sessionId: t.item.sessionId })
+        const report = (await t.list()).items.find((a) => a.reportId === 'R1').id
+        const inbox = async () => ['?status=open', '?status=open&per=kind', '?status=open&kind=decision'].map(async (q) => (await t.http('GET', `/inbox${q}`)).body.items.filter((i: any) => i.kind === 'decision').length)
+        const place = () => t.rt.standings().of(t.s.line(t.item.lineId)!).place
+        const ofItem = async () => (await t.http('GET', `/items/${t.item.lineId}/asks?reports=R1`)).body.items.map((a: any) => [a.answer, a.snoozedUntil])
+        expect(await Promise.all(await inbox())).toEqual([1, 1, 1]); expect(place()).toBe('ask'); expect(await ofItem()).toEqual([[null, undefined]])
+        await t.mark('later', [id, report], { until })
+        expect(await Promise.all(await inbox())).toEqual([0, 0, 0]); expect(place()).not.toBe('ask'); expect(await ofItem()).toEqual([[null, until]])
+        // Its time comes, and no table changes with that: also an answer that was kept is made anew.
+        t.clock.advance(3_600_001)
+        expect(await Promise.all(await inbox())).toEqual([1, 1, 1]); expect(place()).toBe('ask'); expect(await ofItem()).toEqual([[null, undefined]])
+    })
 })
 
 describe('a newer report asks it again', () => {

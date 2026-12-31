@@ -3,6 +3,8 @@ import type { Attachment } from './model'
 
 /** The item a question belongs to, also when a helper under it asked. The hub sends it beside the contract. */
 export const itemOfAsk = (a: Ask): string | null => (a as { itemId?: string }).itemId ?? a.lineId
+/** It waits for the user now: not answered, not closed, not put off. */
+export const isAsked = (a: ItemAsk): boolean => a.answer === null && !a.snoozedUntil
 export type { Ask, Handover, HeldAsk, ItemAsk, ItemGroup, MemoryStages, Overview, Plan, PlanGroup, PlanPart }
 /** note: what the user should know about it (已经建好，员工还暂停着). merged: the rule was there before, so 撤回 must not touch it. messageId: the words went into an item that was open before; 撤回 takes these words back. */
 /** pinned: a time = pinned since then, so 撤回 puts it back in its old place. */
@@ -30,8 +32,8 @@ export interface DeskSource {
     asksOfItem(itemId: string, reports: string[]): Promise<ItemAsk[]>
     /** 置顶 and 挂起 of items. archived: only false, to let go of a mark from when there was 归档. */
     markItems(ids: string[], mark: ItemMarks): Promise<void>
-    /** An option, the user's own words, or both. stillOpen: the words were kept, but the question still needs an option. */
-    answerAsk(id: string, answer: { optionId?: string; note?: string }, requestId?: string): Promise<{ stillOpen?: true } | void>
+    /** An option, the user's own words, or both. stillOpen: the words were kept, but the question still needs an option. asked: they only asked, and went to the employee. decided: they are meant as a decision all the same. */
+    answerAsk(id: string, answer: { optionId?: string; note?: string; decided?: true }, requestId?: string): Promise<{ stillOpen?: true; asked?: true } | void>
     reopenAsk(id: string): Promise<void>
     /** What became of questions a page still shows and asks() has no more. */
     askStates(ids: string[]): Promise<AskFate[]>

@@ -35,6 +35,8 @@
 .m-fold { list-style: none; } .m-fold > summary { cursor: pointer; list-style: none; } .m-fold > summary::-webkit-details-marker { display: none; }
 .m-fold > summary:hover { background: var(--bg-fill); } .m-fold > summary:active { background: var(--bg-fill-hover); }
 .m-fold__chev { transition: transform .16s var(--ease-out); } .m-fold[open] > summary .m-fold__chev { transform: rotate(180deg); }
+/* 操作记录: open, the whole of what was done. */
+.m-oprec > .m-fold[open] > summary .m-row__t { white-space: normal; }
 .m-fold__in { padding-bottom: 16px; } .m-fold__in--lead { padding-inline-start: 36px; }
 
 

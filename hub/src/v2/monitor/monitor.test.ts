@@ -317,11 +317,10 @@ describe('plan §12 rows added without lines code (rows 4, 7, 13, 14, 17, 18)', 
         expect((db.query("SELECT DISTINCT json_extract(payload, '$.lineId') AS l FROM outbox WHERE topic = 'line.close' ORDER BY l").all() as { l: string }[]).map((r) => r.l)).toEqual(['D', 'F'])
     })
 
-    test('row 18: an issue untouched 3 days is raised once; after 7 days it expires', async () => {
+    test('an issue nobody mentions for 7 days expires', async () => {
         const { app, db, clock } = await bootMonitor()
         db.query("INSERT INTO issues (id, namespace, text, status, created_at, updated_at) VALUES ('is1', 'default', 'vm 内存不足', 'open', ?, ?)").run(T0, T0)
         await app.tick(clock.advance(3 * 24 * 60 * MIN + MIN))
-        expect(inbox(db, 'rule:patrol.issue_escalate:issue:is1')).toBe(1)
         expect(db.query("SELECT status FROM issues WHERE id = 'is1'").get()).toEqual({ status: 'open' })
         await app.tick(clock.advance(4 * 24 * 60 * MIN))
         expect(db.query("SELECT status FROM issues WHERE id = 'is1'").get()).toEqual({ status: 'expired' })
@@ -507,45 +506,6 @@ describe('auth sweep: unknown and stale accounts', () => {
         // A day later nothing new about a1: it is out of use, the sweep drops it and the item closes.
         await app.tick(clock.advance(24 * 60 * MIN))
         expect(db.query("SELECT status FROM inbox_items WHERE dedupe_key = 'rule:account_auth:account:a1'").get()).toEqual({ status: 'done' })
-    })
-})
-
-describe('inbox items carry the employee and the line (v2-web)', () => {
-    test('the same issue told twice, also by two employees, has one card; one that has its own card keeps it', async () => {
-        const { app, db, clock } = await bootMonitor()
-        const issue = (id: string, employee: string, text: string, at: number) => db.query("INSERT INTO issues (id, namespace, employee_id, text, status, source, created_at, updated_at) VALUES (?, 'default', ?, ?, 'open', 'log', ?, ?)").run(id, employee, text, at, at)
-        const cards = () => db.query("SELECT dedupe_key AS k, count FROM inbox_items WHERE status = 'open' AND dedupe_key LIKE 'rule:patrol.issue_escalate:%' ORDER BY k").all()
-        issue('a', 'e1', '本机日历授权（example cli）已过期，需用户重跑 example login。', T0)
-        issue('b', 'e2', '日历读不了：本机 example cli 授权过期，需 sam 跑 example login', T0 + 1)
-        issue('c', 'e1', '首页菜单打开后偏到一边', T0 + 2)
-        await app.tick(clock.advance(3 * 24 * 60 * MIN + MIN))
-        expect(cards()).toEqual([{ k: 'rule:patrol.issue_escalate:issue:a', count: 2 }, { k: 'rule:patrol.issue_escalate:issue:c', count: 1 }])
-        // From before cards were shared: it stays.
-        app.kernel.inbox.put({ kind: 'fault', title: '遗留问题', lineId: null, employeeId: 'e2', dedupeKey: 'rule:patrol.issue_escalate:issue:b', payload: { ruleKey: 'patrol.issue_escalate', target: 'issue:b', detail: 'x' } })
-        await app.tick(clock.advance(10 * MIN))
-        await app.tick(clock.advance(10 * MIN))
-        expect(cards()).toHaveLength(3)
-        // The oldest is solved: its card goes.
-        db.query("UPDATE issues SET status = 'closed' WHERE id IN ('a','b')").run()
-        await app.tick(clock.advance(10 * MIN))
-        expect(cards()).toEqual([{ k: 'rule:patrol.issue_escalate:issue:c', count: 1 }])
-    })
-
-    test('issue_escalate fills employeeId from the issue, lineId from a source that names a line', async () => {
-        const { app, db, clock } = await bootMonitor()
-        line(db, 'L1', { kind: 'clone', employee: 'emp-a' })
-        const issue = (id: string, employee: string | null, source: string) =>
-            db.query("INSERT INTO issues (id, namespace, employee_id, text, status, source, created_at, updated_at) VALUES (?, 'default', ?, ?, 'open', ?, ?, ?)").run(id, employee, `问题 ${id}`, source, T0, T0)
-        issue('i-mig', 'emp-b', 'v1:employee_issues:abc')
-        issue('i-log', 'emp-a', 'line:L1')
-        issue('i-gone', 'emp-c', 'line:no-such-line')
-        await app.tick(clock.advance(3 * 24 * 60 * MIN + MIN))
-        const rows = db.query("SELECT dedupe_key, employee_id, line_id FROM inbox_items WHERE dedupe_key LIKE 'rule:patrol.issue_escalate:%' ORDER BY dedupe_key").all()
-        expect(rows).toEqual([
-            { dedupe_key: 'rule:patrol.issue_escalate:issue:i-gone', employee_id: 'emp-c', line_id: null },
-            { dedupe_key: 'rule:patrol.issue_escalate:issue:i-log', employee_id: 'emp-a', line_id: 'L1' },
-            { dedupe_key: 'rule:patrol.issue_escalate:issue:i-mig', employee_id: 'emp-b', line_id: null },
-        ])
     })
 })
 

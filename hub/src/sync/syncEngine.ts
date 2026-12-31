@@ -27,6 +27,7 @@ import { GroupService, type GroupMentionRoute, type GroupWithDetails } from './g
 import { MachineCache, type Machine, type MachineSettingsPatch, type RegisterRunnerResult } from './machineCache'
 import type { SleepPort as V2SleepLayer } from '../v2/lines/sleep'
 import { spawnOutcomeUnknown } from '../v2/lines/errors'
+import { userWords } from '../v2/lines/released'
 import { MachineOfflineMonitor } from './machineOfflineMonitor'
 import type { FoundMedia } from '../blobs/messageMedia'
 import { MessageService } from './messageService'
@@ -1374,6 +1375,33 @@ export class SyncEngine {
             employeeId,
             isMain: !!employee && employee.mainSessionId === sessionId,
             title: employee?.name ?? meta?.name ?? meta?.summary?.text ?? null
+        }
+    }
+
+    /** v2: how a session began, and whether it surely holds nothing: only events (such as the account it runs on), no words and no work. */
+    v2SessionStart(sessionId: string): { machineId: string | null; pid: number | null; byRunner: boolean; createdAt: number; empty: boolean } | null {
+        const session = this.getSession(sessionId)
+        if (!session) return null
+        const said = this.store.messages.getMessages(sessionId, 50)
+        const isEvent = (content: unknown) => {
+            const m = content as { role?: string; content?: { type?: string } } | null
+            return m?.role === 'agent' && m.content?.type === 'event'
+        }
+        return {
+            machineId: session.metadata?.machineId ?? null, pid: session.metadata?.hostPid ?? null, byRunner: session.metadata?.startedBy === 'runner',
+            createdAt: session.createdAt, empty: !session.thinking && said.length < 50 && said.every((m) => isEvent(m.content))
+        }
+    }
+
+    /** v2: the words the user typed into a session after this time, oldest first. */
+    v2SaidSince(sessionId: string, since: number): { id: string; at: number; text: string }[] {
+        const said: { id: string; at: number; text: string }[] = []
+        for (let before: number | undefined; ;) {
+            const page = this.store.messages.getMessages(sessionId, 200, before)
+            const fresh = page.filter((m) => m.createdAt > since)
+            said.unshift(...fresh.flatMap((m) => { const text = userWords(m.content); return text === null ? [] : [{ id: m.id, at: m.createdAt, text }] }))
+            if (page.length < 200 || fresh.length < page.length) return said
+            before = page[0]!.seq
         }
     }
 

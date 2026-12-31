@@ -152,7 +152,7 @@ export class MemoryService {
         return outcome
     }
 
-    async writeAnswer(answer: Answer, request: Pick<WriteRequest, 'coordinates' | 'sourceRefs' | 'actor'>): Promise<MemoryWriteOutcome | null> {
+    async writeAnswer(answer: Answer, request: Pick<WriteRequest, 'coordinates' | 'sourceRefs' | 'actor' | 'at'>): Promise<MemoryWriteOutcome | null> {
         if (!worthKeeping(answer)) return null
         return this.pipeline.writeOne({ ...request, text: answerText(answer), origin: 'decision', answer })
     }
@@ -348,7 +348,7 @@ export class MemoryService {
      * 7 days is not asked again (for example "later" on a trial facet value). Returns how many were put.
      * Conflicts are not here: they are looked at again first (checkConflicts) and asked at most once a week (postConflicts).
      * No card for 「升为原则？」. Nothing waits for it: a lesson works as a lesson, no rule is made without the
-     * user, and 「置顶」 on the memory page makes every start carry it. The morning report says how many are used a lot.
+     * user, and 「置顶」 on the memory page makes every start carry it.
      */
     postDecisions(): number {
         const decisions = this.decisions()
@@ -425,7 +425,7 @@ export class MemoryService {
         this.store.change(a.id, action, 'system:memory', { text: a.text, other: b.id, otherText: b.text, excludes, from: a.sourceRefs }, { op: 'reconflict', a: a.id, b: b.id, aStatus: a.status, bStatus: b.status })
     }
 
-    /** The user took back that both stand (from the morning report): then they decide it, not the judge again. */
+    /** The user took back that both stand (on the page): then they decide it, not the judge again. */
     private partedByUser(a: string, b: string): boolean {
         return !!this.store.db.query("SELECT 1 FROM memory_changes WHERE namespace = ? AND memory_id = ? AND action IN ('conflict_stands','user_newer','agent_newer') AND undone_at IS NOT NULL AND json_extract(detail, '$.other') = ? LIMIT 1").get(this.store.namespace, a, b)
     }
@@ -642,7 +642,7 @@ export class MemoryService {
         return change.undo?.op === 'unsupersede' && change.undo.newId === memoryId ? change.undo.oldId : memoryId
     }
 
-    /** Undo one change (from the morning report or the page). */
+    /** Undo one change (from the page). */
     undo(changeId: string, actor = 'user'): boolean {
         const change = this.store.getChange(changeId)
         if (!change || change.undoneAt || !change.undo) return false

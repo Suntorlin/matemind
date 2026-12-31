@@ -12,7 +12,7 @@
  *   5. only after commit, run RPCs (spawn, inject, abort, archive) as "effects".
  */
 import { StartUpdates } from './startUpdates'
-import { isCloseNotice, SETTLE_MS, titleOf, withClosed, withoutClosed } from './closeNotice'
+import { askedByClosed, isCloseNotice, SETTLE_MS, titleOf, withClosed, withoutClosed } from './closeNotice'
 import { STUCK_GROUP, nameOfLine } from '../monitor/stuck'
 import { allowedWorkdirRoots, workdirRefusal } from '../kernel/workdirs'
 import type { Database } from 'bun:sqlite'
@@ -54,15 +54,20 @@ import { LineRefusal, refuse, spawnOutcomeUnknown } from './errors'
 import { checkFollowUp, checkTalk } from './talk'
 import { changesOf } from '../kernel/changes'
 import { answerOf, safeLine } from './conclusion'
+import { behindNote } from './behind'
+import { brokenByOf, brokenMark, brokenNote, openSteps, stopsBehind, stopsWaiting, type Stop } from './breakOff'
+import { readByOf } from './readBy'
 import { AGAIN_NOTE, clockOf, lastAfterRefusal, quotaMark, quotaWaitOf, quotaWaitUntil } from './quotaWait'
 import { asBefore, isCalling, needsUser, runCardKey, runOf, type RunOf } from './runReports'
 import { LINE_OUTBOX_TOPICS, type LineOutboxPayload } from './ports'
 import { createHash } from 'node:crypto'
 import { tellInbox } from '../kernel/sqlPorts'
+import { mark } from '../desk/marks'
 import { buildHandoff, HANDED_LIMITS, HANDED_MARK, handedAt, userNamed } from './handoff'
 import { sleepNote } from './sleep'
+import { newsOf } from './waits'
 import { NO_PUBLIC_SHARES_NOTE, PUBLIC_SHARES_NOTE } from '../kernel/flags'
-import { LEASE_EXPIRED, LineStore, RUNNER_LOST, type LineRow, type QueueRow, type RoundRow, type SpawnRow } from './store' // public-safety: allow
+import { LEASE_EXPIRED, LineStore, RUNNER_LOST, type HoldRow, type LineRow, type QueueRow, type RoundRow, type SpawnRow } from './store'
 
 const randomUUID = (): string => crypto.randomUUID()
 
@@ -318,10 +323,15 @@ class Tx {
 const STOPPED = 'stopped by the user'
 /** A stop is done in 2 to 3 seconds. After this long it has not reached the session. */
 const STOP_SLOW_MS = 15_000
+/** Something runs in the background of a session that is to stop: its CLI is asked again after this. */
+const STOP_LOOK_MS = 5_000
 /** An employee hands its item over from inside its own round: so long its session has to hear that it is done, and to say its last words. */
 const LAST_WORDS_MS = 30_000
 /** After 放开它, no new session starts before the old process is gone; at the latest after this long. */
 const RELEASE_HOLD_MS = 10 * 60_000
+
+/** Look this often for waits that are over. */
+const WAITS_LOOK_MS = 5_000
 
 const ACTIVE_STATUSES = new Set<LineStatus>(['opening', 'running', 'blocked', 'delivered'])
 const isActive = (l: LineRow | null): l is LineRow => !!l && ACTIVE_STATUSES.has(l.status)
@@ -1305,6 +1315,7 @@ export class LineScheduler {
                     if (actor.kind === 'user') {
                         for (const h of this.store.activeHoldsOn([dest.id])) if (h.reason === QUICK_HOLD) this.store.releaseHold(h.id, this.now())
                         if (isActive(dest)) this.takeOverInTx(dest)
+                        this.endSnoozeInTx(tx, dest)
                         // Words that wait for quota go with these: the user may have added an account.
                         this.endQuotaWaitInTx(dest.id)
                     }
@@ -1327,6 +1338,29 @@ export class LineScheduler {
                 return { queueIds }
             }),
         )
+    }
+
+    /**
+     * The user speaks in a thing they had put aside (挂起), or answers it: then it is not put aside any more, and is on their list again.
+     * Only 挂起 ends so, on this line and on the item it is a part
+     * of; every other hold stays, and so does what stands on the dialogue of the employee above.
+     */
+    private endSnoozeInTx(tx: Tx, line: LineRow): void {
+        const lines = this.store.ancestry(line.id).filter((l) => l.id === line.id || !LINE_KIND_REGISTRY[l.kind].resident), now = this.now()
+        // As when its time is over: a frozen instance starts nothing by it.
+        for (const h of this.store.activeHoldsOn(lines.map((l) => l.id))) if (h.reason === 'snooze') this.updateInTx(tx, { kind: 'system', component: 'lines' }, { requestId: `spoke:${h.id}`, lineId: h.line_id, action: 'resume', holdId: h.id })
+        const aside = lines.filter((l) => this.db.query('SELECT 1 FROM item_marks WHERE namespace = ? AND line_id = ? AND snoozed_until > ?').get(l.namespace, l.id, now) !== null)
+        if (aside.length) mark(this.kernel, { lineIds: aside.map((l) => l.id), snoozedUntil: null })
+    }
+
+    /** Words the user said after they put the thing aside, and that still lie there: an answer on a card, or from before this was so. */
+    private async endSnoozesSpokenIn(): Promise<void> {
+        const held = this.db.query<HoldRow, [string]>("SELECT h.* FROM line_pause_holds h JOIN work_lines w ON w.id = h.line_id WHERE h.released_at IS NULL AND h.reason = 'snooze' AND w.namespace = ?").all(this.kernel.namespace)
+        for (const h of held) {
+            const spoke = this.store.subtree(h.line_id).find((l) => isActive(l) && this.db.query(`SELECT 1 FROM line_queue q JOIN line_commands c ON c.id = q.command_id WHERE q.destination_line_id = ? AND q.status = 'pending' AND q.created_at >= ?
+                AND q.kind = 'message' AND q.sender_line_id IS NULL AND (c.actor_id = 'user' OR c.request_id LIKE 'answered:%') LIMIT 1`).get(l.id, h.started_at) !== null)
+            if (spoke) await this.write((tx) => this.endSnoozeInTx(tx, spoke))
+        }
     }
 
     /** quotaWait.ts: the words of this line that wait for quota may go now. */
@@ -1498,9 +1532,18 @@ export class LineScheduler {
         try { note = items.length ? this.kernel.roundNotes?.note(round.destination_line_id, round.id) ?? '' : '' } catch (error) { console.warn('[lines] round goes without its notes:', error) }
         try { note = [note, items.length ? sleepNote(this.kernel, round.destination_line_id, round.id) : ''].filter(Boolean).join('\n') } catch (error) { console.warn('[lines] round goes without what happened while it slept:', error) }
         if (this.store.roundItems(round.id).some((q) => quotaWaitOf(q.error) !== null)) note = [AGAIN_NOTE, note].filter(Boolean).join('\n')
+        try { note = [brokenNote(this.db, round), this.behind(round), note].filter(Boolean).join('\n') } catch (error) { console.warn('[lines] round goes without what its sender wrote next:', error) }
         const last = items.at(-1)
         if (note && last) last.text += `${last.text.includes(BACKGROUND_MARK) ? '\n' : BACKGROUND_MARK}${note}`
-        return { roundId: round.id as never, attemptId, bindingVersion: round.binding_version, items }
+        const readBy = readByOf(this.db, round)
+        return { roundId: round.id as never, attemptId, bindingVersion: round.binding_version, items, ...(readBy ? { readBy } : {}) }
+    }
+
+    /** What the senders of this round wrote next (behind.ts). What is paused or closed does not come, so it is not shown. */
+    private behind(round: RoundRow): string {
+        const now = this.now()
+        const free = (q: QueueRow) => isActive(this.store.line(q.control_line_id)) && !this.isPaused(q.control_line_id, now)
+        return [stopsBehind(this.db, round, this.isAbove, free), behindNote(this.db, round, free, (q) => this.senderLabel(q).from ?? '')].filter(Boolean).join('\n')
     }
 
     /** Send (or resend with the same roundId) one round. */
@@ -1634,7 +1677,9 @@ export class LineScheduler {
         if (!this.store.casRound(round.id, ['claimed', 'sent', 'running'], to, { outcome, finished_at: now, turn_message_id: turnMessageId, lease_until: null })) return
         tx.hook('round.complete')
         const all = this.store.roundItems(round.id)
-        const over = outcome === 'success' ? [] : all.filter((q) => q.error === STOPPED), items = all.filter((q) => !over.includes(q))
+        // 'failed' too: that is how the ledger of the CLI keeps a round that was broken off, when its ready got lost.
+        const broken = outcome === 'success' ? [] : this.endBrokenInTx(tx, all)
+        const over = outcome === 'success' ? [] : all.filter((q) => q.error === STOPPED), items = all.filter((q) => !over.includes(q) && !broken.includes(q))
         if (over.length) this.store.setQueueStatus(over.map((q) => q.id), 'canceled', now, { error: STOPPED })
         const dest = this.store.line(round.destination_line_id)!
         this.ev({ type: 'round_end', lineId: dest.id as never, data: { roundId: round.id, outcome, messageId: turnMessageId ?? '' } }, `round_end:${round.id}`)
@@ -1661,7 +1706,7 @@ export class LineScheduler {
             this.store.setQueueStatus(items.map((q) => q.id), 'failed', now, { error: 'turn failed' })
             for (const q of items) this.noticeSenderInTx(tx, q, this.noticeText('failed', q.text, `Your message to line ${q.destination_line_id} failed in its session.`))
         } else {
-            this.store.setQueueStatus(items.map((q) => q.id), 'completed', now, items.some((q) => quotaWaitOf(q.error) !== null) ? { error: null } : {})
+            this.store.setQueueStatus(items.map((q) => q.id), 'completed', now, items.some((q) => quotaWaitOf(q.error) !== null || brokenByOf(q.error) !== null) ? { error: null } : {})
             for (const q of items) this.afterItemCompletedInTx(tx, q)
         }
         tx.add({ type: 'dispatch', lineId: round.destination_line_id })
@@ -2428,6 +2473,16 @@ export class LineScheduler {
         return `${spec?.title ? `「${titleOf(spec.title)}」` : '同事'}（${spec?.employee_id ? `employee/${spec.employee_id}, ` : ''}line/${id}）`
     }
 
+    /**
+     * The sender closes the line itself, and this very message was handed in to it already (a hand-in to the sender made after the message
+     * was sent): nothing is half done, so the notice and the round it wakes are empty. A message sent after
+     * the hand-in, such as a rework, has no hand-in of its own yet, so it is told as before. Closed by the user or by another line: told.
+     */
+    private closedByAfterHandIn(q: QueueRow, lineId: string): boolean {
+        if (!q.sender_line_id || this.eventActor !== `line:${q.sender_line_id}`) return false
+        return !!this.db.query(`SELECT 1 FROM deliveries WHERE line_id = ? AND to_line_id = ? AND created_at >= ? LIMIT 1`).get(lineId, q.sender_line_id, q.created_at)
+    }
+
     /** After lines reached a terminal state: release slots and bindings, cancel queue rows, stop sessions. */
     private closeSideEffectsInTx(tx: Tx, lines: LineRow[], reason: string, told?: string): QueueRow[] {
         const now = this.now(), ranOfTold: QueueRow[] = []
@@ -2452,6 +2507,7 @@ export class LineScheduler {
                 this.store.setQueueStatus(ran.map((q) => q.id), 'uncertain', now, { error: `${reason} (it was running)` })
                 for (const q of ran) {
                     if (told && q.sender_line_id === told) ranOfTold.push(q)
+                    else if (this.closedByAfterHandIn(q, l.id)) continue
                     else this.noticeSenderInTx(tx, q, this.noticeText('uncertain', q.text, `${this.closer(q.sender_line_id)}关了《${titleOf(this.store.spec(l.id)?.title)}》（line/${l.id}）。你发去的这条当时正在做，可能做了一半。`))
                 }
                 tx.outbox({ topic: 'lines.abort', payload: { topic: 'lines.abort', agent: this.agentOf(l.id), sessionId: round.session_id, roundId: round.id, bindingVersion: round.binding_version } })
@@ -2830,6 +2886,60 @@ export class LineScheduler {
         return true
     }
 
+    private readonly isAbove = (lineId: string, of: string): boolean => lineId !== of && this.isAncestor(lineId, of)
+
+    /**
+     * What ends with a session when its round is broken off: commands in the background, sub-agents (breakOff.ts). The session layer
+     * sets it (connectV1). null, or no answer: nobody can tell, so nothing is broken off.
+     */
+    backgroundProbe: ((sessionId: string) => Promise<string[]>) | null = null
+    /** Rounds whose CLI is being asked, or had something in the background: not asked again before then. */
+    private readonly stopLook = new Map<string, number>()
+
+    /** 叫停 of the user or of the line above: the round that runs ends at the next place where nothing is cut in half, and the words are read (breakOff.ts). */
+    private async breakOff(stop: Stop): Promise<void> {
+        const { round } = stop, now = this.now()
+        const free = () => openSteps(this.db, round.session_id, round.created_at)?.length === 0
+        if (!this.backgroundProbe || (this.stopLook.get(round.id) ?? 0) > now || !free()) return
+        this.stopLook.set(round.id, now + STOP_LOOK_MS)
+        let behind: string[]
+        try { behind = await this.backgroundProbe(round.session_id) } catch { return }
+        if (behind.length) return
+        await this.write((tx) => {
+            // It may have gone on, or be over, while its CLI was asked.
+            if (!free()) { this.stopLook.delete(round.id); return }
+            const cur = stopsWaiting(this.db, this.kernel.namespace, this.isAbove).find((s) => s.round.id === round.id)
+            if (!cur || this.isStopped(round.id)) return // the user pressed 停下 already
+            const control = this.store.line(cur.order.control_line_id)
+            if (!isActive(control)) return
+            this.db.query('UPDATE line_queue SET error = ?, updated_at = ? WHERE round_id = ?').run(brokenMark(cur.by), this.now(), round.id)
+            tx.outbox({ topic: 'lines.abort', payload: { topic: 'lines.abort', agent: this.agentOf(round.destination_line_id), sessionId: round.session_id, roundId: round.id, bindingVersion: round.binding_version } })
+        })
+    }
+
+    private breakOffs(): void {
+        const stops = stopsWaiting(this.db, this.kernel.namespace, this.isAbove)
+        for (const id of this.stopLook.keys()) if (!stops.some((s) => s.round.id === id)) this.stopLook.delete(id)
+        // Not waited for: a CLI that answers late must not hold up the tick.
+        for (const stop of stops) void this.track(this.breakOff(stop)).catch((error) => console.warn('[lines] a stop did not get through yet', error))
+    }
+
+    /**
+     * The items of a round that was broken off so. It read them, and who said stop knows: they are over, and nobody is told. What
+     * somebody else asked for goes on as with any broken round (uncertain, and they hear). A result was read: it is done, or it would be sent again.
+     */
+    private endBrokenInTx(tx: Tx, all: QueueRow[]): QueueRow[] {
+        const now = this.now(), broken = all.filter((q) => brokenByOf(q.error) !== null)
+        const read = broken.filter((q) => q.kind === 'result' || q.kind === 'notice'), theirs = broken.filter((q) => !read.includes(q) && q.sender_line_id && q.sender_line_id !== brokenByOf(q.error))
+        const own = broken.filter((q) => !read.includes(q) && !theirs.includes(q))
+        this.store.setQueueStatus(read.map((q) => q.id), 'completed', now)
+        this.store.setQueueStatus(own.map((q) => q.id), 'canceled', now)
+        for (const q of own) this.afterItemCompletedInTx(tx, q)
+        this.store.setQueueStatus(theirs.map((q) => q.id), 'uncertain', now)
+        for (const q of theirs) this.noticeSenderInTx(tx, q, this.noticeText('uncertain', q.text, `Your message to line ${q.destination_line_id} was stopped after it started; its tools may have run. Check, then send it again if needed.`))
+        return broken
+    }
+
     /** The user broke off the last round of this line, and nothing ran since. */
     stoppedLast(lineId: string): boolean {
         const r = this.db.query<{ id: string; status: string }, [string]>('SELECT id, status FROM line_rounds WHERE destination_line_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1').get(lineId)
@@ -3130,6 +3240,8 @@ export class LineScheduler {
             report.resumedHolds++
         }
 
+        await this.endSnoozesSpokenIn()
+
         // 2. Rounds without an ack after the lease: resend with the same roundId, then ask the ledger.
         for (const r of this.store.openRounds()) {
             // A running round waits for its ready; a stuck one is the monitor's queue backstop (outbox queue.settle).
@@ -3262,6 +3374,7 @@ export class LineScheduler {
         }
 
         await this.handInUnsaid(now)
+        this.breakOffs()
 
         // 5. Lines with pending work: revive offline sessions, dispatch idle ones.
         for (const lineId of this.store.linesWithPending()) {
@@ -3272,8 +3385,26 @@ export class LineScheduler {
             await this.track(this.dispatch(lineId))
             report.dispatched++
         }
+        await this.wakeWaiting(now)
         // Outbox rows due after a crash or a backoff are run by the monitor's dispatcher (kernel.outboxHandlers).
         return report
+    }
+
+    private waitsLook = 0
+    /** Who waits for a line that handed in elsewhere, ended or stands still hears it once, and goes on (waits.ts). A message in its own line; the user gets none. */
+    private async wakeWaiting(now: number): Promise<void> {
+        if (now - this.waitsLook < WAITS_LOOK_MS) return
+        this.waitsLook = now
+        const told = (key: string) => this.store.command(this.kernel.namespace, 'system:lines', 'post', key) !== null
+        const look = () => newsOf(this.kernel, told, (id) => this.isPaused(id, now))
+        if (!look().length) return
+        await this.write((tx) => {
+            for (const news of look()) {
+                const line = this.store.line(news.lineId)!
+                const [commandId] = news.keys.map((key) => this.systemCommand('post', key))
+                this.enqueueInTx(tx, { commandId: commandId!, work: line, destination: line, control: line, sender: null, kind: 'notice', text: news.text, thread: null, scope: `private:${line.id}`, replyTarget: null, senderLabel: 'Matemind' })
+            }
+        })
     }
 
     private noticeParentInTx(tx: Tx, line: LineRow, text: string): void {
@@ -3636,17 +3767,33 @@ export class LineScheduler {
         })
     }
 
-    /** inbox.answered: the user's decision goes to the line that waits for it. */
+    /**
+     * inbox.answered: the user's decision goes to the line that waits for it. That one is over: to who answers for the thing now, with
+     * the question, the answer, and that its line is closed (else an answer goes to a line the user has closed, and nobody
+     * gets it). Once, wherever it went the first time.
+     */
     async userAnswered(lineId: string, text: string, key: string): Promise<void> {
         await this.write((tx) => {
-            const line = this.store.line(lineId)
-            if (!isActive(line)) return
+            const asked = this.store.line(lineId)
+            if (!asked) return
+            const line = isActive(asked) ? asked : this.heirOf(asked)
+            // Nobody at all: said as an error, so that the outbox tries again and then puts a card before the user.
+            if (!line) throw new Error(`nobody can take the answer of the user to line ${lineId}: it is closed, and its employee has no main line`)
             const dest = LINE_KIND_REGISTRY[line.kind].holdsSession ? line : this.store.line(this.store.spec(line.id)?.assignee_line_id ?? line.parent_id ?? '')
             if (!isActive(dest) || !LINE_KIND_REGISTRY[dest.kind].holdsSession) return
             const commandId = this.systemCommand('post', `answered:${key}`)
-            if (this.db.query<{ n: number }, [string, string]>('SELECT COUNT(*) AS n FROM line_queue WHERE command_id = ? AND destination_line_id = ?').get(commandId, dest.id)!.n > 0) return
-            this.enqueueInTx(tx, { commandId, work: line, destination: dest, control: line, sender: null, kind: 'message', text, thread: line.id, scope: `private:${line.id}`, replyTarget: null, senderLabel: 'user' })
+            if (this.db.query<{ n: number }, [string]>('SELECT COUNT(*) AS n FROM line_queue WHERE command_id = ?').get(commandId)!.n > 0) return
+            const words = line === asked ? text : `${text}${askedByClosed(asked.id, this.store.spec(asked.id)?.title)}`
+            this.enqueueInTx(tx, { commandId, work: line, destination: dest, control: line, sender: null, kind: 'message', text: words, thread: line.id, scope: `private:${line.id}`, replyTarget: null, senderLabel: 'user' })
         })
+    }
+
+    /** Who answers for a thing that is over: the nearest open line above it, else the main line of its employee, else of the supervisor. */
+    private heirOf(line: LineRow): LineRow | null {
+        const above = this.store.ancestry(line.id).find((l) => l.id !== line.id && isActive(l) && LINE_KIND_REGISTRY[l.kind].holdsSession)
+        if (above) return above
+        const boss = this.supervisorId(), id = boss ? this.store.slotLine(this.kernel.namespace, boss, 'main') : null, main = this.mainOf(line.id) ?? (id ? this.store.line(id) : null)
+        return isActive(main) ? main : null
     }
 
     /** round.inject: send (or resend) one round. */

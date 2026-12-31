@@ -10,6 +10,7 @@ import { dutyText } from '../plan/duty'
 import { areaRows, readAreas, telling, withMoved, type Person } from '../plan/areas'
 import { isAsleep } from '../lines/sleep'
 import { changesOf } from '../kernel/changes'
+import { putOff, untilBack } from '../inbox/store'
 import { allowedWorkdirRoots, workdirRefusal } from '../kernel/workdirs'
 import type { Database } from 'bun:sqlite'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -160,8 +161,10 @@ export class IdentityQueries {
         const paused = !!hold
         const working = !!this.db.query(`SELECT 1 FROM line_rounds r JOIN line_specs s ON s.line_id = r.destination_line_id
             WHERE s.employee_id = ? AND r.status IN ('claimed','sent','running') LIMIT 1`).get(e.id)
-        const waiting = !!this.db.query(`SELECT 1 FROM inbox_items WHERE namespace = ? AND employee_id = ? AND kind = 'decision' AND status IN ('open','seen') LIMIT 1`).get(this.ns, e.id)
-        // No session is no reason to say 离线: the first word starts one. Only a machine that is not there is (all let go).
+        const now = this.now()
+        untilBack(this.db, this.ns, now)
+        const waiting = !!this.db.query(`SELECT 1 FROM inbox_items i WHERE i.namespace = ? AND i.employee_id = ? AND i.kind = 'decision' AND i.status IN ('open','seen') AND NOT ${putOff('i', '?')} LIMIT 1`).get(this.ns, e.id, now)
+        // No session is no reason to say 离线: the first word starts one. Only a machine that is not there is.
         const state = paused ? 'paused' : working ? 'working' : waiting ? 'waiting_user' : main?.current_session_id || this.isThere(e.machine_id) ? 'idle' : 'offline'
         // Domains: from the employee's active memories and lines, most used first.
         const domains = (this.db.query(`SELECT v, sum(n) AS n FROM (

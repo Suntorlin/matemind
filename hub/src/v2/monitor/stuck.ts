@@ -3,6 +3,7 @@
  * The rules patrol.stuck and patrol.queue_wait share it through params.inboxGroup.
  */
 import type { Database } from 'bun:sqlite'
+import type { LivenessPort, SessionId } from '@matemind/protocol/v2'
 
 export const STUCK_GROUP = 'line_stuck'
 
@@ -22,6 +23,25 @@ export function lastProgress(db: Database, lineId: string, roundAt: number): num
 export function stuckAfterMs(db: Database): number {
     const row = db.query("SELECT json_extract(params, '$.silentMs') AS ms FROM monitor_rules WHERE key = 'patrol.stuck'").get() as { ms: number | null } | null
     return typeof row?.ms === 'number' && row.ms > 0 ? row.ms : 35 * 60_000
+}
+
+/** When the session last wrote anything: words, a tool, or the beat of a tool that still runs (every 30 s). 0 = nothing known. */
+function lastSign(db: Database, sessionId: string): number {
+    // The table is v1's and may be missing (a bare v2 database in tests).
+    try { return (db.query("SELECT created_at AS t FROM messages WHERE session_id = ? AND json_extract(content, '$.role') = 'agent' ORDER BY created_at DESC LIMIT 1").get(sessionId) as { t: number } | null)?.t ?? 0 } catch { return 0 }
+}
+
+/**
+ * A turn the session took by itself: something it had left running came back. No round is on it, and words wait behind it as behind a round. That
+ * is no session that does not start. null = there is no such turn; otherwise the time up to which it
+ * counts as going on: quietMs after its last sign, and silentMs after its last progress, as long as a round has. A session that says busy and does
+ * nothing is over the first one soon, one with a tool that never comes back over the second.
+ */
+export function ownTurnUntil(db: Database, live: LivenessPort, lineId: string, sessionId: string | null, quietMs: number, silentMs: number): number | null {
+    if (!sessionId || live.presence(sessionId as SessionId) !== 'busy') return null
+    // Since when is not known: then it is believed.
+    const began = live.busySince ? live.busySince(sessionId as SessionId) ?? 0 : Infinity, moved = lastProgress(db, lineId, began)
+    return Math.min(Math.max(moved, lastSign(db, sessionId)) + quietMs, moved + silentMs)
 }
 
 /** 35 分钟, 6 小时: how long, for a person. */

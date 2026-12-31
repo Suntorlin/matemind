@@ -24,7 +24,7 @@ describe('askList: where questions come from', () => {
         const asks = await t.asks()
         expect(asks).toEqual([{
             id: `inbox:${id}`, question: '先看哪块？', why: '少一步', lineId: t.item.lineId, employeeId: 'emp1', reportId: null, title: '改首页', lock: null, createdAt: t.clock.now(),
-            options: [{ id: 'a', label: '甲', recommended: true }, { id: 'b', label: '乙', recommended: false }], itemId: t.item.lineId, // beside the contract: the card it stands on
+            options: [{ id: 'a', label: '甲', recommended: true, name: '甲', note: '少一步' }, { id: 'b', label: '乙', recommended: false }], background: '', itemId: t.item.lineId, // beside the contract: the card it stands on
         }] as never)
         expect(AskSchema.safeParse(asks[0]).success).toBe(true)
     })
@@ -142,6 +142,41 @@ describe('askAnswer', () => {
         expect(t.last().text).toBe('[user] [decision] 问题：先看哪块？\n你的决定：都不要，先停')
     })
 
+    test('words that only ask are no answer: they go to the employee as the words of the user, and the question stays', async () => {
+        for (const from of ['inbox', 'report'] as const) {
+            const t = await withItem()
+            if (from === 'report') t.report('R1', '方案', DECIDE('这个样子可以吗？', '可以', '还要改'), { sessionId: t.item.sessionId }); else await t.askUser('这个样子可以吗？')
+            t.clock.advance(1000)
+            const [ask] = await t.asks(), n = t.queued(t.item.lineId).length
+            expect((await t.answer(ask!.id, { note: '这是做什么用的' }, 'q')).body).toEqual({ ok: true, stillOpen: true, asked: true })
+            // Sent again by a page that lost the answer: once.
+            await t.answer(ask!.id, { note: '这是做什么用的' }, 'q'); await t.app.tick()
+            expect(t.queued(t.item.lineId)).toHaveLength(n + 1)
+            expect(t.last().text).toBe(`《${from === 'report' ? '方案' : '改首页'}》「这个样子可以吗？」\n这是做什么用的\n（我先问一句，这题还没定。答了我再选。）`)
+            expect((await t.asks()).map((a) => [a.id, !!a.replied])).toEqual([[ask!.id, true]])
+            expect(t.db.query('SELECT count(*) AS n FROM decision_records').get()).toEqual({ n: 0 })
+            // The pick after it counts as ever.
+            expect((await t.answer(ask!.id, { optionId: ask!.options[0]!.id })).body).toEqual({ ok: true })
+            expect(await t.asks()).toEqual([])
+        }
+    })
+    test('a decision with a question behind it decides, and the question goes along; so do words the user says are meant so', async () => {
+        const t = await withItem()
+        await t.answer(`inbox:${await t.askUser('用哪个？')}`, { note: '用甲，要多久？' }); await t.app.tick()
+        expect(t.last().text).toBe('[user] [decision] 问题：用哪个？\n你的决定：用甲，要多久？')
+        await t.answer(`inbox:${await t.askUser('顺序？')}`, { note: '能不能倒着', decided: true }); await t.app.tick()
+        expect(t.last().text).toContain('你的决定：能不能倒着')
+        expect(await t.asks()).toEqual([])
+    })
+    test('a question with nobody left to answer it is refused, so the words stay in their box; a frozen instance sends it later', async () => {
+        const t = await withItem(), id = `inbox:${await t.askUser()}`
+        t.freeze()
+        expect((await t.answer(id, { note: '为什么' })).body).toMatchObject({ asked: true })
+        t.db.query('UPDATE inbox_items SET line_id = NULL WHERE id = ?').run(id.slice(6))
+        expect((await t.answer(id, { note: '为什么' })).body).toMatchObject({ code: 'conflict', next: '直接选一项，或写明怎么定。' })
+        expect(await t.asks()).toHaveLength(1)
+    })
+
     test('report: a plain sentence as a user message, one question at a time', async () => {
         const t = await withItem()
         t.report('R1', '方案', [DECIDE('用哪个？', '甲（推荐）', '乙'), DECIDE('顺序？', '顺着', '倒着')].join('\n'), { sessionId: t.item.sessionId })
@@ -243,7 +278,7 @@ describe('askAnswer', () => {
         await t.s.update({ kind: 'user' }, { requestId: 'c', lineId: t.item.lineId, action: 'close' })
         const [ask] = await t.asks()
         await t.answer(ask!.id, { optionId: ask!.options[1]!.id })
-        expect(t.last(t.mainId).text).toBe('《方案》我定了：用哪个？ → 乙。')
+        expect(t.last(t.mainId).text.split('\n')[0]).toBe('《方案》我定了：用哪个？ → 乙。')
     })
 })
 

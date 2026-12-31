@@ -42,7 +42,7 @@ export function createSource(link: HubLink, opts: { allowDemo?: boolean } = {}):
     let impl: (DataSource & { follow?: Follow }) | null = null
     const ready = probe().then(async (kind) => {
         // The demo data is not part of the app that users get.
-        impl = kind === 'hub' ? createHubSource(link) : (await import('./mock')).createMockSource()
+        impl = kind === 'hub' ? createHubSource(link) : (await import('./mock')).createMockSource({ whole: demo })
         return kind
     })
     const get = async () => { await ready; return impl! }

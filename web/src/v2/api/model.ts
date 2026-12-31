@@ -19,12 +19,21 @@ export interface Action {
     label: string
     /** primary = the recommended choice. */
     primary?: boolean
+    /** What it is good for and what it costs. name: the label without that. */
+    note?: string
+    name?: string
 }
 
 export interface Decision {
     id: string
     question: string
     options: Action[]
+    /** What it is about, and the pictures it asks about, from its report or its employee. */
+    background?: string
+    /** All of it, when that is a part. */
+    detail?: string
+    pictures?: { src: string; alt: string }[]
+    reportId?: string | null
     /** The option the user chose. Set while undo is still possible. */
     answer?: string
     /** One line that says what happens after the answer. */
@@ -212,8 +221,11 @@ export interface InboxEntry {
     detail?: string[]
 }
 
-/** 危险命令: a command that an employee ran and the monitor wrote down. Only a record: nobody has to do anything. */
-export interface Danger { id: string; what: string; employeeId: string | null; /** Its item; the dialogue of the employee when it belongs to none. */ item: string | null; when: string; /** How often, when more than once. */ times?: number }
+/**
+ * One line of the 操作记录. 危险命令: a command that an employee ran and the monitor wrote down. record: what an employee did on a word the user
+ * gave before, in its own words. Nobody has to do anything.
+ */
+export interface Danger { id: string; what: string; employeeId: string | null; /** Its item; the dialogue of the employee when it belongs to none. */ item: string | null; when: string; /** How often, when more than once. */ times?: number; record?: { why: string; back: string }; /** How many times of a push or a release have no record that fits. */ unsaid?: number }
 
 /** A question that did not come to the user, and why: their own words, or that it is done as they said. */
 /** askId: it stood on the card and went by itself; it can be brought back. */
@@ -272,6 +284,10 @@ export interface Item {
     handedIn?: boolean
     /** Once it is over, what the user says in it opens it again. Not: work from the old system, and what failed. */
     reopens?: boolean
+    /** The dialogue of its employee, here because the user wrote in it. Off the list is all that can be done with it: it never ends. */
+    resident?: true
+    /** An employee sent it out by itself. It has no row on the list; the page of the employee has it. of: the item its work counts in; null = none, so 收件箱 shows it itself when it needs the user. */
+    helper?: { of: string | null }
     /** The thing it is a part of. null = it stands alone. Undefined = the hub does not say. */
     group?: ItemGroup | null
     /** It is one run of this schedule. at: when it started. */
@@ -311,7 +327,7 @@ export type Turn =
     | { id: string; role: 'me'; text: string; files?: { name: string; size: string; /** Where the app gets it. */ url?: string }[]; pending?: boolean; /** No session has it yet: it can be taken back. */ waiting?: boolean; /** What the thing was opened with: it is taken back with the thing, not alone. */ job?: boolean; /** Who asks, when it is not the user. */ from?: string; /** What Matemind sent along under these words. */ background?: string; /** Here the item changed hands: who had it before. */ moved?: string }
     /** Words between employees: a step of the work, not a page of the dialogue. way: what the other one did, or 'told' = this one answered. */
     | { id: string; role: 'peer'; who: string; way: 'asked' | 'said' | 'gave' | 'told'; text: string }
-    | { id: string; role: 'agent'; employeeId: string; when: string; text: string; blocks: Block[]; memories: number; state?: AgentState; error?: string; /** The error as it came. */ raw?: string; thinking?: boolean; /** What it is doing while thinking, e.g. 在看两个账号的数据 */ doing?: string; /** Said after somebody handed something in, and not to the user: the answer to their question stays in its place. news: it brings a report, a question, a result or a failure. */ late?: 'more' | 'news'; /** How this answer came about; while thinking: what is done so far. */ work?: Work }
+    | { id: string; role: 'agent'; employeeId: string; when: string; text: string; blocks: Block[]; memories: number; state?: AgentState; error?: string; /** The error as it came. */ raw?: string; thinking?: boolean; /** What it is doing while thinking, e.g. 在读文件 */ doing?: string; /** Said after somebody handed something in, not right after the user spoke. */ late?: true; /** Not how it stands. step: said on the way, more came in the same round. other: not about the words of the user on this page (a schedule, a notice, what a colleague wanted). */ aside?: 'step' | 'other'; /** How this answer came about; while thinking: what is done so far. */ work?: Work }
 
 export interface Conversation {
     /** He works on something now, also when the thing was handed in before. */

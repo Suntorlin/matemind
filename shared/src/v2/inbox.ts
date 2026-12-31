@@ -29,6 +29,7 @@ export const HANG_RULES: readonly string[] = ['patrol.stuck', 'patrol.queue_wait
 /**
  * Alerts that are only kept as a record. They are written like
  * any other; a page shows them where it asks for the rule: the page of the item, and a part of its own in 运行情况.
+ * With them, under the same rule, stand the 操作记录: what an employee did on a word given before. Its target starts with 'record:'.
  */
 export const DANGER_RULE = 'guard.danger_command'
 export const RECORD_RULES: readonly string[] = [DANGER_RULE]

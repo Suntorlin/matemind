@@ -19,7 +19,7 @@ import { PlanStore } from './store'
 
 const SOUL: Record<string, string> = { '橱窗编辑': '负责短视频和封面', '网站工程师': '负责网站页面、按钮和登录', '主管': '没有指定员工的杂活都由我做', '小哈': '跟员工要总结' }
 
-async function app(opts: { supervisor?: boolean; frozen?: boolean; judge?: JudgePort } = {}) {
+async function app(opts: { supervisor?: boolean; frozen?: boolean; judge?: JudgePort; split?: boolean } = {}) {
     const db = new Database(':memory:')
     db.exec(`CREATE TABLE employees (id TEXT PRIMARY KEY, namespace TEXT NOT NULL DEFAULT 'default', name TEXT NOT NULL, emoji TEXT, status TEXT NOT NULL DEFAULT 'active',
         home_path TEXT NOT NULL, machine_id TEXT NOT NULL, directory TEXT NOT NULL, agent TEXT NOT NULL, timezone TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, sort_order INTEGER, pinned INTEGER)`)
@@ -30,7 +30,7 @@ async function app(opts: { supervisor?: boolean; frozen?: boolean; judge?: Judge
         eventsModule, inboxModule,
         createIdentityModule({ files: { read: (home, file) => (file === 'SOUL.md' && SOUL[home] ? `- 我是谁：${SOUL[home]}` : null) } }),
         createMemoryModule({ apiKey: null }), linesModule,
-        createPlanModule({ describeFiles: (ids) => (ids.length ? `\n\nAttachments:\n${ids.map((id) => `- ${id}`).join('\n')}` : '') }),
+        createPlanModule({ split: opts.split ?? true, describeFiles: (ids) => (ids.length ? `\n\nAttachments:\n${ids.map((id) => `- ${id}`).join('\n')}` : '') }),
     ] })
     if (opts.judge) v2.kernel.judge = opts.judge
     const role = db.query(`INSERT INTO employee_roles (namespace, employee_id, position, updated_at) VALUES ('default', ?, ?, 0)`)
@@ -310,6 +310,35 @@ describe('what was cut out of a message has all of it', () => {
     })
 })
 
+describe('a message is one thing', () => {
+    const TEXT = '把短视频封面换一张，标题也改短一点，另外登录按钮点不动了。以后封面都不要用红色。'
+    test('one item, one employee, the words as they were written and nothing under them', async () => {
+        const t = await app({ split: false }), p = await t.plan(TEXT)
+        expect(p).toMatchObject({ whole: true, segments: [TEXT], parts: [{ kind: 'do', points: [], segments: [0] }] })
+        const r = await t.run(p.parts)
+        expect(r.body.started).toHaveLength(1)
+        expect(t.count(ITEMS)).toBe(1)
+        expect(t.spec(r.body.started[0].lineId)).toMatchObject({ brief: TEXT, title: p.parts[0].title, employee_id: p.parts[0].employeeId })
+    })
+    test('a title that is not in the words stays a title', async () => {
+        const t = await app({ split: false }), p = await t.plan(TEXT)
+        const id = (await t.run([{ ...p.parts[0], title: '封面和登录' }])).body.started[0].lineId
+        expect(t.spec(id)).toMatchObject({ title: '封面和登录', brief: TEXT })
+    })
+    test('a rule in it reaches the memory with the words of the item', async () => {
+        const asked: string[] = []
+        const t = await app({ split: false, judge: { async ask(qs) { asked.push(...qs.filter((q) => q.id === 'lasting').map((q) => q.candidate)); return qs.map((q) => ({ id: q.id, probabilities: (q.type === 'yes_no' ? { yes: q.id === 'secret' ? 0 : 0.9 } : {}) as Record<string, number> })) } } })
+        await t.run((await t.plan(TEXT)).parts)
+        await t.v2.tick()
+        expect(asked).toEqual([TEXT])
+        expect(t.db.query("SELECT text FROM memory_entries WHERE origin = 'user_said'").all()).toEqual([{ text: '以后封面都不要用红色。' }])
+    })
+    test('a plan of several that was open on the page when the hub changed over still starts, with its points', async () => {
+        const t = await app({ split: false }), part = { id: 'p-old', kind: 'do', title: '封面，等 2 处', points: ['封面换一张', '标题改短'], employeeId: 'V', reason: '', lineId: null, segments: [] }
+        expect(t.spec((await t.run([part])).body.started[0].lineId).brief).toContain('1. 封面换一张\n2. 标题改短')
+    })
+})
+
 describe('composeRun: the same request twice', () => {
     test('same answer, nothing opened again, also when both arrive at once', async () => {
         const t = await app()
@@ -435,7 +464,7 @@ describe('learning from the user', () => {
     })
 })
 
-describe('a question that 小哈 answers is an item (所有的对话都要严格进入事项)', () => {
+describe('a question that 小哈 answers is an item (whatever is said becomes an item)', () => {
     const ask = async (t: Awaited<ReturnType<typeof app>>) => {
         const r = await t.run((await t.plan('上周的数据怎么样？')).parts)
         const item = r.body.started[0].lineId as string

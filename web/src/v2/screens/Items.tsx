@@ -3,7 +3,7 @@ import { useMinuteClock } from '@/hooks/useMinuteClock'
 import { useItems } from '../api/hooks'
 import type { Item } from '../api/model'
 import { Avatar, BarHead, Body, Button, Empty, IconAsk, IconFile, IconRun, IconStuck, Last, ListRow, Load, P, Page, Pick, Row, RowWith, SearchBox, Shelf, addsTo, useEmployeeMap, useGo, useKeptPlace, useWide, walkRows } from '../kit'
-import { backAt, isPaused, isSnoozed, useItemActions, useRowMenu } from './itemActions'
+import { backAt, isPaused, isSnoozed, useItemActions, useRowMenu, withRow } from './itemActions'
 import { Release } from './release'
 import { Bunched, bunched, hangMark, hitsOf, partOf, runsTogether } from './Bunch'
 import { Batch, Grouped, Kept, NO_ITEMS, NewNote, SEARCH_FROM, VIEWS, byPerson, countsOf, firstOpen, groupsOf, tickAll, useHandOver, useLeft, usePicked, type LeftList, type View } from './ItemList'
@@ -18,7 +18,7 @@ export { isHanded } from './itemActions'
 export function ItemsPage() {
     const q = useItems(), names = useEmployeeMap(), wide = useWide(), go = useGo(), now = useMinuteClock()
     const left = useLeft(), { view, setView, find, setFind } = left, [adding, setAdding] = useState(false), rows = useKeptPlace('items', !!q.data)
-    const items = q.data?.items ?? NO_ITEMS, list = useMemo(() => bunched(items, names, now), [items, names, now])
+    const items = useMemo(() => withRow(q.data?.items ?? NO_ITEMS), [q.data]), list = useMemo(() => bunched(items, names, now), [items, names, now])
     const g = useMemo(() => groupsOf(list, names, now), [list, names, now]), n = useMemo(() => countsOf(items, names, now), [items, names, now])
     const first = wide && q.data ? firstOpen(items, names) : null
     useEffect(() => { if (first) go(P.item(first), true) }, [first, go])

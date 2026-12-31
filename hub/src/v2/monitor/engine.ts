@@ -305,7 +305,7 @@ export class RuleEngine {
             payload: { ruleKey: rule.key, target: hit.target, detail: (typeof hit.evidence?.help === 'string' ? hit.evidence.help : detail).slice(0, 1000) },
         })
         // Events are read a moment after they happen: what a line did just before it was closed is kept, but leaves no open card on a closed thing.
-        if (/^(?:event|approval):/.test(hit.target) && hit.lineId && this.isOver(hit.lineId)) this.kernel.inbox.settle?.(cardOf(rule, hit))
+        if (/^(?:event|release|approval):/.test(hit.target) && hit.lineId && this.isOver(hit.lineId)) this.kernel.inbox.settle?.(cardOf(rule, hit))
     }
 
     /** The hit may know its employee without a line (an issue of an employee); else the line's employee. */

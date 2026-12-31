@@ -21,7 +21,7 @@ export type OutboxMessage =
     | { topic: 'lines.abort'; payload: { topic: 'lines.abort'; agent: string; sessionId: string; roundId: string; bindingVersion: number } }
     | { topic: 'lines.archive'; payload: { topic: 'lines.archive'; agent: string; sessionId: string } }
     // sent by the desk itself from its tick (no handler: a row waits, unspent, while the instance is frozen)
-    | { topic: 'desk.say'; payload: { lineId: string | null; text: string } }
+    | { topic: 'desk.say'; payload: { lineId: string | null; text: string; /** A question of the user about an open question (asks.ts askBack): words of their own, not a note of the desk. */ asked?: true; /** A note of Matemind (reportGate.ts), not in the name of the user. */ system?: true } }
     // handled by memory
     | { topic: 'memory.ingest'; payload: { sourceRef: string; lineId: string | null } }
 

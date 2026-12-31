@@ -21,7 +21,17 @@ export const AskSchema = z.object({
     id: z.string(), // 'inbox:<inboxItemId>' or 'report:<reportId>:<hash of question and options>'. Opaque: never build one
     question: z.string(),
     why: z.string().nullable(), // why the recommended option, one or two sentences
-    options: z.array(z.object({ id: z.string(), label: z.string(), recommended: z.boolean() })),
+    options: z.array(z.object({
+        id: z.string(), label: z.string(), recommended: z.boolean(),
+        /** What it is good for and what it costs, in the words of its employee. name: the label without that remark. */
+        note: z.string().optional(), name: z.string().optional(),
+    })),
+    /** What it is about and why it is asked, from the report or from ask_user (desk/card.ts). '' = nothing stands there. Absent = an older hub, or a card of the memory: then `why` says it. */
+    background: z.string().optional(),
+    /** All of it, word for word, when `background` is only a part: two sentences the user can read, and every one a yes depends on. */
+    detail: z.string().optional(),
+    /** Pictures of the report the question is about. src: as the report has it, 「asset://<id>」. */
+    pictures: z.array(z.object({ src: z.string(), alt: z.string() })).optional(),
     employeeId: z.string().nullable(),
     lineId: z.string().nullable(),
     reportId: z.string().nullable(),
@@ -38,7 +48,7 @@ export const AskSchema = z.object({
     replied: z.object({ at: z.number().int() }).optional(),
     /** Its employee read an answer in those words: this option is picked beforehand, one press decides. quote: the words, as the user wrote them. */
     guess: z.object({ optionId: z.string(), quote: z.string(), at: z.number().int() }).optional(),
-    snoozedUntil: z.number().int().optional(), // only in askList.later
+    snoozedUntil: z.number().int().optional(), // only in askList.later and askOfItem: put off, so it is not asked now
 })
 export type Ask = z.infer<typeof AskSchema>
 
@@ -106,7 +116,7 @@ export type PlanPart = z.infer<typeof PlanPartSchema>
 /** Parts of one goal, for different employees. They become one group of items; each is told of the other half at its start. */
 export const PlanGroupSchema = z.object({ title: z.string().min(1).max(200), partIds: z.array(z.string()).min(2) })
 export type PlanGroup = z.infer<typeof PlanGroupSchema>
-export const PlanSchema = z.object({ segments: z.array(z.string()), parts: z.array(PlanPartSchema), groups: z.array(PlanGroupSchema).optional() })
+export const PlanSchema = z.object({ segments: z.array(z.string()), parts: z.array(PlanPartSchema), groups: z.array(PlanGroupSchema).optional(), /** The message was not cut: one thing for one employee, all of it. Absent = it was read as several, MATEMIND_V2_SPLIT_WORK=1. */ whole: z.literal(true).optional() })
 
 /**
  * 父事项: a group of items that belong to one goal. It is no line: it starts nothing, and pause, machine and owner stay with
@@ -155,7 +165,7 @@ export type MemoryStages = z.infer<typeof MemoryStagesSchema>
 /**
  * 任务总览: how the whole team stands, read in one call. Every number is a count of rows, none is an estimate.
  *   asks       things to decide, as on 收件箱: a report with several questions is one
- *   running    items in 在做 (ItemStandingSchema). An item is what 事项 lists; a main line is not one
+ *   running    items in 在做 (ItemStandingSchema). An item is what 事项 lists; what an employee sent out by itself is not one (ItemSummarySchema.helper), and counts only in stuck and given, when it needs the user and no item stands for it
  *   held       items handed over and not finished that a hold stops, their own or one above them
  *   noted      items only written down or moved over: nobody was given them yet. 事项 calls them 先记下
  *   stuck      items in 卡住了, and open alerts (HANG_RULES) of dialogues of employees and of items that never started. An item that also asks is in asks only
@@ -188,10 +198,12 @@ export const DESK_ROUTES = {
     // pinned: a time = pinned since then. 撤回 of 取消置顶 sends the old time, so the thing comes back to its old place.
     itemMark: { method: 'POST', path: '/item-marks', body: z.object({ lineIds: z.array(z.string().min(1)).min(1).max(500), pinned: z.union([z.boolean(), z.number().int().positive()]).optional(), archived: z.boolean().optional(), snoozedUntil: z.number().int().positive().nullable().optional(), /** 知道了, up to this time (standing.resultAt). null = not read. */ seen: z.number().int().nonnegative().nullable().optional() }), response: z.object({ items: z.array(ItemMarkSchema) }) },
     // optionId, or a note in the user's own words, or both. The answer goes to the line that asked
-    askAnswer: { method: 'POST', path: '/asks/:id/answer', body: z.object({ optionId: z.string().optional(), /** at most ANSWER_NOTE_MAX characters; the whole of it goes to the employee. */ note: z.string().max(ANSWER_NOTE_MAX).optional(), requestId: z.string().min(1) }), response: z.object({
+    askAnswer: { method: 'POST', path: '/asks/:id/answer', body: z.object({ optionId: z.string().optional(), /** at most ANSWER_NOTE_MAX characters; the whole of it goes to the employee. */ note: z.string().max(ANSWER_NOTE_MAX).optional(), /** The user said that these words decide, although they read like a question. */ decided: z.literal(true).optional(), requestId: z.string().min(1) }), response: z.object({
         ok: z.literal(true),
         // A memory card answered in words only: kept as a note, and the question is still open
         stillOpen: z.literal(true).optional(),
+        // The words ask and decide nothing (asksBack.ts): they went to the employee as a question, and this one is still open. With stillOpen
+        asked: z.literal(true).optional(),
     }) },
     askReopen: { method: 'POST', path: '/asks/:id/reopen', body: z.object({ requestId: z.string().min(1) }), response: Ok },
     // What the user does with questions other than answer them, one or all of a report. It wakes nobody.

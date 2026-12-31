@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
-import { ANSWER_NOTE_MAX } from '@matemind/protocol/v2'
+import { ANSWER_NOTE_MAX, asksBack } from '@matemind/protocol/v2'
 import type { Action } from '../api/model'
 import { IconCheck, IconDown, IconSearch, IconStar, IconX } from './Icons'
 import { useAutoGrow } from './autoGrow'
@@ -94,8 +94,9 @@ export type Own = { draft: string; said?: string; onSay: (text: string) => Promi
 /** From here on the box says how much room is left. */
 const NEAR_MAX = 200
 
-/** 都不是，我说……: opens a box in its own place (none of the options was what they wanted). Enter decides, Shift+Enter breaks the line, Esc closes it and keeps the words. */
-function OwnWords(props: { own: Own; /** Its number key, 0 = none. */ n: number; disabled?: boolean }) {
+/** What only asks goes to the employee and decides nothing (asksBack.ts): the button says so before it is pressed. */
+/** 都不是，我说……: opens a box in its own place. Enter decides, Shift+Enter breaks the line, Esc closes it and keeps the words. */
+function OwnWords(props: { own: Own; /** The options above it. */ labels: string[]; /** Its number key, 0 = none. */ n: number; disabled?: boolean }) {
     const { own, n, disabled } = props, [text, setText] = useState(() => draftIn(own.draft)), [open, setOpen] = useState(() => !!draftIn(own.draft)), [busy, setBusy] = useState(false), area = useRef<HTMLTextAreaElement>(null), took = useRef(!!own.focus)
     useAutoGrow(area, text)
     const show = () => { if (!text && own.said) setText(own.said); took.current = true; setOpen(true) }
@@ -125,7 +126,7 @@ function OwnWords(props: { own: Own; /** Its number key, 0 = none. */ n: number;
         <form className="m-sayown" onSubmit={(e) => { e.preventDefault(); void send() }}>
             <textarea ref={area} rows={1} value={text} aria-label="都不是，我说" placeholder={own.go ? '写你要的，回车就发' : '写你要的，回车就定'} onChange={(e) => write(e.target.value)} onBlur={() => { if (!text.trim() && !busy) setOpen(false) }}
                 onKeyDown={(e) => { if (e.nativeEvent.isComposing) return; if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setOpen(false) } if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send() } }} />
-            <Button small submit busy={busy} disabled={!text.trim() || left < 0 || disabled}>{own.go ?? '就这么定'}</Button>
+            <Button small submit busy={busy} disabled={!text.trim() || left < 0 || disabled}>{own.go ?? (asksBack(text, props.labels) ? '问一句' : '就这么定')}</Button>
             {left <= NEAR_MAX ? <span className={`m-note m-num${left < 0 ? ' m-sayown__over' : ''}`} role="status">{left < 0 ? `多了 ${-left} 字，最多 ${ANSWER_NOTE_MAX} 字` : `还能写 ${left} 字`}</span> : null}
         </form>
     )
@@ -135,7 +136,7 @@ function OwnWords(props: { own: Own; /** Its number key, 0 = none. */ n: number;
 export function Options(props: { options: Action[]; onPick: (id: string) => void; keys?: boolean; disabled?: boolean; quiet?: boolean; chosen?: string; /** Set = long options are cut at two lines, and a click on a cut one opens the question first: nobody picks what they could not read. */ onOpen?: () => void; /** The last option: none of these, in the words of the user. */ own?: Own }) {
     const pick = useRef<(id: string) => void>(() => {})
     pick.current = (id) => { if (choicesHeld()) return; holdChoices(); props.onPick(id) }
-    const { keys, disabled, options } = props, on = props.chosen, main = (o: Action) => !props.quiet && !!o.primary
+    const { keys, disabled, options } = props, on = props.chosen, noted = options.some((o) => o.note), main = (o: Action) => !props.quiet && !!o.primary
     const which = options.map((o) => `${o.id} ${o.label}`).join()
     useLayoutEffect(() => { holdChoices(); return holdChoices }, [which, keys])
     useEffect(() => {
@@ -154,9 +155,9 @@ export function Options(props: { options: Action[]; onPick: (id: string) => void
         if (!choicesHeld()) props.onOpen()
     }
     return (
-        <div className={`m-opts${props.onOpen ? ' m-opts--cut' : ''}`} role="group" aria-label="选一个">
-            {options.map((o, i) => <button key={o.id} type="button" className={`m-opt${main(o) ? ' m-opt--main' : ''}`} aria-pressed={on ? on === o.id : undefined} disabled={disabled} title={o.primary ? `${o.label}（推荐）` : o.label} onClick={(e) => click(e, o.id)}>{o.primary ? <span className="m-opt__rec" role="img" aria-label="推荐"><IconStar /></span> : null}<span className="m-opt__t">{o.label}</span>{on === o.id ? <IconCheck className="m-opt__on" /> : null}{keys && i < 9 ? <kbd className="m-kbd">{i + 1}</kbd> : null}</button>)}
-            {props.own ? <OwnWords key={props.own.draft} own={props.own} n={keys && options.length < 9 ? options.length + 1 : 0} disabled={disabled} /> : null}
+        <div className={`m-opts${props.onOpen ? ' m-opts--cut' : ''}${noted ? ' m-opts--noted' : ''}`} role="group" aria-label="选一个">
+            {options.map((o, i) => <button key={o.id} type="button" className={`m-opt${main(o) ? ' m-opt--main' : ''}`} aria-pressed={on ? on === o.id : undefined} disabled={disabled} title={o.primary ? `${o.label}（推荐）` : o.label} onClick={(e) => click(e, o.id)}>{o.primary ? <span className="m-opt__rec" {...(o.note ? { 'aria-hidden': true } : { role: 'img', 'aria-label': '推荐' })}><IconStar /></span> : null}<span className="m-opt__t">{o.note ? o.name ?? o.label : o.label}{o.note ? <span className="m-opt__n">{o.primary ? `推荐，${o.note}` : o.note}</span> : null}</span>{on === o.id ? <IconCheck className="m-opt__on" /> : null}{keys && i < 9 ? <kbd className="m-kbd">{i + 1}</kbd> : null}</button>)}
+            {props.own ? <OwnWords key={props.own.draft} own={props.own} labels={options.map((o) => o.label)} n={keys && options.length < 9 ? options.length + 1 : 0} disabled={disabled} /> : null}
         </div>
     )
 }

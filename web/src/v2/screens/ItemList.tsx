@@ -5,7 +5,7 @@ import { useDiscardNote, useItems, useNote, useSource } from '../api/hooks'
 import { isYours, type Employee, type Item } from '../api/model'
 import type { DataSource } from '../api/source'
 import { AddLine, Button, Empty, FEW, Fail, Few, IconButton, IconPlus, IconX, ListRow, Load, P, Pick, SearchBox, Shelf, TextButton, WorkList, toast, useEmployeeMap, useStaffChoices, orAgain, why } from '../kit'
-import { backAt, flat, isBusy, isHanded, isSnoozed, useItemActions, useRowMenu } from './itemActions'
+import { backAt, flat, isBusy, isHanded, isSnoozed, useItemActions, useRowMenu, withRow } from './itemActions'
 import { Bunched, bunched, hangMark, hitsOf, partOf, runsTogether, shelfOf, type ShelfName } from './Bunch'
 
 export type View = 'state' | 'who'
@@ -157,7 +157,7 @@ export function Grouped(props: { g: Groups; row: (i: Item) => ReactNode; picked:
 export function ItemList(props: { current: string }) {
     const q = useItems(), people = useEmployeeMap(), picked = usePicked(), act = useItemActions({ onSelect: picked.start, onLeave: picked.stop }), now = useMinuteClock()
     const left = useLeft(props.current), { view, setView, find, setFind } = left, [adding, setAdding] = useState(false)
-    const items = q.data?.items ?? NO_ITEMS, rows = useMemo(() => bunched(items, people, now), [items, people, now]), menu = useRowMenu(useMemo(() => [...rows, ...items], [rows, items]), act.open)
+    const items = useMemo(() => withRow(q.data?.items ?? NO_ITEMS), [q.data]), rows = useMemo(() => bunched(items, people, now), [items, people, now]), menu = useRowMenu(useMemo(() => [...rows, ...items], [rows, items]), act.open)
     const g = useMemo(() => groupsOf(rows, people, now), [rows, people, now]), show = (i: Item) => flat([i]).some((m) => m.id === props.current)
     /** alone: not under the others of its thing, so it says which one that is, in the place of the time. */
     const one = (i: Item, alone: boolean, as?: string) => <ListRow key={i.id} who={i.employeeId} state={i.state} title={as ?? i.title} end={hangMark(i) ?? partOf(i, alone) ?? (isSnoozed(i) ? backAt(i.snoozedUntil!) : as && i.schedule ? undefined : i.notedAt ?? i.when)} pinned={!!i.pinned} to={P.item(i.id)} current={show(i)} onMore={(from) => act.open(i, from)} {...(picked.on ? { picked: picked.ids.has(i.id), onPick: () => picked.flip(i.id) } : {})} />

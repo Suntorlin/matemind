@@ -19,12 +19,12 @@ hapi lets you control your agent sessions from your phone. Matemind starts from 
 ### Say what you want
 
 - **Employees.** You give work to employees, not to sessions. Matemind starts and ends the sessions.
-- **One box.** Many things in one message become separate items, each with one owner.
+- **One box.** One message is one item with one owner, and the work starts at once. A setting splits one message into several items.
 - **Supervisor and overseer.** One employee takes work that you gave to nobody. Another one, Xiaoha, watches all of them and answers your questions.
 
 ### Decide less
 
-- **Inbox.** Only decisions, finished work, broken rules, faults and digests reach you.
+- **Inbox.** Only decisions, finished work, broken rules and faults reach you.
 - **Reports.** Agents write reports. You mark a passage and send your notes back. A report can get a public share link.
 - **Handover.** In the morning you see what happened overnight.
 
@@ -46,7 +46,7 @@ We want you to pick the right tool. These are the gaps we know of.
 - **Native mobile apps.** Upstream hapi has native iOS (SwiftUI/UIKit) and Android (Kotlin Compose) clients. Matemind has only the web app, which you can install as a PWA.
 - **Newer upstream features.** hapi keeps moving. Check the [hapi README](https://github.com/tiann/hapi) for features added after Matemind forked. We have not checked each one against Matemind.
 - **Approve tool requests in the web app.** Matemind's web app cannot do this yet. Telegram can.
-- **English, in full.** The pages are in English and Chinese. The splitting of a request understands Chinese only, and phone notifications are in Chinese.
+- **English, in full.** The pages are in English and Chinese. Matemind picks the right employee from Chinese words only, and phone notifications are in Chinese.
 - **The relay service.** `matemind hub --relay` uses the relay that upstream hapi runs (`relay.hapi.run` by default). Matemind does not run its own relay yet.
 - **Simplicity.** Matemind has more screens and more settings. If you only need remote control, hapi is smaller.
 

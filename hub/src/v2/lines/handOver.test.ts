@@ -71,7 +71,7 @@ const wake = async (w: World, e: string) => { await w.say(w.main(e), '在吗'); 
 describe('the user gives an item to somebody else', () => {
     test('the new owner speaks first, knows what was said and decided, and the open question is theirs', async () => {
         const w = await world(), it = await w.item()
-        const q = await w.turn(it, '有一件要你定。', () => w.mcp(it, 'ask_user', { question: '没有上一页时去哪里？', options: [{ id: 'home', label: '去首页', recommended: true }, { id: 'stay', label: '不动' }], force: true, force_reason: '只有用户能定' }))
+        const q = await w.turn(it, '有一件要你定。', () => w.mcp(it, 'ask_user', { question: '没有上一页时去哪里？', options: [{ id: 'home', label: '去首页', recommended: true }, { id: 'stay', label: '不动（代价：点了没反应）' }], force: true, force_reason: '只有用户能定' }))
         await w.http('POST', `/inbox/${q.inbox_item_id}/act`, { action: 'answer', choice: 'home' }); await w.settle(); await w.turn(it, '收到，去首页。')
         await w.say(it, '手机上也要一样')
         await w.turn(it, '还有一件。', () => w.mcp(it, 'ask_user', { question: '滑动也算返回吗？', options: [{ id: 'yes', label: '算', recommended: true }, { id: 'no', label: '不算' }], force: true, force_reason: '只有用户能定' }))

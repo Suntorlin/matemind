@@ -127,7 +127,7 @@ Matemind 只管理上下文。左臂把用户的意图拆进会话（开线）�
 
 ### 3.6 收件箱项（InboxItem）— `shared/src/v2/inbox.ts`
 
-注意力闸门。只有 5 类东西能进：要你定、交给你的交付、违反你说过的话、自愈修不了的故障、晨报和体检。
+注意力闸门。只有 4 类东西能进：要你定、交给你的交付、违反你说过的话、自愈修不了的故障。晨报、体检和「遗留问题 3 天没人再提」不进；事情过去的故障卡自动收掉（monitor/passed.ts）。
 
 | # | 不变式 |
 |---|---|
@@ -179,7 +179,7 @@ v1 工具名（spawn、task_escalate、subtask_done、clone_end、memory_propose
 | C5 | 暂停 → 恢复 | line_pause_holds 插行 | released_at 写入 | until_at 自动恢复；运行情况页可手动恢复 |
 | C6 | ask → 回答 | ask 线 running | 回答交付后 closed | 到期只通知（timeout_notified_at），迟到回答标 late |
 | C7 | 子线 → 父线 | 父线开子线 | 子线交付、关闭 | patrol.orphan_line：父线关了子线还开着就收尾 |
-| C8 | 交付 → 记忆 | 交付写入 | 写入流水线产生候选或生效条目 | 夜间整合：候选 30 天作废 |
+| C8 | 交付 → 记忆 | 交付写入 | 记下这次用上了哪些记忆；start-memory.json 写了 deliveryLessons: true 才提炼出候选或生效条目 | 夜间整合：候选 30 天作废 |
 | C9 | 记忆 → 下次开工 | 记忆生效 | 开工注入、检索、钩子召回，写召回记录 | 「该查没查」计数 |
 | C10 | 事件 → 规则 → 出口 | line_events 写入 | 收件箱、运行情况、每日体检之一 | 同一目标自愈一次，再命中进收件箱一次（AD-30） |
 | C11 | 收件箱 → 决定 | inbox decision | 回答写 user_decision，投回等待的线 | 规则提醒「等你」时长 |
@@ -232,7 +232,7 @@ O5、O6、O7 会改联合类型。这是有意的：编译器会在 `assertNever
 | AD-16 | 遗留问题（issues）归收件箱与监测上下文 | 它是自愈之后仍未解决的出口（自愈次数按 AD-30） |
 | AD-18 | v2 表名不能和 v1 Store 的表重名：v2 的标签表叫 memory_entry_tags（v1 有 memory_tags）；契约测试在 v1 Store 建好的库上跑 v2 迁移来兜底 | hub 启动先建 v1 Store，CREATE IF NOT EXISTS 会静默跳过同名表 |
 | AD-19 | 监测的自愈和暂停只发 outbox 主题，由工作线执行；事件触发的规则在 monitor 的 tick 里用游标 monitor.guard 读新事件判断（ticker 1 秒），不加提交后订阅 | 线的表只有工作线写；游标方式在演练里用 tick 驱动，和虚拟时钟一致 |
-| AD-20 | 规则种子由 monitor/module.ts 在 install 时 INSERT OR IGNORE 写入，共 21 条：CORE_RULE_KEYS 8 条、EXTRA_RULE_KEYS 5 条、PLAN_RULE_KEYS 8 条 | 规则是配置行；已有行不覆盖，网页改的阈值不会被重启冲掉 |
+| AD-20 | 规则种子由 monitor/module.ts 在 install 时 INSERT OR IGNORE 写入，共 20 条：CORE_RULE_KEYS 8 条、EXTRA_RULE_KEYS 5 条、PLAN_RULE_KEYS 7 条（patrol.issue_escalate 已停用，旧库里的行保留、不再读） | 规则是配置行；已有行不覆盖，网页改的阈值不会被重启冲掉 |
 | AD-21 | 记忆模块可以只读 line_specs（coordinates、title、brief）给 statusPack 用；用游标 'memory' 只读 line_events，并写 event_cursors 里自己那一行；处理 user_message 时只读 line_queue（按 messageId 取正文）；为数「要你定」和七天内不重复提问，只读 inbox_items（写收件箱一律走 kernel.inbox.put）。除此之外不写别的上下文的表 | 开工注入要线的坐标；只读不破坏「每张表只有一个写入方」 |
 | AD-22 | 演练验收口径：`hub/src/v2/drill/serve.ts` 用 bootV2({drill:true}) 加 V2Router、McpRouter、/__drill 起一个真实 v2 hub（不起 v1 的 Telegram、socket、鉴权），算故障演练的正式口径；它不覆盖 socket 和真实 CLI 轮次账本，这一段由部署后在新实例上跑一次真会话的冒烟测试补上 | 演练要可重复、可 kill -9；socket 和 CLI 依赖真机 |
 | AD-23 | 轻量线（ask、tell、run_light）取父线的 depth，不加一层；深度 3 的线仍能发 ask | ask 不占会话，不让树变深；否则最深的线没法提问 |

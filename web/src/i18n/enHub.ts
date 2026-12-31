@@ -9,6 +9,12 @@ export const enHub: Record<string, string> = {
     小哈: 'Xiaoha',
     '没有指定员工的杂活都由我做': 'I do everything that nobody else was picked for',
     '只和用户说话：替用户盯着所有员工，把进展、风险和要定的事汇总给他。不接活。': 'Talks only to you: keeps an eye on every employee and sums up progress, risks and decisions. Takes no work.',
+    // The dialogue of an employee on the list of items: the user's last words there, and with whom.
+    '{0}（和{1}的对话）': '{0} (chat with {1})',
+    '{0}（和 {1} 的对话）': '{0} (chat with {1})',
+    '和{0}的对话': 'Chat with {0}',
+    '和 {0} 的对话': 'Chat with {0}',
+    '这是员工自己的对话，不能交给别人': 'This is the conversation of the employee and cannot be given to somebody else',
     // Opening a closed item again.
     '接这件事的员工已经不在了，新开一件交给别人': 'The employee of this item is gone. Start a new one and give it to somebody else',
     '它是没做成停下的，开不回来，新开一件': 'It ended without getting done and cannot be opened again. Start a new one',

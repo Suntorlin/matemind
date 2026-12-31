@@ -7,13 +7,13 @@ import { hintOf } from '../api/hub'
 import { byAdvice, useMatters, type Matter } from '../api/matters'
 import { roundsOf } from '../api/rounds'
 import { Ask, Button, Clamp, Dock, Fail, FullScreen, Head, IconAsk, IconButton, IconDone, IconMute, IconPause, IconSay, Load, Markdown, P, Page, Row, Rows, Section, SentFiles, Settled, Slot, TextButton, Work, Xiaoha, choicesHeld, clearToast, formatSize, jumpTo, listError, notesBack, parseReport, plain, refsFor, returnDraft, saysNo, stamp, toast, useBack, useEmployeeMap, useEmployeeName, useGo, useNoteSets, orAgain, why } from '../kit'
-import { Advice, ELSEWHERE, KEPT, LockMark, WENT, adviceOf, answerOut, youSaid, decidedElsewhere, doneElsewhere, goneDone, keepForLater, online, takeKept, useKept, type Done } from './answering'
+import { Advice, ELSEWHERE, KEPT, LockMark, WENT, adviceOf, answerNow, answerOut, askedToast, asksAbout, youSaid, decidedElsewhere, doneElsewhere, goneDone, keepForLater, online, takeKept, useKept, type Done } from './answering'
 import { DROPPED, aboutOld, useAskMarks } from './askMarks'
 import { LostQuestion, asMessage, begun, lostOf, useFates, useTell, type LostAsk } from './lostAsk'
 import { HeldNote } from './heldNote'
 import { snoozes } from './itemActions'
 import { ItemReports } from './itemReports'
-import { By, ReportArticle, Title, askDecision, isQuestion } from './reading'
+import { By, ReportArticle, Title, askDecision } from './reading'
 
 /** The matters as the hub has them now: their questions follow the report, their order and what is not there any more stay. The same list when nothing changed. */
 export function follow(queue: Matter[], live: AskItem[]): Matter[] {
@@ -127,13 +127,14 @@ function Run(props: { queue: Matter[]; start?: string; onExit: () => void }) {
     const flying = useRef(new Set<string>())
     const post = (d: Done, was?: Done) => {
         flying.current.add(d.ask.id); setSending([...flying.current])
-        return inTurn(d.ask.id, async () => { if (was) await back(was); return answer.mutateAsync([d.ask.id, d.note ? { note: d.note } : { optionId: d.optionId }]) })
-            .finally(() => { flying.current.delete(d.ask.id); setSending([...flying.current]) }) as Promise<{ stillOpen?: boolean } | void>
+        return inTurn(d.ask.id, async () => { if (was) await back(was); return answer.mutateAsync([d.ask.id, answerNow(d)]) })
+            .finally(() => { flying.current.delete(d.ask.id); setSending([...flying.current]) }) as Promise<{ stillOpen?: boolean; asked?: boolean } | void>
     }
     /** Somebody answered it before: it stands as decided, with the way back to that answer. The screen stays where it is. */
     const elsewhere = (a: AskItem, said = ELSEWHERE) => { const e = doneElsewhere(a); record(e); toast(said, { label: '撤回那次', run: () => void undo(e) }) }
     /** The answer is on its way while the screen moves on. A failure brings the question back with its reason, and the words into the box. */
-    const landed = (d: Done) => (r: { stillOpen?: boolean } | void) => { if (r?.stillOpen) { drop(d.ask.id); goTo(d.ask); toast('记下了你的话。这件还要你选一个') } }
+    const landed = (d: Done) => (r: { stillOpen?: boolean; asked?: boolean } | void) => { if (r?.stillOpen) { drop(d.ask.id); goTo(d.ask); toast(stillOpen(d.ask, r.asked)) } }
+    const stillOpen = (a: AskItem, asked?: boolean) => (asked ? askedToast(people.get(a.employeeId ?? '')?.name ?? '员工') : '记下了你的话。这件还要你选一个')
     const fell = (d: Done) => (error: unknown) => {
         if (decidedElsewhere(error)) { if (d.note) returnDraft(draftOf(d.ask), d.note); return elsewhere(d.ask) }
         const gone = lostOf(error)
@@ -167,16 +168,16 @@ function Run(props: { queue: Matter[]; start?: string; onExit: () => void }) {
         if (rest) goTo(rest); else nextMatter(m)
     }
     /** The user's own words. With a network it waits for the server, so the words stay in the box when it fails. */
-    const say = async (a: AskItem, note: string) => {
+    const say = async (a: AskItem, note: string, decided?: true) => {
         // The box of the dialogue at the bottom has no limit of its own, and here its words are an answer.
         if (note.length > ANSWER_NOTE_MAX) { toast(`多了 ${note.length - ANSWER_NOTE_MAX} 字，最多 ${ANSWER_NOTE_MAX} 字。字还在框里`); throw new Error('too long') }
         if (lost.has(a.id)) { if (!(await tell(a, people.get(a.employeeId ?? '')?.name ?? '员工', { words: note }, a.lineId ?? null))) throw new Error('not sent'); return closeLost(a, note) }
-        const was = stands(a), d: Done = { ask: a, said: youSaid(note), note }
+        const was = stands(a), d: Done = { ask: a, said: youSaid(note), note, ...(decided && asksAbout(a, note) ? { decided } : {}) }
         if (!online()) { give(d); next(a); return toast(KEPT, { label: '撤回', run: () => void undo(d) }) }
-        let open = false
+        let went: { stillOpen?: boolean; asked?: boolean } | void
         setSaying(true)
-        try { open = (await post(d, was))?.stillOpen === true } catch (error) { if (decidedElsewhere(error)) { elsewhere(a, '这件在别处定过了。你的话还在框里'); throw error } const gone = lostOf(error); if (gone) { drop(a.id); lose(a, gone); throw error } if (was) drop(a.id); setFailed({ id: a.id, error, again: () => void say(a, note).catch(() => undefined) }); throw error } finally { setSaying(false) }
-        if (open) { drop(a.id); return toast('记下了你的话。这件还要你选一个') }
+        try { went = await post(d, was) } catch (error) { if (decidedElsewhere(error)) { elsewhere(a, '这件在别处定过了。你的话还在框里'); throw error } const gone = lostOf(error); if (gone) { drop(a.id); lose(a, gone); throw error } if (was) drop(a.id); setFailed({ id: a.id, error, again: () => void say(a, note, decided).catch(() => undefined) }); throw error } finally { setSaying(false) }
+        if (went?.stillOpen) { drop(a.id); return toast(stillOpen(a, went.asked)) }
         record(d); next(a)
         toast('照你说的办', { label: '撤回', run: () => void undo(d) })
     }
@@ -231,12 +232,12 @@ const calm = <A extends unknown[]>(f: (...a: A) => void) => (...a: A) => { if (!
 /** Words not sent yet stay with their question. */
 const draftOf = (a: AskItem) => `ask:${a.id}`
 
-function One(props: { matter: Matter; done: Done[]; lost: Map<string, LostAsk>; onLost: (a: AskItem, told?: string) => void; here: { ask: string | null; turn: number }; busy: boolean; sending: string[]; failed: { id: string; error: unknown; again: () => void } | null; onOpen: (a: AskItem) => void; onPick: (a: AskItem, optionId: string) => void; onAdvice: () => void; onSay: (a: AskItem, note: string) => Promise<void>; onNever: (a: AskItem) => void; onUndo: (d: Done) => void; onDrop: (l: AskItem[]) => void }) {
+function One(props: { matter: Matter; done: Done[]; lost: Map<string, LostAsk>; onLost: (a: AskItem, told?: string) => void; here: { ask: string | null; turn: number }; busy: boolean; sending: string[]; failed: { id: string; error: unknown; again: () => void } | null; onOpen: (a: AskItem) => void; onPick: (a: AskItem, optionId: string) => void; onAdvice: () => void; onSay: (a: AskItem, note: string, decided?: true) => Promise<void>; onNever: (a: AskItem) => void; onUndo: (d: Done) => void; onDrop: (l: AskItem[]) => void }) {
     const m = props.matter, active = m.asks.find((a) => a.id === props.here.ask) ?? m.asks[0]!, many = m.asks.length > 1
     // The report follows the question at hand; the user may turn to another one of the item, and the questions stay as they are.
     const [turned, setTurned] = useState<{ ask: string; report: string } | null>(null), shown = turned?.ask === active.id ? turned.report : active.reportId ?? m.reportId
     const report = useReport(shown ?? '', { enabled: !!shown }), reply = useReply(), start = useDispatch(), sets = useNoteSets([shown, ...m.asks.map((a) => a.reportId)]), name = useEmployeeName(m.employeeId)
-    const go = useGo(), [asked, setAsked] = useState<{ ask: AskItem; text: string; /** 批注, and where they went. */ noted?: string; /** Words that went with files, and where. */ sent?: Sent; /** The new item a question opened, when the old one was over for good. */ at?: string }[]>([]), [noTalk, setNoTalk] = useState(false)
+    const go = useGo(), [asked, setAsked] = useState<{ ask: AskItem; text: string; /** What they wrote, without the report and the question in front of it. */ words?: string; /** 批注, and where they went. */ noted?: string; /** Words that went with files, and where. */ sent?: Sent; /** The new item a question opened, when the old one was over for good. */ at?: string }[]>([]), [noTalk, setNoTalk] = useState(false)
     const md = report.data?.page ? null : report.data?.markdown ?? report.data?.body
     const refs = useMemo(() => { const p = md ? parseReport(md) : null; return new Map(m.asks.map((a) => [a.id, p ? refsFor(p, `${a.question} ${a.why ?? ''} ${a.options.map((o) => o.label).join(' ')}`) : []])) }, [md, m])
     const end = useRef<HTMLDivElement>(null)
@@ -262,19 +263,22 @@ function One(props: { matter: Matter; done: Done[]; lost: Map<string, LostAsk>; 
         if (props.lost.has(about.id)) return props.onLost(about, words)
         setAsked((l) => [...l, { ask: about, text, sent: { line: line!, words, files } }])
     }
-    // Whoever asked it, also a helper under the item.
-    const line = active.lineId ?? m.lineId
     const send = async (text: string, files: Attachment[], noted?: true) => {
         if (noted) return sendNotes(text, files)
         if (files.length) return sendFiles(text, files)
-        if (!isQuestion(text)) return props.onSay(active, text)
-        // A question must never close the decision, so it waits in the box when there is nowhere to ask it.
+        return say(active, text)
+    }
+    /** From the box at the bottom and from the one of a question. What only asks never closes the decision (asksBack.ts); it says which question it is about. */
+    const say = async (about: AskItem, words: string) => {
+        if (!asksAbout(about, words)) return props.onSay(about, words)
+        // Whoever asked it, also a helper under the item. It waits in the box when there is nowhere to ask it.
+        const line = about.lineId ?? m.lineId, text = asMessage(about, { words })
         if (!line) { setNoTalk(true); throw new Error('no line') }
-        const about = active, post = async () => { try { return tellWent(await reply.mutateAsync([line, text, []])) } catch (e) { toast(`没问出去：${why(e)}。字还在框里`); throw e } }
+        const post = async () => { try { return tellWent(await reply.mutateAsync([line, text, []])) } catch (e) { toast(`没问出去：${why(e)}。字还在框里`); throw e } }
         let at: string | undefined
         if (online()) at = await post()
         else keepForLater(askedKey(about, text), { out: { kind: 'say', line, text, files: [], draft: draftOf(about) }, done: (r) => { const went = tellWent(r?.went); if (went) setAsked((l) => l.map((x) => (x.text === text && x.ask.id === about.id ? { ...x, at: went } : x))); return !!went }, failed: () => setAsked((l) => l.filter((x) => x.text !== text)) })
-        setAsked((l) => [...l, { ask: about, text, at }])
+        setAsked((l) => [...l, { ask: about, text, words, at }])
     }
     const saidOf = (a: AskItem) => props.done.find((d) => d.ask.id === a.id)
     const open = m.asks.filter((a) => !saidOf(a) && !props.lost.has(a.id)), left = m.asks.filter((a) => a !== active && !saidOf(a)).length
@@ -292,11 +296,12 @@ function One(props: { matter: Matter; done: Done[]; lost: Map<string, LostAsk>; 
                     return (
                         <Slot key={a.id} here={on} turn={props.here.turn} mark={on && !d && many}>
                             {d && (!on || d.gone) ? <Settled question={a.question} answer={d.said} onOpen={d.gone ? undefined : () => props.onOpen(a)} /> : (
-                                <Ask decision={askDecision(a)} hint={d ? undefined : hintOf(a)} why={a.why ?? undefined} from={m.itemId && a.reportId && m.asks.some((x) => x.reportId !== a.reportId) ? { title: a.title, when: stamp(a.createdAt), onOpen: () => { if (on) setTurned(null); else props.onOpen(a) } } : undefined} refs={refs.get(a.id)?.map((r) => ({ label: r.label, onJump: () => jumpTo(r.id) }))} keys={on} quiet={!on} chosen={d?.optionId} onOpen={on ? undefined : () => props.onOpen(a)} onPick={(o) => props.onPick(a, o)} own={{ draft: `own:${a.id}`, said: d?.note, onSay: (t) => props.onSay(a, t) }} busy={props.busy || props.sending.includes(a.id)}
+                                <Ask decision={askDecision(a)} hint={d ? undefined : hintOf(a)} why={a.why ?? undefined} from={m.itemId && a.reportId && m.asks.some((x) => x.reportId !== a.reportId) ? { title: a.title, when: stamp(a.createdAt), onOpen: () => { if (on) setTurned(null); else props.onOpen(a) } } : undefined} refs={refs.get(a.id)?.map((r) => ({ label: r.label, onJump: () => jumpTo(r.id) }))} keys={on} quiet={!on} chosen={d?.optionId} onOpen={on ? undefined : () => props.onOpen(a)} onPick={(o) => props.onPick(a, o)} own={{ draft: `own:${a.id}`, said: d?.note, onSay: (t) => say(a, t) }} busy={props.busy || props.sending.includes(a.id)}
                                     tools={a.lock ? <LockMark ask={a} /> : on && !d && a.options.some((o) => o.recommended) ? <IconButton label="按推荐的做，以后别问我" onClick={() => props.onNever(a)} disabled={props.busy}><IconMute /></IconButton> : null}
                                     foot={d ? <TextButton onClick={() => props.onUndo(d)}>{d.elsewhere ? '在别处定过了，撤回那次' : d.optionId ? '撤回' : d.said === DROPPED ? `${DROPPED}，撤回` : `${plain(d.said, 24)}，撤回`}</TextButton>
                                         : on ? <TextButton disabled={props.busy || props.sending.includes(a.id)} onClick={() => props.onDrop([a])}>{DROPPED}</TextButton> : null} />
                             )}
+                            {!d && asked.some((x) => x.ask.id === a.id && x.words) ? <p className="m-note m-askedback" role="status">{askedToast(name)}</p> : null}
                             {props.failed?.id === a.id ? <Fail what="没定成" error={props.failed.error} onRetry={saysNo(props.failed.error) ? undefined : props.failed.again} /> : null}
                         </Slot>
                     )
@@ -306,7 +311,7 @@ function One(props: { matter: Matter; done: Done[]; lost: Map<string, LostAsk>; 
             </>
         }>
             {shown ? <ReportArticle key={shown} id={shown} who={m.employeeId} beside={m.asks.map((a) => a.question)} under={<ItemReports item={m.itemId} current={shown} onPick={(id) => setTurned({ ask: active.id, report: id })} />} /> : <NoReport ask={active} asked={asked.map((x) => x.text)} />}
-            {asked.map((x) => x.noted ? <Noted key={x.text} line={x.noted} who={m.employeeId} text={x.text} draft={draftOf(x.ask)} onBack={() => setAsked((l) => l.filter((y) => y !== x))} /> : <Asked key={[x.text, ...(x.sent?.files ?? []).map((f) => f.id)].join(' ')} ask={x.ask} text={x.text} sent={x.sent} at={x.at} open={!saidOf(x.ask) && !props.lost.has(x.ask.id)} onDecide={() => props.onSay(x.ask, x.sent?.words ?? x.text)} />)}
+            {asked.map((x) => x.noted ? <Noted key={x.text} line={x.noted} who={m.employeeId} text={x.text} draft={draftOf(x.ask)} onBack={() => setAsked((l) => l.filter((y) => y !== x))} /> : <Asked key={[x.text, ...(x.sent?.files ?? []).map((f) => f.id)].join(' ')} ask={x.ask} text={x.text} words={x.words} sent={x.sent} at={x.at} open={!saidOf(x.ask) && !props.lost.has(x.ask.id)} onDecide={() => props.onSay(x.ask, x.sent?.words ?? x.words ?? x.text, true)} />)}
             <div ref={end} />
         </Work>
     )
@@ -337,13 +342,13 @@ const askedKey = (a: AskItem, text: string) => `talk:${a.id}:${text}`
 type Sent = { line: string; words: string; files: Attachment[] }
 
 /** A question asked from here, or words that went with files, and the answer when it comes. open: the user still has to decide it. */
-function Asked(props: { ask: AskItem; text: string; sent?: Sent; at?: string; open: boolean; onDecide: () => Promise<void> }) {
+function Asked(props: { ask: AskItem; text: string; words?: string; sent?: Sent; at?: string; open: boolean; onDecide: () => Promise<void> }) {
     const { sent } = props, c = useConversation(sent?.line ?? props.at ?? props.ask.lineId!), name = useEmployeeName(props.ask.employeeId)
     const round = roundsOf(c.data?.turns ?? []).filter((r) => r.q?.text === props.text).at(-1)
     const answers = round?.a.filter((t) => t.text.trim()) ?? [], waits = useKept().has(askedKey(props.ask, props.text))
     return (
         <>
-            <p className="m-quote">{sent?.words ?? props.text}</p>
+            <p className="m-quote">{sent?.words ?? props.words ?? props.text}</p>
             {sent ? <SentFiles files={sent.files.map((f) => ({ name: f.name, size: formatSize(f.size), url: f.ref }))} /> : null}
             {answers.length ? answers.map((t) => <div key={t.id}><By who={props.ask.employeeId} state="done">{t.when}</By><Markdown text={t.text} /></div>)
                 : sent ? <><By who={props.ask.employeeId} state="busy">{props.open ? '发过去了，答复会出现在这里。这题还等你定' : '发过去了，答复会出现在这里'}</By>{props.open ? <TextButton onClick={() => void props.onDecide().catch(() => undefined)}>不等答复，就按这句定</TextButton> : null}</>

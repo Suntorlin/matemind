@@ -14,7 +14,7 @@ export interface ExtractorPort {
     readonly model?: boolean
 }
 
-/** Publishes markdown as a report (the user's material, the morning report). Optional. */
+/** Publishes markdown as a report (the user's material). Optional. */
 export interface ReportPort {
     create(input: { title: string; markdown: string; metadata: Record<string, unknown> }): Promise<{ id: string }>
 }

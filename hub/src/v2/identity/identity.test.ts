@@ -127,6 +127,20 @@ describe('identity routes', () => {
         }
     })
 
+    test('an employee waits for the user while a question is open, not while it is put off or closed', async () => {
+        const state = async () => (await get('/employees')).body.items!.map((e) => (e as { id: string; state: string }).state)[1], before = await state()
+        db.exec(`INSERT INTO inbox_items (id, namespace, kind, title, employee_id, status, payload, created_at, updated_at) VALUES ('q1', 'default', 'decision', '用哪个？', 'e2', 'open', '{"question":"用哪个？","options":[],"source":"line:x"}', 1, 1)`)
+        try {
+            expect(await state()).toBe('waiting_user')
+            db.query("INSERT INTO ask_marks (namespace, ask_id, question, title, snoozed_until) VALUES ('default', 'inbox:q1', '用哪个？', '', ?)").run(NOW + 1000)
+            expect(await state()).toBe(before)
+            db.query("UPDATE ask_marks SET snoozed_until = ? WHERE ask_id = 'inbox:q1'").run(NOW - 1)
+            expect(await state()).toBe('waiting_user')
+            db.exec("UPDATE inbox_items SET status = 'dismissed' WHERE id = 'q1'")
+            expect(await state()).toBe(before)
+        } finally { db.exec("DELETE FROM inbox_items WHERE id = 'q1'; DELETE FROM ask_marks") }
+    })
+
     test('employeeGet returns identity, items with pause state, memories and issues; 404 otherwise', async () => {
         const { status, body } = await get('/employees/e1')
         expect(status).toBe(200)

@@ -6,10 +6,9 @@ import { HANG_RULES, type Overview } from '@matemind/protocol/v2'
 import type { V2Kernel } from '../kernel/ports'
 import type { Asks } from './asks'
 import type { DeskPorts } from './ports'
+import { ITEM_SQL, WORK_SQL } from '../lines/talks'
 
 type Row = Overview['employees'][number]
-/** Same rule as itemList (lines/routes.ts): a root the user sees, or work right under an employee's main line. */
-const IS_ITEM = `((l.parent_id IS NULL AND l.kind IN ('session','task','clone','run')) OR (p.kind = 'main' AND l.kind IN ('task','clone','run')))`
 
 export function overview(kernel: V2Kernel, ports: DeskPorts, asks: Asks): Overview {
     const { db, namespace } = kernel
@@ -34,10 +33,10 @@ export function overview(kernel: V2Kernel, ports: DeskPorts, asks: Asks): Overvi
     const first = open.reduce<(typeof open)[number] | null>((m, a) => (!m || a.createdAt < m.createdAt ? a : m), null)
 
     const items = db
-        .query(`SELECT l.id, l.status, l.created_at, l.parent_id, s.employee_id, s.legacy_ref
+        .query(`SELECT l.id, l.kind, l.status, l.created_at, l.parent_id, s.employee_id, s.legacy_ref
             FROM work_lines l JOIN line_specs s ON s.line_id = l.id LEFT JOIN work_lines p ON p.id = l.parent_id
-            WHERE l.namespace = ? AND ${IS_ITEM} AND (l.status IN ('opening','running','blocked','delivered') OR l.created_at >= ?)`)
-        .all(namespace, starts[0]!) as { id: string; status: string; created_at: number; parent_id: string | null; employee_id: string | null; legacy_ref: string | null }[]
+            WHERE l.namespace = ? AND ${ITEM_SQL('l', 'p')} AND (l.status IN ('opening','running','blocked','delivered') OR l.created_at >= ?)`)
+        .all(namespace, starts[0]!) as { id: string; kind: string; status: string; created_at: number; parent_id: string | null; employee_id: string | null; legacy_ref: string | null }[]
     const standings = ports.lines.standings(items.map((i) => i.id))
     const mains = new Map((db.query(`SELECT employee_id, line_id FROM line_slots WHERE namespace = ? AND slot_key = 'main'`).all(namespace) as { employee_id: string; line_id: string }[]).map((r) => [r.employee_id, r.line_id]))
     const supervisors = new Set((db.query(`SELECT employee_id AS id FROM employee_roles WHERE namespace = ? AND position = 'supervisor'`).all(namespace) as { id: string }[]).map((r) => r.id))
@@ -51,22 +50,25 @@ export function overview(kernel: V2Kernel, ports: DeskPorts, asks: Asks): Overvi
         return !!i.legacy_ref || !i.employee_id || supervisors.has(i.employee_id)
     }
     for (const i of items) {
-        if (i.created_at >= starts[0]! && i.created_at <= at) dayOf(i.created_at)!.added++
+        const is = standings.get(i.id), helper = is?.helper
+        // An employee's dialogue is as old as the employee: nothing given out that day. What an employee sent out by itself, the user did not give out.
+        if (i.kind !== 'main' && !helper && i.created_at >= starts[0]! && i.created_at <= at) dayOf(i.created_at)!.added++
         seen(i.employee_id, i.created_at)
         // One judgement for every page and number (lines/standing.ts). Over or 挂起: off the list, so off the counts too. 要你定 is counted above, by its questions.
-        const is = standings.get(i.id)
+        // A helper counts in the row it was sent out for. Without one it is here only when it needs the user, as on 收件箱 (web, Home.homeOf).
+        if (helper && (helper.of !== null || (is.place !== 'stuck' && is.place !== 'given'))) continue
         if (is?.place === 'doing') row(i.employee_id).running++
         else if (is?.place === 'stuck') row(i.employee_id).stuck++
         else if (is?.place === 'given') { const r = row(i.employee_id); r.given = (r.given ?? 0) + 1 }
         else if (is?.out === 'held' || is?.out === 'noted') row(i.employee_id)[isNoted(i, ports.lines.pauseReason(i.id)) ? 'noted' : 'held']++
     }
 
-    // The dialogue of an employee is no item, and one that never started is over: they stand nowhere, and their card alone says it.
+    // The dialogue of an employee stands only for the user's words, and one that never started is over: their card alone says it, unless the row counted above hangs too.
     const hung = db
-        .query(`SELECT count(DISTINCT i.line_id) AS n, s.employee_id FROM inbox_items i JOIN work_lines l ON l.id = i.line_id JOIN line_specs s ON s.line_id = l.id LEFT JOIN work_lines p ON p.id = l.parent_id
-            WHERE i.namespace = ? AND i.kind = 'fault' AND i.status IN ('open','seen') AND (l.kind IN ('main','key') OR (l.status = 'failed' AND ${IS_ITEM})) AND json_extract(i.payload, '$.ruleKey') IN (SELECT value FROM json_each(?)) GROUP BY 2`)
-        .all(namespace, JSON.stringify(HANG_RULES)) as { n: number; employee_id: string | null }[]
-    for (const f of hung) row(f.employee_id).stuck += f.n
+        .query(`SELECT DISTINCT i.line_id, s.employee_id FROM inbox_items i JOIN work_lines l ON l.id = i.line_id JOIN line_specs s ON s.line_id = l.id LEFT JOIN work_lines p ON p.id = l.parent_id
+            WHERE i.namespace = ? AND i.kind = 'fault' AND i.status IN ('open','seen') AND (l.kind IN ('main','key') OR (l.status = 'failed' AND ${WORK_SQL('l', 'p')})) AND json_extract(i.payload, '$.ruleKey') IN (SELECT value FROM json_each(?))`)
+        .all(namespace, JSON.stringify(HANG_RULES)) as { line_id: string; employee_id: string | null }[]
+    for (const f of hung) if (!standings.get(f.line_id)?.stuck) row(f.employee_id).stuck++
 
     // Handing over an answer to a colleague's question is not a finished thing.
     const handed = db

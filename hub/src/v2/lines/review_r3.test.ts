@@ -361,7 +361,7 @@ describe('T12: state writes go through the contract tables', () => {
     })
 })
 
-describe('T4 (urgent, line-main-32fbffcb): flag on, main line without a trial hold, one user message', () => {
+describe('T4: flag on, main line without a trial hold, one user message', () => {
     test('no session starts for it (spawn 0), even with the autospawn switch off', async () => {
         const h = await linesHarness()
         h.kernel.flags.trialFrozen = true // MATEMIND_TRIAL_FROZEN=1

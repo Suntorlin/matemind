@@ -8,7 +8,7 @@ import { useEmployee, useEmployeeConfig, useEmployeePlugins, useSetEmployeePlugi
 import { matterLine, useMatters } from '../api/matters'
 import { isYours, type DeliveryRef, type EmployeeConfig, type EmployeeDetail, type EmployeeSetup, type IdentityFile, type Item } from '../api/model'
 import { SourceError, tooLong } from '../api/source'
-import { Avatar, BarHead, Body, Button, Empty, Fail, Few, FileEdit, IconFile, IconRepeat, InlineEdit, Last, LineEdit, Load, OpenRow, P, Page, Pick, PlainText, Row, Rows, RuleRow, Segments, SetRow, Shelf, spaced, Stat, Stats, Switch, TextButton, Xiaoha, addsTo, toast, useEmployeeMap, useEmployeeName, useGo, useKept, useOptionalApi, useTalk, why, type Choice, type StatOf } from '../kit'
+import { Avatar, BarHead, Body, Button, Empty, Fail, Few, FileEdit, IconFile, IconRepeat, InlineEdit, Last, LineEdit, Load, OpenRow, P, Page, Pick, PlainText, Row, Rows, RuleRow, Segments, SetRow, Shelf, spaced, Stat, Stats, Switch, TextButton, Xiaoha, addsTo, plain, toast, useEmployeeMap, useEmployeeName, useGo, useKept, useOptionalApi, useTalk, why, type Choice, type StatOf } from '../kit'
 import { online } from './answering'
 import { EFFORTS, useModels } from './employeeSetup'
 import { useFileDraft } from './fileDraft'
@@ -93,21 +93,27 @@ function Role(props: { e: EmployeeDetail }) {
 /* ------------------------------------------------------------------ 事情 */
 function Work(props: { e: EmployeeDetail }) {
     const { e } = props, go = useGo()
-    const every = useItems().data?.items ?? [], people = useEmployeeMap(), items = every.filter((i) => i.employeeId === e.id && !isSnoozed(i))
+    const every = useItems().data?.items ?? [], people = useEmployeeMap(), own = every.filter((i) => i.employeeId === e.id && !isSnoozed(i))
+    /** Work the employee sent out by itself is told apart, or the number at the top would not be the one of the list. Without an item of its own it is up there as well while it needs the user. */
+    const isUp = (i: Item) => !i.helper || (!i.helper.of && (i.side === 'stuck' || i.side === 'given')), items = own.filter(isUp), sent = own.filter((i) => !isUp(i) && i.side !== 'done'), nameOf = new Map(every.map((i) => [i.id, i.title]))
     // The runs of a schedule are one line here too, and so is what they handed in: the newest, with how many.
     const runs = new Map(every.flatMap((i) => (i.schedule ? [[i.id, i.schedule.id] as const] : []))), given = new Map<string, DeliveryRef & { runs?: { id: string; n: number } }>()
     for (const d of e.deliveries) { const id = d.itemId ? runs.get(d.itemId) : undefined, was = id ? given.get(id) : undefined; if (was) was.runs = { id: id!, n: (was.runs?.n ?? 1) + 1 }; else given.set(id ?? d.id, { ...d }) }
     const deliveries = [...given.values()]
     const now = runsTogether(items, people).filter((i) => (isYours(i) || i.side === 'team' || i.side === 'seen') && !i.paused), held = items.filter((i) => i.side === 'note' || (i.paused && i.side !== 'done'))
-    if (!now.length && !held.length && !e.deliveries.length) return <Empty title="还没交过东西">{e.gone ? null : e.position === 'overseer' ? '他只汇总，不交活。' : e.mainConversationId ? '跟他说一件事，做完会交在这里。' : '他做完的事会交在这里。'}</Empty>
+    if (!now.length && !held.length && !sent.length && !e.deliveries.length) return <Empty title="还没交过东西">{e.gone ? null : e.position === 'overseer' ? '他只汇总，不交活。' : e.mainConversationId ? '跟他说一件事，做完会交在这里。' : '他做完的事会交在这里。'}</Empty>
     return (
         <>
             {now.length ? <Shelf title="手上的事" n={now.length}><Few items={now} rowsLabel="手上的事">{(i) => <Row key={i.id} title={i.title} note={i.last && addsTo(i.title, i.last) ? `${i.status}：${i.last}` : addsTo(i.title, i.status)} end={<>{i.bunch ? <Stat icon={IconRepeat} n={i.bunch.members.length} label="做了几次" /> : null}{i.when}</>} to={i.bunch && !isYours(i) && i.side !== 'team' ? P.schedule(i.bunch.schedule!) : P.item(i.bunch?.lead.id ?? i.id)} />}</Few></Shelf> : null}
             {held.length ? <Shelf title="还没开工的" n={held.length} end={<TextButton onClick={() => go(P.items)}>去事项里交代 ›</TextButton>}><Few items={held} rowsLabel="还没开工的">{(i) => <Held key={i.id} item={i} />}</Few></Shelf> : null}
+            {sent.length ? <Shelf title="派给帮手的" n={sent.length}><Few items={sent} rowsLabel="派给帮手的">{(i) => <Row key={i.id} title={i.title} note={sentNote(i, nameOf.get(i.helper!.of ?? ''))} end={i.when} to={P.item(i.id)} />}</Few></Shelf> : null}
             {deliveries.length ? <Shelf title="最近交的" n={e.moreDeliveries ? undefined : e.deliveries.length} note={e.moreDeliveries ? `只列最近 ${e.deliveries.length} 份` : undefined}><Few items={deliveries} rowsLabel="最近交的" unit="份">{(d) => <Delivered key={d.id} d={d} />}</Few></Shelf> : null}
         </>
     )
 }
+
+/** Where it stands, and which item it is for: there its work counts. */
+const sentNote = (i: Item, of?: string) => (of ? `${i.status}，为了「${plain(of, 24)}」` : i.status)
 
 function Held(props: { item: Item }) {
     const i = props.item

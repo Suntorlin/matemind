@@ -548,6 +548,9 @@ Voice is optional and needs a Gemini API key. See [Voice Assistant](./voice-assi
 | `MATEMIND_VAULT_ROOT` | hub and runner | The folder with the files of your employees (rules, memory). Default: `~/.matemind/vault` |
 | `MATEMIND_ALLOWED_WORKDIRS` | hub | The folders in which employees can work, separated by `:`. Default: no limit |
 | `MATEMIND_V2_DEFAULT_MACHINE` | hub | The ID of the machine that gets work when nobody picked one |
+| `MATEMIND_V2_SPLIT_WORK` | hub | `1` splits one message into several items and shows the plan first (Chinese only). Default: one message is one item |
+| `MATEMIND_ASK_WAIT_MIN` | hub | How many minutes a new question of a report waits before it comes to you. `0` = no wait. Default: `15` |
+| `MATEMIND_V2_MEMORY_BUDGET_USD` | hub | What the memory can spend on paid models in one day, in US dollars. Default: `0.5` |
 
 ### Security notes
 

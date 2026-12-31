@@ -21,15 +21,16 @@ export function ItemCard(props: { lead: ReactNode; title: string; to: string; /*
 }
 
 /** One question on the card: its words, where it was asked, and its options at the end of the line. Phone: the options go under it. */
-export function CardAsk(props: { id: string; /** Its options do not fit beside it: they stand under it. */ long?: boolean; question: string; note?: string; from?: { title: string; when: string; to: string }; children: ReactNode; foot?: ReactNode }) {
+export function CardAsk(props: { id: string; /** Its options do not fit beside it: they stand under it. */ long?: boolean; question: string; /** What it is about (AskAbout). */ about?: ReactNode; /** Beside the words and the options; on a phone between them. */ pictures?: ReactNode; from?: { title: string; when: string; to: string }; children: ReactNode; foot?: ReactNode }) {
     const { from } = props
     return (
-        <li className={`m-cask${props.long ? ' m-cask--long' : ''}`} data-ask={props.id}>
+        <li className={`m-cask${props.long ? ' m-cask--long' : ''}${props.pictures ? ' m-cask--pics' : ''}`} data-ask={props.id}>
             <div className="m-cask__b">
                 <h3 className="m-rowtitle">{props.question}</h3>
-                {props.note ? <p className="m-note">{props.note}</p> : null}
+                {props.about}
                 {from ? <A to={from.to} className="m-cask__f m-note" label={`看出处：《${from.title}》，${from.when}`}><span className="m-clamp1">出自《{from.title}》</span><span>{from.when}</span><IconNext /></A> : null}
             </div>
+            {props.pictures ? <div className="m-cask__p">{props.pictures}</div> : null}
             <div className="m-cask__o">{props.children}</div>
             {props.foot ? <div className="m-cask__x">{props.foot}</div> : null}
         </li>

@@ -6,7 +6,7 @@ export function withGroups<T extends Item>(items: T[], groups: ItemGroup[] | nul
     if (!groups) return items
     const by = new Map(groups.flatMap((g) => [...g.lineIds, ...(g.summaryLineId ? [g.summaryLineId] : [])].map((id) => [id, g] as const)))
     // Which of them are in, the hub says: it starts the summary by the same rule.
-    return items.map((i) => { const group = by.get(i.id) ?? null; return { ...i, group, ...(group?.inLineIds ? { handedIn: group.inLineIds.includes(i.id) || undefined } : {}) } })
+    return items.map((i) => { if (i.resident) return i; const group = by.get(i.id) ?? null; return { ...i, group, ...(group?.inLineIds ? { handedIn: group.inLineIds.includes(i.id) || undefined } : {}) } })
 }
 
 /** What several things have in common at the start of their names, else the name of the first. */

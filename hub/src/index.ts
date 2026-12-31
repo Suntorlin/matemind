@@ -274,6 +274,8 @@ async function main() {
             setLineIdentity: (sessionId, identity) => engine.setLineIdentity(sessionId, identity),
             v2Employees: () => engine.v2Employees(),
             v2SessionOwner: (sessionId) => engine.v2SessionOwner(sessionId),
+            v2SessionStart: (sessionId) => engine.v2SessionStart(sessionId),
+            v2SaidSince: (sessionId, since) => engine.v2SaidSince(sessionId, since),
             v2SessionEnded: (sessionId) => engine.v2SessionEnded(sessionId),
             v2MachineAgents: () => engine.v2MachineAgents(),
             v2MachineOnline: (machineId) => engine.getOnlineMachinesByNamespace('default').some((m) => m.id === machineId),

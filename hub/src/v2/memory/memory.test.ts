@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { BudgetError, buildQuestions, SpendLedger } from './judge'
-import { mergeStep, expireStep, morningReport, rerankStep, runNightly } from './nightly'
+import { mergeStep, expireStep, rerankStep, runNightly } from './nightly'
 import { listFacets, listLayers, upsertFacetValue, upsertLayer } from './registry'
 import { renderEmployeeMemory, writeEmployeeMemory } from './render'
 import { ftsQuery } from './search'
@@ -21,6 +21,7 @@ import { bootV2 } from '../boot'
 import { act } from '../inbox/store'
 import { VirtualClock } from '../kernel/clock'
 import { createMemoryModule, ingest, ingestUserMessage } from './module'
+import { NO_CONFIG } from './start'
 import { inboxModule } from '../inbox/module'
 import { domainLabel, listDomains, memoryNode, memoryTree, type MemoryTreeNode } from './tree'
 import { conflictDecision } from './pipeline'
@@ -174,7 +175,6 @@ describe('write pipeline', () => {
         expect(service.get(nextId)!.coordinates).toEqual({ user: 'owner', domain: 'acme积分' })
         const widen = service.changesSince(0).find((change) => change.action === 'widen' && change.memoryId === nextId)!
         expect((widen.detail as { dropped: string[] }).dropped).toEqual(['employee'])
-        expect(morningReport(service, 0).markdown).toContain('范围放大')
 
         const [clash] = await service.write({ text: '额度不够时主会话补，每次 8 份以内。', origin: 'user_said', coordinates: ACME_LINE, actor: 't' })
         expect(clash).toMatchObject({ action: 'conflict', with: nextId })
@@ -301,7 +301,7 @@ describe('changes, undo, feedback', () => {
 })
 
 describe('nightly', () => {
-    test('merge, expire, rerank, morning report with undo', async () => {
+    test('merge, expire, rerank, each with undo, and nothing in the inbox', async () => {
         let now = 1_000_000_000_000
         const { service, inbox } = makeService({ embed: false, now: () => now })
         const a = service.store.insert({ text: '重启服务只用系统的守护进程。', coordinates: Matemind, facets: {}, maturity: 'principle', origin: 'user_said', sourceRefs: ['report:a'], status: 'active', tier: 'resident', id: 'mem_a' }, 't')
@@ -311,7 +311,7 @@ describe('nightly', () => {
         for (let i = 0; i < 22; i++) service.store.insert({ text: distinctText(i), coordinates: Matemind, facets: {}, maturity: 'experience', origin: 'agent', sourceRefs: [], status: 'active', tier: 'resident' }, 't')
         now += 31 * 24 * 3600_000
 
-        const { steps, report } = await runNightly(service, { since: 0 })
+        const { steps } = await runNightly(service)
         expect(steps.every((step) => step.ok)).toBe(true)
         expect(service.get(b.id)).toMatchObject({ status: 'superseded', supersededBy: a.id })
         expect(service.get(a.id)!.support).toBe(2)
@@ -319,9 +319,7 @@ describe('nightly', () => {
         expect(service.get(fact.id)!.status).toBe('superseded')
         const residents = service.store.listMatching({ line: Matemind, statuses: ['active'] }).filter((entry) => entry.tier === 'resident')
         expect(residents).toHaveLength(20)
-        expect(inbox.items.filter((item) => item.kind === 'digest')).toHaveLength(1)
-        expect(report.markdown).toContain('合并')
-        expect(report.markdown).toContain('降为按需')
+        expect(inbox.items).toEqual([])
 
         const mergeEvent = service.changesSince(0).find((event) => event.action === 'nightly_merge' && (event.detail as { merged: string }).merged === b.id)!
         expect(service.undo(mergeEvent.id)).toBe(true)
@@ -436,7 +434,7 @@ describe('tools and module', () => {
         const jobs = db.query('SELECT status FROM memory_jobs').all() as Array<{ status: string }>
         expect(jobs).toEqual([{ status: 'done' }])
         const digest = db.query("SELECT COUNT(*) AS n FROM inbox_items WHERE kind = 'digest'").get() as { n: number }
-        expect(digest.n).toBe(1)
+        expect(digest.n).toBe(0)
     })
 })
 
@@ -496,7 +494,6 @@ describe('material and decisions', () => {
         const e = service.store.insert({ text: '部署前先跑类型检查。', coordinates: OWNER, facets: { maturity: [{ value: 'experience', confidence: 1 }] }, maturity: 'experience', origin: 'agent', sourceRefs: ['line:x'], status: 'active', tier: 'resident', support: 5 }, 't')
         upsertFacetValue(db, 'topic', { value: '渠道', covers: 'Distribution channel.', status: 'trial' })
         expect(service.decisions().promote).toHaveLength(1)
-        expect(morningReport(service, 0).markdown).toContain('有 1 条经验常被用上')
         expect(service.postDecisions()).toBe(1)
         expect(service.postDecisions()).toBe(1)
         expect(inbox.items.map((item) => [item.dedupeKey, item.count])).toEqual([['memory:facet_value:topic:渠道', 2]])
@@ -579,9 +576,9 @@ describe('inbox card format', () => {
 })
 
 describe('outbox memory.ingest', () => {
-    test('a delivery marks used recalls and goes through the pipeline, once per outbox id', async () => {
+    test('a delivery marks used recalls and, with deliveryLessons on, goes through the pipeline, once per outbox id', async () => {
         const db = migratedDb()
-        const memory = createMemoryModule({ apiKey: null })
+        const memory = createMemoryModule({ apiKey: null, startConfig: () => ({ ...NO_CONFIG, deliveryLessons: true }) })
         const app = await bootV2({ db, modules: [memory] })
         const service = memory.service!
         const now = Date.now()
@@ -802,13 +799,13 @@ describe('decision cards carry employeeId (web avatars)', () => {
         service.store.addEdge(b.id, a.id, 'conflicts')
         upsertFacetValue(db, 'topic', { value: '渠道', covers: 'Distribution channel.', status: 'trial' })
         service.postDecisions()
-        await runNightly(service, { since: 0 })
+        await runNightly(service)
         const rows = db.query("SELECT kind, employee_id AS e, json_extract(payload, '$.source') AS s, dedupe_key AS k FROM inbox_items").all() as Array<{ kind: string; e: string | null; s: string | null; k: string }>
         const byPrefix = (prefix: string) => rows.filter((row) => (row.s ?? row.k).startsWith(prefix)).map((row) => row.e)
         expect(byPrefix('memory:conflict')).toEqual(['e7'])
         expect(byPrefix('memory:promote')).toEqual([])
         expect(byPrefix('memory:facet_value')).toEqual([null])
-        expect(byPrefix('memory:morning')).toEqual([null])
+        expect(byPrefix('memory:morning')).toEqual([])
         void app
     })
 })

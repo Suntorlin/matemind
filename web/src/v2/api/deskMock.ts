@@ -1,3 +1,4 @@
+import { asksBack } from '@matemind/protocol/v2'
 import { SourceError } from './source'
 import type { DeskSource, HeldAsk, ItemGroup, PlanPart } from './desk'
 import type { Ask, Handover, MemoryStages, Overview } from './desk'
@@ -30,13 +31,15 @@ export const DESK_REPORTS: Report[] = [
     ]),
 ]
 /** Demo desk data for /preview.html and tests. Long, uneven and incomplete on purpose, like the real reports. */
-export function createDeskMock(ids: { employees: string[]; reports: string[]; items: string[] }, wait: <T>(v: T) => Promise<T>, groups: ItemGroup[] = []): DeskSource {
+export function createDeskMock(ids: { employees: string[]; reports: string[]; items: string[] }, wait: <T>(v: T) => Promise<T>, groups: ItemGroup[] = [], /** As a hub answers by default: one message is one thing. */ whole = false): DeskSource {
     const e = (i: number) => ids.employees[i % ids.employees.length] ?? null, now = Date.now()
     const ask = (id: string, i: number, question: string, why: string | null, options: string[], rec: number, title: string, lock: Ask['lock'] = null, hours = 2): Ask => ({
         id, question, why, options: options.map((label, n) => ({ id: `o${n}`, label, recommended: n === rec })), employeeId: DESK_REPORTS[i]?.employeeId ?? e(i), lineId: ids.items[i] ?? null, reportId: id.startsWith('report:') ? ids.reports[i] ?? null : null, title, lock, createdAt: now - hours * H,
     })
     let open: Ask[] = [
-        ask('report:cover:0', 0, '冬季橱窗用哪张海报？', '推荐 B。上个月画了人的海报，停下来看的路人是没画人的 1.8 倍。', ['用 A', '用 B', '用 C'], 1, '冬季橱窗的 3 张海报，推荐 B'),
+        { ...ask('report:cover:0', 0, '冬季橱窗用哪张海报？', '推荐 B。上个月画了人的海报，停下来看的路人是没画人的 1.8 倍。', ['用 A', '用 B', '用 C'], 1, '冬季橱窗的 3 张海报，推荐 B'),
+            background: '做了 3 张，推荐 B。B 只画了一个人和 5 个字，站在马路对面也看得清。', pictures: [{ src: 'asset://cover-A', alt: 'A 大字报' }, { src: 'asset://cover-B', alt: 'B 一个人' }, { src: 'asset://cover-C', alt: 'C 四宫格' }],
+            options: [{ id: 'o0', label: '用 A', recommended: false, note: '信息最全，但远看只看得见前两行', name: '用 A' }, { id: 'o1', label: '用 B', recommended: true, note: '停下来看的人多；代价：没有写书名', name: '用 B' }, { id: 'o2', label: '用 C', recommended: false, note: '能看出有四本书，但颜色多', name: '用 C' }] },
         ask('report:home:0', 1, '云朵首页换成新版吗？', '推荐换。12 个人试用，新版 10 个人在 5 秒内看懂，现在的版本是 4 个。', ['换成新版', '先不换'], 0, '云朵首页新版：看懂的人变多，城市列表变难找', null, 5),
         ask('report:home:1', 1, '老用户也一起换吗？', '推荐先不换。他们习惯先看城市列表。', ['一起换', '先只给新来的人'], 1, '云朵首页新版：看懂的人变多，城市列表变难找', null, 5),
         ask('report:home:2', 1, '1 月 2 日对所有人上线吗？', '推荐上。到时候有 10 天的数。', ['上', '再等等'], 0, '云朵首页新版：看懂的人变多，城市列表变难找', 'publish', 5),
@@ -57,7 +60,7 @@ export function createDeskMock(ids: { employees: string[]; reports: string[]; it
         asks: () => wait(open),
         asksOfItem: async (itemId, reports) => wait([...open, ...gone.values()].filter((a) => a.reportId && (reports.includes(a.reportId) || (a.lineId === itemId && itemId !== '-'))).map((a) => ({ ...a, old: false, answer: gone.has(a.id) ? said.get(a.id) ?? '定过了' : null }))),
         markItems: async () => { await wait(null) },
-        answerAsk: async (id, answer) => { const a = take(id); said.set(id, answer.note ?? a.options.find((o) => o.id === answer.optionId)?.label ?? ''); await wait(null) },
+        answerAsk: async (id, answer) => { if (answer.note && !answer.decided && asksBack(answer.note)) return wait({ stillOpen: true, asked: true } as const); const a = take(id); said.set(id, answer.note ?? a.options.find((o) => o.id === answer.optionId)?.label ?? ''); await wait(null); return undefined },
         askStates: (ids) => wait(ids.map((id) => (open.some((a) => a.id === id) ? { id, state: 'open' as const } : later.some((a) => a.id === id) ? { id, state: 'later' as const } : gone.has(id) ? (said.get(id) === '不用定了' ? { id, state: 'closed' as const } : { id, state: 'answered' as const, answer: said.get(id) ?? '' }) : { id, state: 'gone' as const, lost: { why: '报告里没有这道题' } }))),
         asksLater: () => wait(later),
         markAsks: async (l, mark) => {
@@ -89,6 +92,10 @@ export function createDeskMock(ids: { employees: string[]; reports: string[]; it
                     else parts.push({ ...base, kind: 'do', employeeId: who, reason: employeeId ? '你指定的' : hit?.[2] ?? '没有对上哪位员工，先给主管' })
                 }
             })
+            if (whole && parts.length) {
+                const work = parts.find((p) => p.kind === 'do') ?? parts[parts.length - 1]!
+                return wait({ segments: [text], whole: true as const, parts: [{ ...work, title: work.points[0] ?? work.title, points: [], segments: [0] }] })
+            }
             // 「官网」: the words name one goal, and an older item may matter for it.
             const site = parts.filter((p) => p.kind === 'do' && p.title.includes('官网'))
             if (site.length) site[0]!.related = [{ lineId: 'i-home', title: 'Matemind 新首页' }, { lineId: 'i-old-3', title: '官网旧首页体检' }]

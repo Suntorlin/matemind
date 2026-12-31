@@ -11,6 +11,7 @@ import { Stats, type StatOf } from './Layout'
 import { plain } from './words'
 import { A, P, useGo } from './links'
 import { NotesLine } from './parts/notes'
+import { AskAbout, AskPictures } from './parts/ask'
 import { AskedIn } from './parts/card'
 import { Refs, Settled, type Jump } from './parts/read'
 import { notesSent, packNotes, type NoteSet } from './noteStore'
@@ -101,6 +102,11 @@ export function Good(props: { icon: ReactNode; title: string; stats?: StatOf[]; 
     return <li>{props.href ? <a className="m-good" href={props.href} target="_blank" rel="noopener noreferrer">{body}</a> : <button type="button" className="m-good" aria-current={props.current || undefined} onClick={props.onClick}>{body}</button>}</li>
 }
 
+/** The other ones: one line that stays in its place, and the list opens under it. */
+export function OlderGoods(props: { say: string; open: boolean; onFlip: () => void; children: ReactNode }) {
+    return <><button type="button" className="m-link m-stepsum" aria-expanded={props.open} onClick={props.onFlip}>{props.say}<IconDown className={props.open ? 'm-chev m-chev--up' : 'm-chev'} /></button>{props.open ? props.children : null}</>
+}
+
 let talkAt = 0
 /** 跟他说: opens a dialogue with the cursor in its box, whenever the page is there. */
 export function useTalk() {
@@ -180,7 +186,8 @@ export function Ask(props: { decision: Decision; why?: string; refs?: Jump[]; to
             <div className="m-ask__h"><h2>{d.question}</h2>{props.refs?.length || props.tools ? <span className="m-ask__tools">{props.refs?.length ? <Refs list={props.refs} /> : null}{props.tools}</span> : null}</div>
             {props.from ? <AskedIn {...props.from} /> : null}
             {props.hint ? <p className="m-note m-ask__hint">{props.hint}</p> : null}
-            {props.why ? <p className={`m-note${props.onOpen ? ' m-clamp1' : ''}`} title={props.why}>{props.why}</p> : null}
+            <AskAbout text={d.background ?? props.why} detail={d.detail} folded={!!props.onOpen} />
+            {props.onOpen ? null : <AskPictures list={d.pictures} report={d.reportId} />}
             <Options options={d.options} onPick={props.onPick} keys={props.keys} disabled={props.busy} quiet={props.quiet} chosen={props.chosen} onOpen={props.onOpen} own={props.own} />
             {props.foot}
         </section>

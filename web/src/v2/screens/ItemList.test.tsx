@@ -47,10 +47,10 @@ describe('事项 in a wide window: three columns', () => {
         expect(within(list).getByText(/那你上线吧/)).toBeTruthy()
         expect(notAsked.mock.calls[0]).toEqual(['i-x'])
     })
-    it('危险命令 that an item ran stand in its 概览, as a record; the dialogue of an employee has none', async () => {
+    it('操作记录 of an item stand in its 概览, as a record; the dialogue of an employee has none', async () => {
         const dangers = vi.fn(async (_?: string) => [{ id: 'd', what: '推送代码（git push）', employeeId: 'qh', item: 'i-x', when: '21:03' }])
         renderAt('/items/i-x', { dangers })
-        expect(within(await screen.findByRole('list', { name: '跑过的危险命令' })).getByText('推送代码（git push）')).toBeTruthy()
+        expect(within(await screen.findByRole('list', { name: '危险命令' })).getByText('推送代码（git push）')).toBeTruthy()
         expect(dangers.mock.calls[0]).toEqual(['i-x'])
         cleanup(); dangers.mockClear()
         const base = createMockSource({ latency: 0 }), all = await base.items()

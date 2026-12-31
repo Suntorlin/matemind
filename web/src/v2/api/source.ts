@@ -89,7 +89,7 @@ export interface DataSource extends DeskSource {
     /** Answer a decision anywhere (inbox, item, conversation, report, memory). */
     decide(decisionId: string, optionId: string): Promise<void>
     undoDecision(decisionId: string): Promise<void>
-    /** 危险命令 that were run, newest first, also those put away and those of closed items. itemId: of this item and its helpers only. */
+    /** 操作记录: 危险命令 that were run and what was done on the user's word, newest first, also those put away and those of closed items. itemId: of this item and its helpers only. */
     dangers(itemId?: string): Promise<Danger[]>
     /** Questions of this item that did not come to the user, newest first, with the reason. */
     notAsked(itemId: string): Promise<NotAsked[]>

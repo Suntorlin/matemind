@@ -609,4 +609,11 @@ export const enDemo: Record<string, string> = {
     "演示里没有这一步，装好 Matemind 就能用": "Not in the demo. It works once Matemind is installed",
     "- 先说结论，再说依据。\n- 给数字时写清楚和什么比。\n": "- The result first, then the reasons.\n- With a number, say what it is compared to.\n",
     "演示里只放了 src/checkout 的 3 个文件": "The demo only has the 3 files of src/checkout",
+    "做了 3 张，推荐 B。B 只画了一个人和 5 个字，站在马路对面也看得清。": "I made 3 and suggest B. It has one person and five words, and you can read it from across the street.",
+    "A 大字报": "A big words",
+    "B 一个人": "B one person",
+    "C 四宫格": "C four pictures",
+    "信息最全，但远看只看得见前两行": "Says the most, but from afar you only see the first two lines",
+    "停下来看的人多；代价：没有写书名": "More people stop to look; the cost: no book title on it",
+    "能看出有四本书，但颜色多": "You see that there are four books, but it has many colors",
 }

@@ -460,7 +460,7 @@ function seed(): State {
 const delay = <T,>(value: T, ms = 120): Promise<T> => new Promise((resolve) => setTimeout(() => resolve(value), ms))
 const clone = <T,>(v: T): T => structuredClone(v)
 
-export function createMockSource(options: { latency?: number } = {}): DataSource {
+export function createMockSource(options: { latency?: number; /** See createDeskMock. */ whole?: boolean } = {}): DataSource {
     let s = seed()
     const ms = options.latency ?? 120
     const ok = <T,>(v: T) => delay(clone(v), ms)
@@ -505,7 +505,7 @@ export function createMockSource(options: { latency?: number } = {}): DataSource
         return ok(m)
     }
 
-    const desk = createDeskMock({ employees: s.employees.map((e) => e.id), reports: s.reports.map((r) => r.id), items: s.items.map((i) => i.id) }, ok, s.groups)
+    const desk = createDeskMock({ employees: s.employees.map((e) => e.id), reports: s.reports.map((r) => r.id), items: s.items.map((i) => i.id) }, ok, s.groups, options.whole)
     const source: DataSource = {
         kind: 'mock',
         ...desk,

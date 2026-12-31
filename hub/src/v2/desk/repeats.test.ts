@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { JudgeQuestion } from '@matemind/protocol/v2'
+import { sameDecision } from './older'
 import { REPEATS } from './repeats'
 import { DECIDE, deskApp } from './testkit'
 
@@ -58,12 +59,36 @@ describe('the same question in another report', () => {
         expect(t.db.query("SELECT question, ref, probability, mode FROM held_asks").all()).toEqual([{ question: '首页 PR #12 什么时候合进 main？', ref: t.first.id, probability: 0.98, mode: 'held' }])
         // The third is like the second only.
         t.app.kernel.judge = { ask: async (qs) => qs.map((q) => { const hit = q.type === 'choice' ? Object.entries(q.options).find(([k, o]) => k !== 'none' && o.covers.includes('菜单'))?.[0] : undefined; return { id: q.id, probabilities: (hit ? { [hit]: 0.99 } : { none: 1 }) as Record<string, number> } }) }
-        t.clock.advance(60_000); t.report('R3', '第三份', DECIDE('main 分支现在合吗？ #12', '合', '等等'), { sessionId: t.a.sessionId })
+        t.clock.advance(60_000); t.report('R3', '第三份', DECIDE('首页 PR #12 现在什么时候合进 main？', 'QA 过了就合', '等等'), { sessionId: t.a.sessionId })
         expect((await t.look()).map((x) => x.reportId)).toEqual(['R3'])
         await t.post('/ask-marks', { op: 'open', ids: [second] })
         t.clock.advance(1000)
         await t.post('/ask-marks', { op: 'close', ids: [second] })
         expect(await t.look()).toEqual([])
+    })
+    test('the judge is sure, but the words are about something else, or nobody can say what was closed: it stands there', async () => {
+        const t = await two()
+        await t.post('/ask-marks', { op: 'close', ids: [t.first.id] })
+        t.clock.advance(60_000)
+        t.report('R2', '下一步', DECIDE('#12 之后先去哪个集市摆摊？', '先去甲集市', '两个一起去'), { sessionId: t.b.sessionId })
+        expect((await t.look()).map((x) => x.reportId)).toEqual(['R2'])
+        expect((await t.look()).map((x) => x.reportId)).toEqual(['R2'])
+    })
+    test('what counts as the same decision', () => {
+        const same = (a: string, x: string[], b: string, y: string[]) => sameDecision({ question: a, options: x }, { question: b, options: y })
+        expect([
+            same('#1200 什么时候合进 main？', ['QA 过了就合，不等新菜单', '和新菜单一起上线'], 'PR #1200 什么时候上线？', ['和新菜单一起上', '先上']),
+            same('首页的新菜单要上线吗？', ['上线', '先不上'], '首页的新菜单要上线吗', ['上线', '不上']),
+            same('接口文档现在要不要发给供应商？', ['现在发给供应商', '等测试完'], '接口文档要不要现在发给供应商？', ['现在就发给供应商', '不发']),
+        ]).toEqual([true, true, true])
+        expect([
+            same('先去哪个集市摆摊？', ['先去甲集市', '两个都去'], '要不要在甲街开店？', ['开店，先卖一件', '不开']), // another matter
+            same('菜单的英文译文可以用吗？', ['可以，直接用', '我来改'], '首页的英文译文可以用吗？', ['两处改掉再用', '不用英文']), // other options
+            same('第二版设计方案选哪个？', ['方案一：左右两栏', '方案二：上下排'], '第一版设计方案选哪个？', ['方案一：左右两栏', '方案二：上下排']), // another round
+            same('#1300 什么时候合进 main？', ['QA 过了就合', '等新菜单'], '#1200 什么时候合进 main？', ['QA 过了就合', '等新菜单']), // another number
+            same('菜单改动现在上线吗？', ['上线', '先不上'], '账单页的改动上线吗？', ['上线', '先不上']), // options that fit any question
+            same('新的配色方案用哪个？', [], '新的配色方案用哪个？', []),
+        ]).toEqual([false, false, false, false, false, false])
     })
     test('nor is one that went because its employee took it back', async () => {
         const t = await two()

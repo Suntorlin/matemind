@@ -1,10 +1,11 @@
-import { fromHub } from '@/i18n/runtime'
+import { fromHub, inTwo } from '@/i18n/runtime'
+import { asksBack } from '@matemind/protocol/v2'
 import { useRef, useState } from 'react'
 import { useAnswerAsk, useMarkAsks, useReopenAsk } from '../api/hooks'
 import type { Ask as AskItem, Lost, Marked } from '../api/desk'
 import { byAdvice } from '../api/matters'
 import { keep as keepOut, online, takeOut, useFlush, useWaits, type Answer, type Say } from '../api/outbox'
-import { Button, IconAsk, IconLock, IconStar, Stats, choicesHeld, plain, returnDraft, saysNo, toast, orAgain, untilDone, why } from '../kit'
+import { Button, IconAsk, IconLock, IconStar, Stats, TextButton, choicesHeld, plain, returnDraft, saysNo, toast, orAgain, untilDone, useEmployeeMap, useEmployeeName, why } from '../kit'
 
 export { online }
 
@@ -13,9 +14,9 @@ export { online }
  * was: the answer the hub has now, when this one changes it. out: what goes to the hub. It is on this device, so it goes
  * out also when the page was closed or loaded again. done, failed: what the page does then, while it is still open.
  */
-type Kept = { was?: Done; out: Answer | Say; done?: (r: { stillOpen?: boolean; went?: string } | void) => boolean | void; failed?: (error: unknown) => void }
+type Kept = { was?: Done; out: Answer | Say; done?: (r: { stillOpen?: boolean; asked?: boolean; went?: string } | void) => boolean | void; failed?: (error: unknown) => void }
 /** One question answered in this run, with how to take it back. */
-export type Done = { ask: AskItem; said: string; optionId?: string; note?: string; memoryId?: string; /** Decided on another page or device: what was picked there is not known here. */ elsewhere?: boolean; /** The question is not in its report any more: put away, with nothing to take back. */ gone?: boolean; /** gone, and the user sent their choice to the employee as a sentence. */ told?: boolean }
+export type Done = { ask: AskItem; said: string; optionId?: string; note?: string; /** They said so: these words decide, although they read like a question. */ decided?: true; memoryId?: string; /** Decided on another page or device: what was picked there is not known here. */ elsewhere?: boolean; /** The question is not in its report any more: put away, with nothing to take back. */ gone?: boolean; /** gone, and the user sent their choice to the employee as a sentence. */ told?: boolean }
 
 /** The hub refused because the question has an answer already. Another try cannot help; taking that answer back can. */
 export const decidedElsewhere = (e: unknown) => (e as { code?: string } | null)?.code === 'invalid_transition'
@@ -42,7 +43,9 @@ export const WENT = '原来那件已经结束，新开了一件接着做'
 
 const before = new Map<string, Done | undefined>()
 /** An answer as it waits on this device. draft: the box its words go back to when the hub says no. */
-export const answerOut = (d: Done, was?: Done, draft?: string): Answer => ({ kind: 'answer', ask: d.ask.id, optionId: d.note ? undefined : d.optionId, note: d.note, again: !!was, draft })
+export const answerOut = (d: Done, was?: Done, draft?: string): Answer => ({ kind: 'answer', ask: d.ask.id, optionId: d.note ? undefined : d.optionId, note: d.note, ...(d.decided ? { decided: d.decided } : {}), again: !!was, draft })
+/** The same for a call that goes out now. */
+export const answerNow = (d: Done) => (d.note ? { note: d.note, ...(d.decided ? { decided: d.decided } : {}) } : { optionId: d.optionId })
 /** Keeps one write until the network is back. */
 export const keepForLater = (id: string, k: Kept) => { before.set(id, k.was); keepOut(id, k.out, { done: k.done, failed: k.failed }) }
 /** Takes a write that was not sent yet out again. Undefined = there was none: it went out. */
@@ -80,6 +83,15 @@ export function Advice(props: { open: AskItem[]; onTake: () => void; busy?: bool
 /** On a question only the user can answer: which kind it is. */
 export const LockMark = (props: { ask: AskItem }) => (props.ask.lock ? <span className="m-lock" role="img" aria-label={`${LOCKED[props.ask.lock]}，要你单独点`} title={`${LOCKED[props.ask.lock]}，要你单独点`}><IconLock /></span> : null)
 
+/** They ask something about this question and decide nothing. */
+export const asksAbout = (a: AskItem, words: string) => asksBack(words, a.options.map((o) => o.label))
+/** What the user wrote in the box of a question only asked something: it went to the employee, and the question waits for them still. */
+export function AskedBack(props: { /** Who got it. */ who?: string | null; words: string; busy?: boolean; onDecide: () => void }) {
+    const known = useEmployeeName(props.who), name = props.who ? known : inTwo('员工', 'the employee')
+    return <p className="m-note m-askedback" role="status"><span>问给{name}了：「{plain(props.words, 60)}」。题还开着，等答复来了再选</span><TextButton disabled={props.busy} onClick={props.onDecide}>不是在问，就按这句定</TextButton></p>
+}
+export const askedToast = (name: string) => `问给${name}了，题还开着`
+
 /** The decision was the user's own words and none of the options. */
 export const youSaid = (note: string) => `你说：${note}`
 /** An answer as the hub has it: words that are no option are the user's own. Marks of the hub (不用定了, 新报告里又问了…) stay as they are. */
@@ -99,7 +111,10 @@ export const sameOptions = (a: AskItem, b: AskItem) => a.options.length === b.op
 /* ------------------------------------------- answers on a page that stays (事项、报告) */
 /** Answers asks where they stand. An answered one keeps its place and says 你定了, with 撤回, until the user leaves. */
 export function useAnswers(/** A question that is not there any more, and what was picked or written for it. */ onLost?: (a: AskItem, lost: Lost, pick?: string) => void) {
-    const answer = useAnswerAsk(), reopen = useReopenAsk(), mark = useMarkAsks()
+    const answer = useAnswerAsk(), reopen = useReopenAsk(), mark = useMarkAsks(), people = useEmployeeMap()
+    /** What the user asked back, by question. */
+    const [asked, setAsked] = useState<Map<string, string>>(new Map())
+    const wentAsAsk = (a: AskItem, words: string, kept = false) => { setAsked((m) => new Map(m).set(a.id, words)); toast(kept ? KEPT : askedToast(people.get(a.employeeId ?? '')?.name ?? inTwo('员工', 'the employee'))) }
     const [settled, setSettled] = useState<Map<string, Done>>(new Map()), [flying, setFlying] = useState(0)
     /** What did not work, by question: it is said right under that question. */
     const [errors, setErrors] = useState<Map<string, { error: unknown; again: () => void }>>(new Map())
@@ -121,7 +136,8 @@ export function useAnswers(/** A question that is not there any more, and what w
     const post = async (d: Done) => {
         setFlying((n) => n + 1)
         try {
-            const r = await untilDone(answer.mutateAsync([d.ask.id, d.note ? { note: d.note } : { optionId: d.optionId }]))
+            const r = await untilDone(answer.mutateAsync([d.ask.id, answerNow(d)]))
+            if (r?.asked) { wentAsAsk(d.ask, d.note!); return 'open' }
             if (r?.stillOpen) { toast('记下了你的话。这件还要你选一个'); return 'open' }
             keep(d.ask.id, d); return 'done'
         } catch (e) { return fell(d, e) } finally { setFlying((n) => n - 1) }
@@ -149,7 +165,7 @@ export function useAnswers(/** A question that is not there any more, and what w
         return !left.length && !no.length
     }
     return {
-        settled, errors, busy: flying > 0, arrange,
+        settled, errors, asked, busy: flying > 0, arrange,
         /** Every question this page has shown. */
         shown: () => [...seen.current.values()],
         /** twins: the same question in other reports of the page. One answer settles them all. */
@@ -158,7 +174,16 @@ export function useAnswers(/** A question that is not there any more, and what w
             void take([a, ...twins].flatMap((x): Done[] => { const o = x === a ? optionId : x.options.find((o) => sameLabel(o.label, said))?.id; return o ? [{ ask: x, said, optionId: o }] : [] }), plain(said, 24))
         },
         /** None of the options. False = not taken: the words stay in their box. */
-        say: (a: AskItem, note: string, twins: AskItem[] = []) => take([a, ...twins].map((x) => ({ ask: x, said: youSaid(note), note })), plain(youSaid(note), 24)),
+        say: (a: AskItem, note: string, twins: AskItem[] = [], decided?: true) => {
+            if (decided || !asksAbout(a, note)) return take([a, ...twins].map((x) => ({ ask: x, said: youSaid(note), note, ...(decided ? { decided } : {}) })), plain(youSaid(note), 24))
+            // A question is asked once, and it settles nothing: also not on this page while there is no network.
+            const d: Done = { ask: a, said: youSaid(note), note }
+            if (online()) return take([d])
+            // Beside an answer to the same question, not in its place.
+            keepForLater(`asked:${a.id}`, { out: answerOut(d, undefined, `own:${a.id}`), done: () => { wentAsAsk(a, note); return true }, failed: (e) => { setAsked((m) => { const n = new Map(m); n.delete(a.id); return n }); void fell(d, e) } })
+            wentAsAsk(a, note, true)
+            return Promise.resolve(true)
+        },
         /** 不用定了: it folds like an answered one, but nothing was chosen and nobody is told now. */
         drop: (a: AskItem, twins: AskItem[] = []) => {
             const ds = [a, ...twins].map((x): Done => ({ ask: x, said: '不用定了' })), again = () => {

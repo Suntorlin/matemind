@@ -85,7 +85,7 @@ for (const [name, env] of FROZEN) {
             const t = await app()
             t.db.exec("INSERT INTO work_lines (id, namespace, kind, root_id, status, created_at, updated_at) VALUES ('L', 'default', 'clone', 'L', 'running', 0, 0); INSERT INTO line_specs (line_id, namespace, employee_id, title) VALUES ('L', 'default', 'e1', 'x')")
             const caller = { kind: 'line' as const, lineId: 'L' as never, sessionId: 's' as never, bindingVersion: 1 }
-            const res = await t.v2.mcp.call('ask_user', caller, { question: '先看哪块？', options: [{ id: 'a', label: '甲', recommended: true }, { id: 'b', label: '乙' }], request_id: 'q1' })
+            const res = await t.v2.mcp.call('ask_user', caller, { question: '先看哪块？\n今天只做得完一块。', options: [{ id: 'a', label: '甲', recommended: true }, { id: 'b', label: '乙' }], request_id: 'q1' })
             expect(res.status).toBe(200)
             expect(t.db.query('SELECT cause FROM ask_gate_log').all()).toEqual([{ cause: 'judge_failed' }])
             expect(calls).toEqual([])

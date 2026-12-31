@@ -64,7 +64,7 @@
 .m-headline--all { display: block; }
 :is(.m-work__doc, .m-turn) > div:not(.m-work__head, .m-by, .m-anchor) ~ .m-headline { margin-top: 24px; }
 .m-by .m-link { min-height: 32px; min-width: 44px; justify-content: center; }
-.m-cut > p { overflow: hidden; } .m-cut > .m-cut--1, .m-cut > .m-cut--3 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; } .m-cut > .m-cut--1 { -webkit-line-clamp: 1; }
+.m-cut > p { overflow: hidden; } .m-cut > .m-cut--1, .m-cut > .m-cut--3, .m-cut > .m-cut--5 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; } .m-cut > .m-cut--1 { -webkit-line-clamp: 1; } .m-cut > .m-cut--5 { -webkit-line-clamp: 5; }
 .m-cut { display: flex; align-items: flex-end; gap: 8px; } .m-cut > p { flex: 1; min-width: 0; } .m-cut .m-link::after { content: ""; position: absolute; inset: -8px 0; } .m-cut .m-link { position: relative; flex: none; min-height: 28px; margin-block: -4px; font-size: 13px; justify-content: flex-end; }
 :is(.m-work__doc, .m-turn) > .m-fail { margin-top: 16px; }
 .m-work__title { min-width: 0; }
@@ -110,7 +110,7 @@
 /* Drawn at 36, but the finger gets 44. */
 .m-ask__tools .m-iconbtn { position: relative; width: 36px; height: 36px; color: var(--fg-secondary); } .m-ask__tools .m-iconbtn::after { content: ""; position: absolute; inset: -4px; } .m-ask__tools svg { width: 18px; height: 18px; }
 .m-lock { display: inline-grid; place-items: center; width: 36px; height: 36px; color: var(--fg-secondary); }
-.m-ask > .m-note { margin-top: -4px; } .m-ask > .m-ask__hint { color: var(--fg-primary); }
+.m-ask > .m-note { margin-top: -4px; } .m-askedback { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; } .m-askedback > span { min-width: 0; overflow-wrap: anywhere; } .m-askedback > button { font-size: inherit; } .m-ask ~ .m-askedback { margin-top: 8px; } .m-ask > .m-ask__hint { color: var(--fg-primary); }
 /* A question that left its report: the way on, and the way to say it all the same. */
 .m-lost { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .m-ask > .m-link { min-height: 32px; font-size: 13px; }

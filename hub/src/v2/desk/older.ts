@@ -49,6 +49,24 @@ export function rewordedOnly(now: { question: string; options: string[] }, befor
     return before.closed || (before.choice !== null && now.options.some((o) => bare(o) === bare(before.choice!)))
 }
 
+/** 「第二版」, 「第 3 步」: another one of a row is another question. */
+const nths = (text: string) => (text.normalize('NFKC').match(/第\s*[\d一二三四五六七八九十]+/g) ?? []).map((t) => t.replace(/\s/g, '')).sort().join()
+/** 「#1234」: long enough to be the name of one thing. */
+const names = (text: string): string[] => text.normalize('NFKC').match(/\d{3,}/g) ?? []
+/**
+ * The judge took a new question for one that the user closed (repeats.ts). Do the words say so too? The judge alone is too free:
+ * it takes the words of a menu for those of a page, or a new plan for an old one. So the question must read
+ * alike, or be about the same number, and one way to answer it must be there again. A question too many costs the user a look; one that is gone is never seen.
+ */
+export function sameDecision(now: { question: string; options: string[] }, closed: { question: string; options: string[] }): boolean {
+    const a = names(now.question), b = names(closed.question), shared = a.some((n) => b.includes(n))
+    if (nths(now.question) !== nths(closed.question) || (a.length && b.length && !shared)) return false
+    const asks = alike(now.question, closed.question)
+    if (asks < (shared ? 0.3 : 0.5)) return false
+    // 「上线」 and 「先不上」 fit any question: they count only when the question is nearly word for word the same.
+    return now.options.some((x) => closed.options.some((y) => alike(x, y) >= 0.5 && (asks >= 0.85 || Math.min(bare(x).length, bare(y).length) >= 4)))
+}
+
 type Asked = { question: string; q: DecideQuestion; lineId: string | null }
 
 export function askedAgain(old: Asked, now: Asked): 'same' | 'maybe' | null {

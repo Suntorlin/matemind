@@ -598,11 +598,11 @@ export class LineStore { // public-safety: allow
         this.db.query(`UPDATE line_queue SET ${sets.join(', ')} WHERE id IN (${marks})`).run(...params, ...ids)
     }
 
-    /** What the user wrote to these lines and is in one of these states. Not the words a thing was opened with. */
+    /** What the user wrote to these lines, or answered on a card, and is in one of these states. Not the words a thing was opened with. */
     userWords(lineIds: string[], status: QueueStatus[]): QueueRow[] {
         return this.db
             .query<QueueRow, [string, string]>(
-                `SELECT q.* FROM line_queue q JOIN line_commands c ON c.id = q.command_id WHERE c.actor_id = 'user' AND q.sender_line_id IS NULL AND q.kind = 'message'
+                `SELECT q.* FROM line_queue q JOIN line_commands c ON c.id = q.command_id WHERE (c.actor_id = 'user' OR (c.actor_id = 'system:lines' AND c.request_id LIKE 'answered:%')) AND q.sender_line_id IS NULL AND q.kind = 'message'
                  AND q.destination_line_id IN (SELECT value FROM json_each(?)) AND q.status IN (SELECT value FROM json_each(?))`,
             )
             .all(JSON.stringify(lineIds), JSON.stringify(status))

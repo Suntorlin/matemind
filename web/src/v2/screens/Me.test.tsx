@@ -210,15 +210,28 @@ describe('运行情况', () => {
         expect(screen.queryByText('分身 failed')).toBeNull(); expect(screen.queryByText('分身 c0')).toBeNull()
         expect(screen.getByText('另有 31 条结束了，在事项的「做完的」里。')).toBeTruthy()
     })
-    it('危险命令 stand in a part of their own, as a record: not under 要你管, nothing to press', async () => {
+    it('危险命令 stand in a part of their own: not under 要你管, nothing to press; a push without a reason says so', async () => {
         const base = createMockSource({ latency: 0 })
-        open('/me/runtime', { dangers: async () => [{ id: 'd1', what: '推送代码（git push）', employeeId: 'ds', item: 'i-home', when: '21:03' }, { id: 'd2', what: '部署', employeeId: 'ds', item: 'c-ds', when: '20:10' }], home: base.home })
+        open('/me/runtime', { dangers: async () => [{ id: 'd1', what: '推送代码（git push）', employeeId: 'ds', item: 'i-home', when: '21:03', times: 4, unsaid: 3 }, { id: 'd2', what: '部署', employeeId: 'ds', item: 'c-ds', when: '20:10' }], home: base.home })
         const list = await screen.findByRole('list', { name: '危险命令' }), row = within(list).getByText('推送代码（git push）').closest('a')!
         expect(row.getAttribute('href')).toBe('/items/i-home')
+        expect(within(row).getByText('3 次没写依据')).toBeTruthy()
+        expect(within(list).getAllByText(/没写依据/).length).toBe(1)
         expect(await within(list).findByText('Matemind 新首页')).toBeTruthy()
         expect(within(list).getByText(/的对话$/)).toBeTruthy()
         expect(within(list).queryByRole('button')).toBeNull()
         expect(screen.queryByRole('list', { name: '要你管的' })?.textContent ?? '').not.toContain('推送代码')
+    })
+
+    it('what was done on the word of the user is told apart from a 危险命令, and opens in place on the reason and the way back', async () => {
+        const base = createMockSource({ latency: 0 })
+        open('/me/runtime', { dangers: async () => [{ id: 'r1', what: '换了首页横幅', employeeId: 'ds', item: 'i-home', when: '21:03', record: { why: '你说过「横幅可以换」', back: '换回旧图' } }], home: base.home })
+        const list = await screen.findByRole('list', { name: '没再问你、直接做的' }), line = within(list).getByRole('group')
+        expect(screen.queryByRole('list', { name: '危险命令' })).toBeNull(); expect(line.hasAttribute('open')).toBe(false)
+        fireEvent.click(line.querySelector('summary')!)
+        expect(within(line).getByText('换回旧图')).toBeTruthy()
+        expect(within(line).getByText('你说过「横幅可以换」')).toBeTruthy()
+        expect(await within(line).findByRole('button', { name: '打开「Matemind 新首页」 ›' })).toBeTruthy()
     })
 
     it('a system issue is known by its fixed start even with an employee; it opens on its whole text; 知道了 takes it away and 撤回 puts it back', async () => {

@@ -191,7 +191,7 @@ export function touch(reads: Reads, h: Hint, knows: (lineId: string) => boolean)
         case 'marks': open(); names('itemMarks', 'itemGet'); break
         case 'group': names('groupList'); break
         // 先放着, 不用定了, or answered in its report: the item leaves 要你定的 with it.
-        case 'ask': open(); names('askList', 'askOfItem', 'itemGet'); break
+        case 'ask': open(); names('askList', 'askOfItem', 'itemGet', 'employeeList'); reads.mark((e) => e.name === 'inboxList' && e.query.status === 'open'); break
         case 'employee': names('employeeList'); break
         case 'schedule': names('scheduleList'); break
         case 'ops': names('opsOverview'); break

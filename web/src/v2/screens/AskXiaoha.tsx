@@ -34,7 +34,7 @@ function useLater(value: string, ms: number): string {
 /** The three places people open most, each with today's answer under it. */
 function useShortcuts(): Goal[] {
     const items = useItems(), asks = useMatters(), handover = useHandover()
-    const stuck = (items.data?.items ?? []).filter((i) => i.state === 'stuck' && i.side !== 'done' && !i.paused), n = asks.data?.length ?? 0
+    const stuck = (items.data?.items ?? []).filter((i) => i.state === 'stuck' && i.side !== 'done' && !i.paused && !i.helper?.of), n = asks.data?.length ?? 0
     const say = (q: { isError: boolean; data: unknown }, text: string) => (q.data !== undefined ? text : q.isError ? '没取到' : '正在取')
     return [
         { id: 'stuck', title: '谁卡住了', note: say(items, stuck.length === 1 ? stuck[0].title : stuck.length ? `${stuck.length} 件卡住了` : '现在没有'), to: stuck.length === 1 ? P.item(stuck[0].id) : P.items },
@@ -51,7 +51,7 @@ function Search(props: { onClose: () => void }) {
     const has = (...s: (string | null | undefined)[]) => s.some((x) => x?.toLowerCase().includes(key))
 
     const found: Goal[] = !q ? shortcuts : [
-        ...(items.data?.items ?? []).filter((i) => has(i.title, i.status)).sort((a, b) => Number(has(b.title)) - Number(has(a.title)) || b.updatedAt - a.updatedAt).slice(0, 5)
+        ...(items.data?.items ?? []).filter((i) => has(i.title, i.status)).sort((a, b) => Number(!!a.helper) - Number(!!b.helper) || Number(has(b.title)) - Number(has(a.title)) || b.updatedAt - a.updatedAt).slice(0, 5)
             .map((i) => ({ id: `i-${i.id}`, group: '事项', title: i.title, note: addsTo(i.title, i.status), lead: <Avatar id={i.employeeId} state={i.state} size={28} />, to: P.item(i.id) })),
         ...(staff.data ?? []).filter((e) => e.position !== 'overseer' && has(e.name, e.domains, e.role)).slice(0, 3)
             .map((e) => ({ id: `e-${e.id}`, group: '员工', title: e.name, note: e.now, lead: <Avatar id={e.id} state={e.state} size={28} />, to: P.person(e.id) })),

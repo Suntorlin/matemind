@@ -11,11 +11,11 @@ export const JUDGE = { keepMin: 0.6, userKeepMin: 0.3, secret: 0.5, lasting: 0.6
 
 export class BudgetError extends Error {}
 
-/** Refuses paid calls once the namespace spent `capUsd` since `sinceMs`. Every call is booked in mem_spend. */
+/** Refuses paid calls once the namespace spent `capUsd` since `sinceMs` (a function: a start that moves, such as today's midnight). Every call is booked in mem_spend. */
 export class SpendLedger {
-    constructor(private store: MemoryV2Store, readonly capUsd: number, readonly sinceMs = 0) {}
+    constructor(private store: MemoryV2Store, readonly capUsd: number, readonly sinceMs: number | (() => number) = 0) {}
     spent(): number {
-        return this.store.spentSince(this.sinceMs)
+        return this.store.spentSince(typeof this.sinceMs === 'function' ? this.sinceMs() : this.sinceMs)
     }
     check(): void {
         if (this.spent() >= this.capUsd) throw new BudgetError(`memory API budget of $${this.capUsd} used up`)

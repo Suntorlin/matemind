@@ -109,6 +109,8 @@ function registerOutboxHandlers(kernel: V2Kernel, rt: LinesRuntime): void {
         const x = p as OutboxPayload<'inbox.answered'>
         // Decisions about memory (source memory:…) are the memory context's; it reads user_decision events.
         if (!x.lineId || x.source.startsWith('memory:')) return
+        // 「还要让他们接着问吗」 is about that line alone: when it is over there is nothing left to go on with.
+        if (/^(?:talk|followup):/.test(x.source) && ['closed', 'failed'].includes(s.line(x.lineId)?.status ?? 'closed')) return
         await s.userAnswered(x.lineId, decisionText(x), `${x.inboxItemId}:${meta.id}`)
     })
 }

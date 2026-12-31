@@ -5,6 +5,7 @@
  * registered heal when action=heal); thresholds live in params. The engine reloads rules on
  * every tick, so a row insert or a params patch takes effect without a restart.
  */
+import { SEED_DANGER } from './ran'
 import { STUCK_GROUP } from './stuck'
 import type { Database } from 'bun:sqlite'
 import { RuleSchema, type Rule } from '@matemind/protocol/v2'
@@ -44,8 +45,11 @@ export function rowToRule(r: RuleRow): Rule | null {
     return parsed.success ? parsed.data : null
 }
 
+/** Rules that are no more. Their rows stay as they are and nothing reads them, so a hub from before finds them again. */
+export const RETIRED_RULES: readonly string[] = ['patrol.issue_escalate']
+
 export function loadRules(db: Database): { rules: Rule[]; invalid: string[] } {
-    const rows = db.query('SELECT * FROM monitor_rules ORDER BY key').all() as RuleRow[]
+    const rows = (db.query('SELECT * FROM monitor_rules ORDER BY key').all() as RuleRow[]).filter((r) => !RETIRED_RULES.includes(r.key))
     const rules: Rule[] = []
     const invalid: string[] = []
     for (const row of rows) {
@@ -106,15 +110,7 @@ export const SEED_RULES: Rule[] = [
     },
     {
         key: 'guard.danger_command', kind: 'guard', trigger: 'event', onEvents: ['tool_call'], predicate: 'command_match',
-        params: {
-            patterns: [
-                { pattern: '\\bgit\\s+push\\b', label: '推送代码（git push）' },
-                { pattern: '\\b(npm|pnpm|bun|yarn)\\s+publish\\b', label: '发布包' },
-                { pattern: '\\b(wrangler|vercel|fly|netlify)\\s+(deploy|publish)\\b', label: '部署' },
-                { pattern: '\\bkubectl\\s+(apply|delete|rollout)\\b', label: '改线上集群' },
-                { pattern: '\\brm\\s+-rf?\\s+\\/(?!tmp\\b)', label: '删除根目录下的文件' },
-            ],
-        },
+        params: { ...SEED_DANGER },
         action: 'alert', heal: null, outlet: 'inbox', cooldownMs: 0, enabled: true,
         description: '危险命令：推送、发布、部署、改集群、删根目录',
     },
@@ -194,11 +190,6 @@ export const SEED_RULES: Rule[] = [
         key: 'patrol.archive_stale_run', kind: 'patrol', trigger: 'clock', everyMs: 5 * MIN, predicate: 'stale_run_line',
         params: { doneMs: 30 * MIN, quietMs: MIN, failedMs: 6 * HOUR }, action: 'heal', heal: 'close_line', outlet: 'daily', cooldownMs: HOUR, enabled: true,
         description: '方案第 17 行：定时运行完成 30 分钟、失败 6 小时后，关掉它的线',
-    },
-    {
-        key: 'patrol.issue_escalate', kind: 'patrol', trigger: 'clock', everyMs: 5 * MIN, predicate: 'issue_age',
-        params: { ageMs: 3 * 24 * HOUR }, action: 'alert', heal: null, outlet: 'inbox', cooldownMs: 7 * 24 * HOUR, enabled: true,
-        description: '方案第 18 行：遗留问题 3 天没解决，提醒你一次',
     },
     {
         key: 'patrol.issue_expire', kind: 'patrol', trigger: 'clock', everyMs: 5 * MIN, predicate: 'issue_age',

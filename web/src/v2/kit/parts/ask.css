@@ -1,0 +1,13 @@
+/* What a question is about, and what each option is good for and costs. Tokens only. */
+.m-askabout { font-size: 14px; line-height: 20px; color: var(--fg-secondary); overflow-wrap: anywhere; white-space: pre-line; } .m-askabout { margin-block: 4px; } .m-askabout > .m-link { display: inline; position: relative; min-width: 0; min-height: 0; font: inherit; text-decoration: underline; text-underline-offset: 4px; } .m-askabout > .m-link::after { content: ""; position: absolute; inset: -12px -8px; } .m-ask > .m-askabout { margin-block: -4px 0; }
+.m-askpics { display: grid; grid-template-columns: repeat(auto-fill, minmax(144px, 1fr)); gap: 8px 12px; align-items: end; margin-block: 4px; }
+.m-askpics[data-n="1"] { grid-template-columns: minmax(0, 480px); }
+.m-askpics .m-asset__open img, .m-askpics video { display: block; width: 100%; height: auto; max-height: 200px; object-fit: contain; object-position: left center; border-radius: var(--radius-control); corner-shape: var(--corner); }
+.m-askpics[data-n="1"] .m-asset__open img, .m-askpics[data-n="1"] video { max-height: 240px; }
+.m-askpics .m-asset > .m-note { margin-top: 4px; font-size: 13px; line-height: 16px; } .m-askpics .m-asset__wait { height: 144px; }
+/* An option with a line under it: one under the other, so that the lines can be compared. */
+.m-opts.m-opts--noted { flex-direction: column; align-items: stretch; }
+.m-opts--noted .m-opt { justify-content: flex-start; } .m-opts--noted .m-opt__t { flex: 1; }
+.m-opt__n { display: block; margin-top: 4px; font-size: 13px; line-height: 18px; color: var(--fg-secondary); font-weight: 400; } .m-opt--main .m-opt__n { color: inherit; opacity: .8; }
+.m-opts--noted .m-opt__rec { align-self: flex-start; margin-top: 4px; }
+@media (max-width: 760px) { .m-askpics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .m-askpics[data-n="1"] { grid-template-columns: minmax(0, 1fr); } .m-askpics[data-n="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; } .m-ask .m-askpics[data-n] .m-asset__open img, .m-ask .m-askpics[data-n] video { max-height: 160px; } }

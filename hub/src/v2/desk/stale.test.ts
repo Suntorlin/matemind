@@ -209,7 +209,7 @@ describe('who sent the work out takes a question of it back', () => {
         expect(t.status()).toEqual(['dismissed', 'dismissed'])
         expect(t.db.query('SELECT how, ref, dedupe_key FROM held_asks ORDER BY rowid').all()).toMatchObject([{ how: '他说这题不用答了：分身测试时误发，内容是编的', ref: expect.stringContaining('delivery:'), dedupe_key: expect.stringMatching(/^dropped:/) }, { dedupe_key: expect.stringMatching(/^dropped:/) }])
         expect(t.db.query("SELECT count(*) AS n FROM line_events WHERE type = 'user_decision'").get()).toEqual({ n: 0 })
-        const marked = () => (t.db.query("SELECT actor FROM line_events WHERE type = 'ask_marked' ORDER BY id").all() as { actor: string }[]).map((e) => e.actor)
+        const marked = () => (t.db.query("SELECT actor FROM line_events WHERE type = 'ask_marked' AND dedupe_key IS NULL ORDER BY id").all() as { actor: string }[]).map((e) => e.actor)
         expect(marked()).toEqual(['system:desk', 'system:desk'])
         expect(t.db.query("SELECT count(*) AS n FROM outbox WHERE topic = 'inbox.answered'").get()).toEqual({ n: 0 })
         expect(t.db.query("SELECT count(*) AS n FROM inbox_items WHERE json_extract(payload, '$.answer') IS NOT NULL").get()).toEqual({ n: 0 })

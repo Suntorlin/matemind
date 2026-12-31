@@ -26,12 +26,12 @@ CREATE INDEX idx_reports_session_namespace ON reports(session_id, namespace);`
 
 export const DECIDE = (question: string, ...options: string[]) => ['```decide', question, ...options.map((o) => `- ${o}`), '```'].join('\n')
 
-export async function deskApp(opts: { at?: number; gate?: 'on' | 'shadow' | 'off'; gateTimeoutMs?: number; judge?: (q: JudgeQuestion) => number } = {}) {
+export async function deskApp(opts: { at?: number; gate?: 'on' | 'shadow' | 'off'; gateTimeoutMs?: number; judge?: (q: JudgeQuestion) => number; waitMs?: number; /** Most tests ask in a few words. */ hints?: boolean } = {}) {
     const db = new Database(':memory:')
     db.exec(REPORTS_SQL)
     const clock = new VirtualClock(opts.at ?? new Date(2026, 11, 22, 9, 0).getTime())
     const memory = createMemoryModule({ apiKey: null, renderDir: null })
-    const app = await bootV2({ db, clock, modules: [eventsModule, inboxModule, memory, linesModule, monitorModule, createDeskModule(deskPorts(() => memory.service), { gate: opts.gate ?? 'on', gateTimeoutMs: opts.gateTimeoutMs })] })
+    const app = await bootV2({ db, clock, modules: [eventsModule, inboxModule, memory, linesModule, monitorModule, createDeskModule(deskPorts(() => memory.service), { gate: opts.gate ?? 'on', gateTimeoutMs: opts.gateTimeoutMs, waitMs: opts.waitMs ?? 0, hints: opts.hints ?? false })] })
     db.query(`INSERT INTO employee_roles (namespace, employee_id, position, updated_at) VALUES ('default', 'SUP', 'supervisor', 0)`).run()
     const { judge: script } = opts
     const judge = new ScriptedJudge((q) => { const p = script?.(q) ?? 0; return { yes: p, no: 1 - p } })

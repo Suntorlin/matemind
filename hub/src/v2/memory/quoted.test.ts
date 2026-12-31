@@ -16,7 +16,7 @@ async function office(script: JudgeScript = {}, ownNotes = ['E']) {
     t.app.kernel.judge = judge
     const inner = t.memory as unknown as { startConfig: () => StartConfig; pipeline: { deps: { judge: unknown } } }
     inner.pipeline.deps.judge = judge
-    inner.startConfig = () => ({ ...NO_CONFIG, lean: 'all', projects: 'all', ownNotes: new Set(ownNotes) })
+    inner.startConfig = () => ({ ...NO_CONFIG, lean: 'all', projects: 'all', ownNotes: new Set(ownNotes), deliveryLessons: true })
     const E = await t.employee('E'), F = await t.employee('F')
     const say = async (text: string, lineId = E.mainId) => { t.clock.advance(60_000); expect((await t.http('POST', '/compose', { text, attachmentIds: [], to: { kind: 'line', lineId }, requestId: t.rid() })).status).toBe(200); return (t.db.query('SELECT id FROM line_queue ORDER BY rowid DESC LIMIT 1').get() as { id: string }).id }
     const note = async (text: string, who = E, more: object = {}) => (await t.app.mcp.call('memory_write', t.s.actorForSession(who.session.id) as never, { text, request_id: t.rid(), ...more })).body as { action: string; id: string | null }

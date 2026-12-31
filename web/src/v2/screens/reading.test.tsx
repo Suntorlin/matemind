@@ -10,7 +10,6 @@ import { SourceError, type DataSource } from '../api/source'
 import { Ask, Contents, Markdown, ReportBody, ReportView, clearToast } from '../kit'
 import { v2Routes } from '../routes'
 import { calm } from '../testing/calm'
-import { isQuestion } from './reading'
 
 function open(path: string, change: Partial<DataSource> = {}) {
     const source = Object.assign(createMockSource({ latency: 0 }), change)
@@ -182,11 +181,27 @@ describe('过一遍', () => {
         await head('冬季橱窗用哪张海报？')
         say('问一句，或者说怎么改', 'B 的字能换吗')
         await screen.findByText(/问了，答复会出现在这里/)
-        expect(reply).toHaveBeenCalledWith('i-x', 'B 的字能换吗', [], expect.any(String))
+        // It says which question it is about; the page shows only the words.
+        expect(reply).toHaveBeenCalledWith('i-x', expect.stringMatching(/^《.+》「冬季橱窗用哪张海报？」：B 的字能换吗$/), [], expect.any(String))
+        expect(screen.getByText('B 的字能换吗')).toBeInTheDocument(); expect(screen.getByText(/^问给.+了，题还开着$/)).toBeInTheDocument()
         expect(answerAsk).not.toHaveBeenCalled()
         say('问一句，或者说怎么改', '用 B，字再大一点')
         await screen.findByText('第 2 件，共 5 件')
         expect(answerAsk).toHaveBeenCalledWith('report:cover:0', { note: '用 B，字再大一点' }, expect.any(String))
+    })
+    it('a question in the box of the question itself is no answer either; one press takes it as one', async () => {
+        const reply = vi.fn(async () => {}), answerAsk = vi.fn(async () => {})
+        open('/review', { reply, answerAsk })
+        const h = await head('冬季橱窗用哪张海报？'); await calm()
+        const slot = within(h.closest('.m-ask') as HTMLElement)
+        click(slot.getByRole('button', { name: /都不是，我说/ }))
+        fireEvent.change(slot.getByLabelText('都不是，我说'), { target: { value: '这是做什么用的' } })
+        click(slot.getByRole('button', { name: '问一句' }))
+        await screen.findByText(/^问给.+了，题还开着$/)
+        expect(reply).toHaveBeenCalledTimes(1); expect(answerAsk).not.toHaveBeenCalled(); expect(screen.getByText('第 1 件，共 5 件')).toBeInTheDocument()
+        click(screen.getByRole('button', { name: /^不是在问，就按这句告诉/ }))
+        await screen.findByText('第 2 件，共 5 件')
+        expect(answerAsk).toHaveBeenCalledWith('report:cover:0', { note: '这是做什么用的', decided: true }, expect.any(String))
     })
     /** On a phone the user picks a photo with the clip button; the input behind it is hidden. */
     const attach = async (name: string) => {
@@ -350,7 +365,7 @@ describe('过一遍', () => {
             click(await screen.findByRole('button', { name: /用 B/ }))
             await waitFor(() => region().getByRole('button', { name: '我要改' }))
             click(region().getByRole('button', { name: '我要改' }))
-            click(region().getByRole('button', { name: '用 C' }))
+            click(region().getByRole('button', { name: /^用 C/ }))
             expect(screen.getByRole('region', { name: Q1 })).toHaveTextContent('你刚选的「用 C」没记下')
             click(region().getByRole('button', { name: '下一件' }))
             await screen.findByText('第 2 件，共 5 件')
@@ -701,7 +716,7 @@ describe('报告页', () => {
     })
     it('answers what the report still asks', async () => {
         open('/r/r-cover')
-        click(await screen.findByRole('button', { name: '推荐 用 B' }))
+        click(await screen.findByRole('button', { name: /^用 B/ }))
         await screen.findByRole('group', { name: /你定了：用 B$/ })
     })
 })
@@ -936,11 +951,6 @@ it('全部按推荐 works on a report page too; answered questions keep their pl
     expect(within(side).getAllByRole('region').map((e) => e.getAttribute('aria-label'))).toEqual(['云朵首页换成新版吗？', '老用户也一起换吗？', '1 月 2 日对所有人上线吗？'])
     click(screen.getAllByRole('button', { name: '撤回' })[0]!)
     await screen.findByText('撤回了')
-})
-
-it('a question is never taken for a decision', () => {
-    expect(['能换吗', '为什么是 B', '多少钱？', '有什么风险'].every(isQuestion)).toBe(true)
-    expect(['用 B', '先不做，字再少一点', '没什么问题，上吧'].some(isQuestion)).toBe(false)
 })
 
 describe('目录', () => {

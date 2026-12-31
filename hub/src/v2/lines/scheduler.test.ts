@@ -2,6 +2,7 @@
  * State machine and race tests for LineScheduler. Scenario numbers follow 工作线方案 §1 / §14.
  */
 import { describe, expect, test } from 'bun:test'
+import { BACKGROUND_MARK } from '@matemind/protocol/v2'
 import { LineScheduler } from './scheduler'
 import { linesHarness } from './testkit'
 import { listItems } from '../inbox/store'
@@ -161,7 +162,12 @@ describe('round protocol', () => {
         await h.s.onSessionIdle(cs) // still busy → nothing
         h.runner.session(cs).presence = 'idle'
         await h.s.onSessionIdle(cs)
-        expect(h.runner.lastRound(cs).items.map((i) => i.text)).toEqual(['m0', 'm1'])
+        const { items } = h.runner.lastRound(cs)
+        expect(items.map((i) => i.text.split(BACKGROUND_MARK)[0]!)).toEqual(['m0', 'm1'])
+        // The three over the bound wait, and are shown under the words (behind.ts).
+        expect(items[0]!.text).toBe('m0')
+        expect(items[1]!.text).toContain('又发了 3 条')
+        expect(h.s.store.pendingFor(clone.lineId).map((q) => q.text)).toEqual(['m2', 'm3', 'm4'])
     })
 
     test('a failed turn marks its items failed and tells the sender', async () => {

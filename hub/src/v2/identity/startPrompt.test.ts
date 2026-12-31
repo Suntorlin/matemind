@@ -10,7 +10,7 @@ import { readInstanceFlags } from '../kernel/flags'
 import { getLinesRuntime } from '../lines/module'
 import { FakeRunner } from '../lines/testkit'
 import { setPosition } from './roles'
-import { BEFORE_ASKING, WHO_DOES_WHAT } from './startPrompt'
+import { BEFORE_ASKING, FILES_ELSEWHERE, TO_THE_OWNER, WHO_DOES_WHAT, WRITE_DOWN } from './startPrompt'
 
 const VAULT = mkdtempSync(join(tmpdir(), 'matemind-start-')), old = process.env.MATEMIND_VAULT_DIR
 beforeAll(() => { process.env.MATEMIND_VAULT_DIR = VAULT })
@@ -44,6 +44,7 @@ describe('the start of a session', () => {
             expect(of(id)).toContain('我是秘书')
             expect(of(id)).toContain('每天归档')
             expect(of(id)).toContain(BEFORE_ASKING)
+            expect(of(id)).toContain(WRITE_DOWN)
         }
         expect(of(t.main)).toContain('这是你和用户的主对话')
         expect(of(t.main)).not.toContain('整理会议纪要')
@@ -57,6 +58,16 @@ describe('the start of a session', () => {
         expect(BEFORE_ASKING).toContain('按规程直接上线')
         expect(BEFORE_ASKING).toContain('线索，不算同意')
         expect(BEFORE_ASKING).not.toContain('先后自己定'); expect(BEFORE_ASKING).not.toContain('先修哪个')
+    })
+
+    test('what to recommend: four short lines after how to ask, and none of them loosens what is always asked first', () => {
+        const lines = BEFORE_ASKING.split('\n'), from = lines.findIndex((l) => l.startsWith('怎么推荐：')), four = lines.slice(from, from + 4)
+        expect(lines[from - 1]).toStartWith('怎么问：')
+        expect(lines[from + 4]).toStartWith('旁支问题')
+        for (const [i, part] of ['推荐做完整版，不推荐「先做一小步」', '推荐不动，最好不问', '给成品和图', '自己做完再说'].entries()) expect(four[i]).toContain(part)
+        expect(four[3]).toContain('这四行不放宽花钱、删除、推送、对外发送、生产数据：照旧先问')
+        expect(four.every((l) => l.length <= 80)).toBe(true)
+        expect(lines.some((l) => l.startsWith('一定要问：生产环境写数据、花钱、对外发送'))).toBe(true)
     })
 
     test('who talks with the user hands long work out and knows whose it is; a clone it sent does the work itself', async () => {
@@ -83,5 +94,23 @@ describe('the start of a session', () => {
         expect(found.items).toMatchObject([{ ref: 'employee/d', title: '店面设计师：界面和视觉方向' }])
         expect(of(clone.lineId)).toContain('平常在这个对话里直接做完')
         expect(of(clone.lineId)).not.toContain('你是这里的负责人')
+    })
+
+    test('a clone is told that its owner reads what it says, and sends no report; one on another machine sends its pictures; who talks with the user hears nothing of it', async () => {
+        const t = await app(), user = { kind: 'user' } as const
+        const item = await t.s.open(user, { kind: 'clone', requestId: 'i', parentId: t.main, upstream: 'user', employeeId: 'a', title: '汇总', brief: '汇总', message: { text: '汇总' } })
+        await t.s.post(user, { requestId: 'm', to: [t.main], kind: 'message', text: '在吗', workLineId: t.main })
+        await t.s.tick(); await t.s.drain()
+        const by = t.s.actorForSession(t.s.line(item.lineId)!.current_session_id!)!
+        const here = await t.s.open(by, { kind: 'clone', requestId: 'c1', parentId: item.lineId, title: '出图', brief: '出图', message: { text: '出图' } })
+        const there = await t.s.open(by, { kind: 'clone', requestId: 'c2', parentId: item.lineId, title: '出图', brief: '出图', placement: { machineId: 'vm', directory: '/w/a' } as never, message: { text: '出图' } })
+        await t.s.tick(); await t.s.drain()
+        const of = (id: string) => t.runner.spawns.find((x) => x.lineId === (id as never))!.systemPrompt!
+        const says = (id: string) => [TO_THE_OWNER, FILES_ELSEWHERE, '要写报告就用 report_create'].map((text) => of(id).includes(text))
+        expect(says(here.lineId)).toEqual([true, false, false])
+        expect(says(there.lineId)).toEqual([true, true, false])
+        for (const id of [t.main, item.lineId]) expect(says(id)).toEqual([false, false, true])
+        // Above the rules, which stay as the user wrote them.
+        expect(of(here.lineId).indexOf(TO_THE_OWNER)).toBeLessThan(of(here.lineId).indexOf('<employee-soul>'))
     })
 })

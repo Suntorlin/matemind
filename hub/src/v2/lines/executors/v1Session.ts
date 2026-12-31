@@ -29,6 +29,7 @@ export interface V1SessionLayer {
 }
 
 import { ResumeLater, spawnOutcomeUnknown } from '../errors'
+import { pidOfTimedOutStart, withPidFirst } from '../lateStart'
 
 const LEDGER_STATES: readonly RoundLedgerState[] = ['unknown', 'received', 'running', 'done', 'failed']
 
@@ -37,12 +38,16 @@ type ThinkEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
 const AGENTS = ['claude', 'codex', 'cursor', 'gemini', 'opencode'] as const
 type Agent = (typeof AGENTS)[number]
+const agentOf = (req: SpawnRequest): Agent => (AGENTS as readonly string[]).includes(req.placement.agent) ? (req.placement.agent as Agent) : 'claude'
 
 /** The page hides messages that begin like this: they are for the session, the user did not say them. */
 const START_LINE = '## 记忆（带上了 0 条）'
 
 export class V1SessionExecutor implements ExecutorPort {
     private readonly spawned = new Map<string, Promise<SpawnResult>>()
+
+    /** operationId → a start the runner gave up on while its process went on (lateStart.ts): its session may still come. */
+    private readonly gaveUp = new Map<string, SpawnRequest>()
 
     /** Sessions whose CLI has listened once. A message sent before that reaches nobody, and it does not ask for what it missed. */
     private readonly listened = new Set<string>()
@@ -70,7 +75,7 @@ export class V1SessionExecutor implements ExecutorPort {
             const directory = req.placement.directory ?? (!req.placement.machineId || req.placement.machineId === fallback?.machineId ? fallback?.directory : undefined)
             if (!machineId) throw new Error('no machine or directory for the new session')
             if (!directory) throw new Error(`no folder for the new session on machine ${machineId}; set the employee folder`)
-            const agent: Agent = (AGENTS as readonly string[]).includes(req.placement.agent) ? (req.placement.agent as Agent) : 'claude'
+            const agent = agentOf(req)
             let notResumed: string | undefined
             if (req.resumeFrom?.length) {
                 const back: Awaited<ReturnType<NonNullable<V1SessionLayer['resumeSession']>>> = agent === 'claude' && this.v1.resumeSession
@@ -84,20 +89,15 @@ export class V1SessionExecutor implements ExecutorPort {
                 // It cannot now, but it can soon. An empty session would leave the conversation behind for good.
                 if (back.later) throw new ResumeLater(back.message)
                 // It may have started all the same: a second session next to it is worse than another try.
-                if (spawnOutcomeUnknown(back.message)) throw new Error(back.message)
+                if (spawnOutcomeUnknown(back.message)) throw new Error(withPidFirst(back.message))
                 notResumed = back.message
             }
             const res = await this.v1.spawnSession(machineId, directory, agent, modelForStart(req.placement.model, req.placement.effort), req.placement.effort, req.placement.account)
-            if (res.type !== 'success') throw new Error(res.message)
-            // The start context. It is not a round: no ledger, no ready match. Claude and Codex take identity and
-            // rules as their own instructions (a compaction keeps them), Gemini in front of its first words: the CLI does that.
-            // The other agents have no such field, so they read them in the message.
-            const system = req.systemPrompt?.trim() ?? '', own = agent === 'claude' || agent === 'codex' || agent === 'gemini'
-            const text = [own ? '' : system, req.statusPack.trim(), req.handoff?.trim() ?? ''].filter(Boolean).join('\n\n') || (system ? START_LINE : '')
-            if (text) await this.v1.sendMessage(res.sessionId, { text, sentFrom: 'webapp', meta: { source: 'status-pack' } }, system && own ? { systemPrompt: system } : undefined)
-            // It is only written down here; the session layer sends it with the first words (messageService.withStart). They wait until
-            // the CLI listens: the session exists some 100 ms before.
-            await this.listens(res.sessionId, this.waits.spawnMs)
+            if (res.type !== 'success') {
+                if (pidOfTimedOutStart(res.message) !== null) this.gaveUp.set(req.operationId, req)
+                throw new Error(withPidFirst(res.message))
+            }
+            await this.begin(res.sessionId, req)
             this.opOf.set(res.sessionId, req.operationId)
             return { sessionId: res.sessionId as SessionId, ...(notResumed ? { resumed: false, notResumed } : {}) }
         })()
@@ -108,6 +108,32 @@ export class V1SessionExecutor implements ExecutorPort {
             if (!spawnOutcomeUnknown(error)) this.spawned.delete(req.operationId)
         })
         return p
+    }
+
+    /** What a new session gets before its first words. */
+    private async begin(sessionId: string, req: SpawnRequest): Promise<void> {
+        // The start context. It is not a round: no ledger, no ready match. Claude and Codex take identity and
+        // rules as their own instructions (a compaction keeps them), Gemini in front of its first words: the CLI does that.
+        // The other agents have no such field, so they read them in the message.
+        const agent = agentOf(req)
+        const system = req.systemPrompt?.trim() ?? '', own = agent === 'claude' || agent === 'codex' || agent === 'gemini'
+        const text = [own ? '' : system, req.statusPack.trim(), req.handoff?.trim() ?? ''].filter(Boolean).join('\n\n') || (system ? START_LINE : '')
+        if (text) await this.v1.sendMessage(sessionId, { text, sentFrom: 'webapp', meta: { source: 'status-pack' } }, system && own ? { systemPrompt: system } : undefined)
+        // It is only written down here; the session layer sends it with the first words (messageService.withStart). They wait until
+        // the CLI listens: the session exists some 100 ms before.
+        await this.listens(sessionId, this.waits.spawnMs)
+    }
+
+    /**
+     * The session of a start that was given up came after all: it gets what it would have got then. One that takes an earlier
+     * conversation up again needs nothing, and a hub that restarted in between no longer has it (identity comes with the first round).
+     * Not in opOf: the start may count as given up, and a runner that comes back would have the session stopped for it.
+     */
+    async beginLate(operationId: string, sessionId: string): Promise<void> {
+        const req = this.gaveUp.get(operationId)
+        if (!req) return
+        await this.begin(sessionId, req)
+        this.gaveUp.delete(operationId)
     }
 
     /**

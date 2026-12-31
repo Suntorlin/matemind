@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { createMockSource } from '../api/mock'
+import type { Item } from '../api/model'
 import { SourceError } from '../api/source'
 import { renderAt, renderPage } from '../testing/renderPage'
 import { PersonPage } from './Person'
@@ -71,6 +72,17 @@ describe('PersonPage', () => {
         renderPage(<PersonPage id="zg" />, { ...src, items: async () => ({ summary: '', items: [], doneCount: 0 }) })
         expect(await screen.findByText('还没交过东西')).toBeTruthy()
         expect(screen.queryByText('手上的事')).toBeNull()
+    })
+
+    it('all the work is here: what it sent out by itself stands apart, and says what it is for', async () => {
+        const src = createMockSource({ latency: 0 }), one = (await src.items()).items.find((i) => i.side === 'team')!
+        const it_ = (id: string, title: string, over: Partial<Item> = {}): Item => ({ ...one, id, title, employeeId: 'zg', status: '在做', last: undefined, paused: false, schedule: undefined, group: null, snoozedUntil: undefined, ...over })
+        const items = [it_('x', '做一个发布片', { employeeId: 'ds' }), it_('y', '周报'), it_('a', '模板', { helper: { of: 'x' } }), it_('b', '顺手查一下', { helper: { of: null } }), it_('c', '查完了的', { side: 'done', helper: { of: null } }), it_('d', '卡着的', { side: 'stuck', state: 'stuck', status: '卡住 1 小时了', helper: { of: null } })]
+        renderPage(<PersonPage id="zg" />, { ...src, items: async () => ({ summary: '', items, doneCount: 0 }) })
+        const titles = async (name: string) => within(await screen.findByRole('list', { name })).getAllByRole('listitem').map((x) => x.textContent)
+        expect(await titles('派给帮手的')).toEqual([expect.stringContaining('模板在做，为了「做一个发布片」'), expect.stringMatching(/^顺手查一下在做(?!，为了)/)])
+        expect(await titles('手上的事')).toEqual([expect.stringContaining('周报'), expect.stringContaining('卡着的')])
+        expect(screen.queryByText('查完了的')).toBeNull()
     })
 
     const settings = async () => fireEvent.click(await screen.findByRole('radio', { name: '设置' }))

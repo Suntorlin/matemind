@@ -7,7 +7,7 @@ import type { DispatchInput, Turn } from '../api/model'
 import { Work, returnDraft } from '../kit'
 import { PageFrame, fileName } from '../kit/parts/read'
 import { calm } from '../testing/calm'
-import { renderAt, renderPage } from '../testing/renderPage'
+import { readAgain, renderAt, renderPage } from '../testing/renderPage'
 
 const base = createMockSource({ latency: 0 })
 const box = () => screen.findByLabelText<HTMLTextAreaElement>(/^接着说/)
@@ -113,34 +113,92 @@ describe('several answers to one question', () => {
     it('says how many came before the last one, in words, and which model answered', async () => {
         renderAt('/items/i-x', talk([me('q', '你是什么模型？'), him('a', '我看一下'), him('b', '我是主管', { work: { since: 0, until: 19_000, steps: [], model: 'gpt-6.2-sol' } })]))
         expect(await screen.findByText('用时 19 秒，GPT-6.2 Sol')).toBeInTheDocument()
-        click(screen.getByRole('button', { name: '前面还有 1 句' })); expect(await screen.findByText('我看一下')).toBeInTheDocument()
+        click(screen.getByRole('button', { name: /以前的 1 条/ })); expect(await screen.findByText('我看一下')).toBeInTheDocument()
     })
 })
 
-describe('the answer stays in its place', () => {
+describe('the newest words are on top', () => {
     const gave: Turn = { id: 'p', role: 'peer', who: '分身', way: 'gave', text: '查完了' }
-    it('what came later is one line with the newest of it; a click opens all of it right there and closes it again', async () => {
-        renderAt('/items/i-x', talk([me('q', '怎么登录？'), him('a', '用登录码登录'), gave, him('b', '码在路上', { late: 'more', when: '17:00' }), him('c', '**新登录码来了**，17:09 前有效\n\n细节一行', { late: 'more', when: '17:01' })]))
-        expect(await screen.findByText('用登录码登录')).toBeInTheDocument()
-        const line = screen.getByRole('button', { name: /后来的进展 2 条/ })
-        expect(line).toHaveTextContent('17:01 新登录码来了，17:09 前有效'); expect(line).toHaveAttribute('aria-expanded', 'false')
-        expect(screen.queryByText('码在路上')).toBeNull()
+    const long = '很长的一段。'.repeat(60)
+    const scroller = () => document.querySelector<HTMLElement>('.m-work__main')!
+    it('the last result stands whole right under the question; the answer from before and the rest is one line under it, closed, and opens in the order it was said', async () => {
+        renderAt('/items/i-x', talk([me('q', '怎么进门？'), him('a', '走前门', { when: '16:50' }), gave, him('b', '前门在修', { late: true, when: '17:00' }), him('c', '今天从后门进', { late: true, when: '17:01' })]))
+        const top = await screen.findByText('今天从后门进'), line = screen.getByRole('button', { name: /以前的 2 条/ })
+        expect(screen.getByText('怎么进门？').compareDocumentPosition(top) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(top.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        // The line says how the answer to the question began.
+        expect(line).toHaveTextContent('16:50 走前门'); expect(line).toHaveAttribute('aria-expanded', 'false'); expect(screen.queryByText('前门在修')).toBeNull()
         click(line)
-        expect(within(screen.getByRole('group', { name: '后来的进展 2 条' })).getByText('码在路上')).toBeInTheDocument(); expect(screen.getByText('细节一行')).toBeInTheDocument()
-        expect(screen.getByText('用登录码登录')).toBeInTheDocument()
-        click(line); expect(screen.queryByText('细节一行')).toBeNull()
+        const group = within(screen.getByRole('group', { name: '以前的 2 条' }))
+        expect(group.getByText('走前门').compareDocumentPosition(group.getByText('前门在修')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(screen.getByText('今天从后门进')).toBeInTheDocument()
+        click(line); expect(screen.queryByText('前门在修')).toBeNull()
     })
-    it('the last one with a report, a question or a failure stands whole under the answer, with a line over it that goes there; older ones go into the other line', async () => {
-        renderAt('/items/i-x', talk([me('q', '查一下'), him('a0', '我看一下'), him('a', '在查了'), gave, him('b', '第一份报告好了', { late: 'news' }), him('c', '第二份报告好了', { late: 'news' }), him('d', '收尾中', { late: 'more' })]))
-        expect(await screen.findByText('在查了')).toBeInTheDocument()
-        const whole = screen.getAllByText(/第二份报告好了/).at(-1)!.closest('.m-later__whole'); expect(screen.queryByText('第一份报告好了')).toBeNull()
-        click(screen.getByRole('button', { name: /要看的一条.*第二份报告好了/ })); expect(whole).toHaveClass('m-hit')
-        click(screen.getByRole('button', { name: /后来的进展 2 条/ })); expect(screen.getByText('第一份报告好了')).toBeInTheDocument()
-        click(screen.getByRole('button', { name: '前面还有 1 句' })); expect(await screen.findByText('我看一下')).toBeInTheDocument()
+    it('one answer: no line, nothing more than before', async () => {
+        renderAt('/items/i-x', talk([me('q', '查一下'), gave, him('b', '十二款能用', { late: true })]))
+        expect(await screen.findByText('十二款能用')).toBeInTheDocument(); expect(screen.queryByRole('button', { name: /以前的|还有/ })).toBeNull(); expect(document.querySelector('.m-later')).toBeNull()
     })
-    it('no answer before the hand-in: the last words are the answer, as before', async () => {
-        renderAt('/items/i-x', talk([me('q', '查一下'), gave, him('b', '十二款能用', { late: 'more' })]))
-        expect(await screen.findByText('十二款能用')).toBeInTheDocument(); expect(screen.queryByRole('button', { name: /后来的进展/ })).toBeNull()
+    it('words said on the way and words about something else are not the newest; they are still there', async () => {
+        renderAt('/items/i-x', talk([me('q', '查一下'), him('a', '在查了'), gave, him('b', '查完了，十二款能用', { late: true }), him('n', '这条提醒不用管', { late: true, aside: 'other' }), him('s', '我再核对一下', { late: true, aside: 'step' })]))
+        const top = await screen.findByText('查完了，十二款能用'); expect(top.closest('.m-later')).toBeNull(); expect(screen.queryByText('这条提醒不用管')).toBeNull()
+        click(screen.getByRole('button', { name: /还有 3 条/ })); expect(screen.getByText('这条提醒不用管')).toBeInTheDocument(); expect(screen.getByText('我再核对一下')).toBeInTheDocument(); expect(screen.getByText('在查了')).toBeInTheDocument()
+    })
+    it('a failure at the end stands over the last that was said', async () => {
+        renderAt('/items/i-x', talk([me('q', '查一下'), him('a', '在查了'), gave, him('b', '查完了'), him('x', '', { late: true, error: '账号登录过期了' })]))
+        const bad = await screen.findByRole('alert'); expect(bad).toHaveTextContent('没答完：账号登录过期了')
+        expect(bad.compareDocumentPosition(screen.getByText('查完了')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy(); expect(screen.getByRole('button', { name: /以前的 1 条/ })).toBeInTheDocument()
+    })
+    it('long words on top: the way to the rest is beside the name too, where it is seen at once', async () => {
+        renderAt('/items/i-x', talk([me('q', '写三版'), him('a', '三版在这：版本 2'), gave, him('b', long, { late: true })]))
+        await screen.findByText(long)
+        const both = screen.getAllByRole('button', { name: /以前的 1 条/ }); expect(both).toHaveLength(2); expect(both[0]!.closest('.m-by')).not.toBeNull()
+        click(both[0]!); expect(Element.prototype.scrollIntoView).toHaveBeenCalled(); expect(screen.getByText('三版在这：版本 2')).toBeInTheDocument(); expect(screen.getAllByRole('button', { name: /以前的 1 条/ })).toHaveLength(1)
+    })
+    it('an earlier page shows its own words, also after a way there and back', async () => {
+        renderAt('/items/i-x', talk([me('q', '第一问'), him('a', '先查'), gave, him('b', '第一问的结果', { late: true }), me('q2', '第二问'), him('c', '第二问的结果')]))
+        expect(await screen.findByText('第二问的结果')).toBeInTheDocument()
+        fireEvent.keyDown(document.body, { key: 'ArrowLeft' })
+        expect(await screen.findByText('第一问的结果')).toBeInTheDocument(); expect(screen.getByRole('button', { name: /以前的 1 条/ })).toHaveTextContent('先查')
+        fireEvent.keyDown(document.body, { key: 'ArrowRight' }); expect(await screen.findByText('第二问的结果')).toBeInTheDocument(); expect(screen.queryByRole('button', { name: /以前的/ })).toBeNull()
+    })
+    describe('while the page is open', () => {
+        const start = [me('q', '查一下'), him('a', '第一个结果', { when: '16:50' })], then = [...start, gave, him('b', '第二个结果', { late: true, when: '17:01' })]
+        /** A dialogue that gets more words while the page is open. */
+        const open = async (from: Turn[]) => { let now = from; renderAt('/items/i-x', { conversation: async (id) => ({ ...(await base.conversation(id)), turns: now }) }); return { set: (t: Turn[]) => { now = t; act(() => readAgain()) } } }
+        it('what the user reads stays, and a line at the lower edge leads to the newer one', async () => {
+            const g = await open(start); await screen.findByText('第一个结果')
+            scroller().scrollTop = 300; g.set(then)
+            const line = await screen.findByRole('button', { name: /有新的.*17:01 第二个结果/ })
+            expect(screen.getByText('第一个结果').closest('.m-later')).toBeNull(); expect(scroller().scrollTop).toBe(300); expect(screen.queryByRole('button', { name: /以前的|还有/ })).toBeNull()
+            click(line); expect(screen.getByText('第二个结果')).toBeInTheDocument(); expect(screen.queryByText('第一个结果')).toBeNull(); expect(scroller().scrollTop).toBe(0)
+            expect(screen.queryByRole('button', { name: /有新的/ })).toBeNull(); click(screen.getByRole('button', { name: /以前的 1 条/ })); expect(screen.getByText('第一个结果')).toBeInTheDocument()
+        })
+        it('the report under the text stays too: one that only the newer words bring comes with them', async () => {
+            const block = (...ids: string[]) => ({ blocks: ids.map((reportId) => ({ kind: 'report', title: '', reportId })) }), first = [me('q', '查一下'), him('a', '第一个结果', block('r1'))]
+            let now = first
+            renderAt('/items/i-x', { report: async (id) => ({ id, title: `报告 ${id}`, html: '', markdown: '正文', lead: '', body: '', decisions: [] }) as never, conversation: async (id) => ({ ...(await base.conversation(id)), turns: now }) })
+            await screen.findByRole('heading', { name: '报告 r1' }); scroller().scrollTop = 300
+            now = [...first, gave, him('b', '第二个结果', { late: true, when: '17:01', ...block('r1', 'r2') })]; act(() => readAgain())
+            const line = await screen.findByRole('button', { name: /有新的/ }); expect(screen.getByRole('heading', { name: '报告 r1' })).toBeInTheDocument(); expect(screen.queryByText('报告 r2')).toBeNull(); expect(screen.queryByRole('list', { name: '这次交的报告' })).toBeNull()
+            click(line); expect(await screen.findByRole('heading', { name: '报告 r2' })).toBeInTheDocument()
+        })
+        it('a page that has just opened takes the newest at once; so do words said on the way, also later', async () => {
+            const g = await open(start); await screen.findByText('第一个结果')
+            g.set(then); expect(await screen.findByText('第二个结果')).toBeInTheDocument(); expect(screen.queryByRole('button', { name: /有新的/ })).toBeNull()
+            cleanup()
+            const w = await open([me('q', '查一下'), him('a', '我先看看', { aside: 'step' })]); await screen.findByText('我先看看')
+            scroller().scrollTop = 300; w.set([me('q', '查一下'), him('a', '我先看看', { aside: 'step' }), him('b', '看完了')])
+            expect(await screen.findByText('看完了')).toBeInTheDocument(); expect(screen.queryByRole('button', { name: /有新的/ })).toBeNull()
+        })
+        it('at the top of the page it stays too, once the page has been open for a while; not in a tab nobody looks at', async () => {
+            const g = await open(start); await screen.findByText('第一个结果')
+            const t = Date.now(); vi.spyOn(Date, 'now').mockReturnValue(t + 60_000)
+            g.set(then); expect(await screen.findByRole('button', { name: /有新的/ })).toBeInTheDocument(); expect(screen.getByText('第一个结果')).toBeInTheDocument()
+            cleanup(); vi.restoreAllMocks(); Element.prototype.scrollIntoView = vi.fn()
+            const h = await open(start); await screen.findByText('第一个结果')
+            vi.spyOn(Date, 'now').mockReturnValue(t + 60_000); vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+            h.set(then); expect(await screen.findByText('第二个结果')).toBeInTheDocument(); expect(screen.queryByRole('button', { name: /有新的/ })).toBeNull()
+        })
     })
 })
 
@@ -299,6 +357,17 @@ describe('要你定的', () => {
         await screen.findByText('再说一句')
         expect(await screen.findByRole('group', { name: '用哪个？你定了：甲' })).toBeInTheDocument()
     })
+    it('a question of a report that was put off is not asked, on its item and on its own page; one that waits is', async () => {
+        const one = (await base.asks()).find((a) => a.reportId === 'r-home')!, key = 'r-new_890123456789', q = (n: number, more: object) => ({ ...one, id: `report:${key}:${n}`, reportId: key, question: `第 ${n} 题？`, old: false, answer: null, ...more })
+        const list = [q(1, { snoozedUntil: Date.now() + 3_600_000 }), q(2, {}), q(3, { answer: '不用定了' })]
+        const over = { asks: async () => [], asksOfItem: async () => list as never, report: async (id: string) => ({ ...(await base.report('r-home')), id }), ...talk([me('q', '问'), him('a', `https://mate.example.com/share/r/${key}`)]) }
+        for (const at of ['/items/i-x', `/r/${key}`]) {
+            renderAt(at, over)
+            expect(await screen.findByRole('region', { name: '第 2 题？' })).toBeInTheDocument()
+            expect(screen.queryByRole('region', { name: '第 1 题？' })).toBeNull(); expect(screen.getByRole('group', { name: '第 3 题？你定了：不用定了' })).toBeInTheDocument()
+            cleanup()
+        }
+    })
     it('on a phone it folds when the user reads on, and a tap opens it', () => {
         renderPage(<Work side={<p>选项</p>} fold={{ key: 1, n: 3, first: '用哪个？' }}>正文</Work>)
         return screen.findByRole('button', { name: '3 个要你定' }).then((line) => {
@@ -369,14 +438,27 @@ describe('files and links', () => {
     })
 })
 
-it('交付物 counts what opens, newest first, and says what did not move here', async () => {
+it('交付物 shows those of this page; the others, and what did not move here, are one line', async () => {
     window.matchMedia = vi.fn().mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) as never
     const at = (id: string, n: number, refs = [id]) => ({ id, title: `报告 ${id}`, when: '', at: n, refs })
     const link = (t: string) => `https://mate.example.com/share/r/${t}`
     renderAt('/items/i-x', { item: async (id) => ({ ...(await base.item(id)), deliveries: [] }), reportsHere: async () => [at('r2', 2, ['tok_new_90123456']), at('r1', 1, ['tok_old_90123456'])], report: async () => { throw new SourceError('没有', 'not_found') }, asks: async () => [], ...talk([me('q', '问'), him('a', `${link('tok_old_90123456')} ${link('tok_lost_0123456')}`), me('q2', '再问'), him('b', link('tok_new_90123456'))]) })
     const list = await screen.findByRole('list', { name: '交付物' })
-    expect(within(list).getAllByRole('button').map((b) => b.textContent)).toEqual(['报告 r2', '报告 r1'])
-    expect(screen.getByText('另有 1 份没迁来')).toBeInTheDocument()
+    expect(within(list).getAllByRole('button').map((b) => b.textContent)).toEqual(['报告 r2'])
+    const more = screen.getByRole('button', { name: '还有 1 份' }); expect(more).toHaveAttribute('aria-expanded', 'false'); expect(screen.queryByText('报告 r1')).toBeNull(); expect(screen.queryByText('另有 1 份没迁来')).toBeNull()
+    click(more)
+    expect(within(screen.getByRole('list', { name: '其他轮的交付物' })).getAllByRole('button').map((b) => b.textContent)).toEqual(['报告 r1']); expect(screen.getByText('另有 1 份没迁来')).toBeInTheDocument()
+    click(more); expect(screen.queryByText('报告 r1')).toBeNull()
+})
+
+it('交付物 goes with the page: all of that page, whatever their titles say, and a page without any says so', async () => {
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) as never
+    const at = (id: string, n: number, title = `报告 ${id}`) => ({ id, title, when: '', at: n, refs: [id] }), block = (id: string) => ({ blocks: [{ kind: 'report', title: '', reportId: id }] })
+    const list = () => within(screen.getByRole('list', { name: '交付物' })).getAllByRole('button').map((b) => b.textContent)
+    renderAt('/items/i-x', { item: async (id) => ({ ...(await base.item(id)), deliveries: [{ id: 'd9', title: '分身的报告', when: '', at: 9, reportId: 'r9' }, { id: 'd8', title: '合并请求', when: '', at: 8, url: 'https://git.example.com/pull/8' }] }) as never, reportsHere: async () => [at('r9', 9), at('r3', 3, '（已作废）报告 r3'), at('r2', 2), at('r1', 1)], report: async () => { throw new SourceError('没有', 'not_found') }, asks: async () => [], ...talk([me('q', '问'), him('a', '一 https://git.example.com/pull/8', block('r1')), me('q2', '再问'), him('b', '二', block('r2')), him('c', '三', block('r3')), me('q3', '好了吗'), him('d', '还没')]) })
+    expect(await screen.findByText('这一轮没有交付物')).toBeInTheDocument(); expect(screen.queryByRole('list', { name: '交付物' })).toBeNull(); expect(screen.getByRole('button', { name: '还有 5 份' })).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.keyDown(document.body, { key: 'ArrowLeft' }); await waitFor(() => expect(list()).toEqual(['（已作废）报告 r3', '报告 r2'])); expect(screen.queryByText('这一轮没有交付物')).toBeNull()
+    fireEvent.keyDown(document.body, { key: 'ArrowLeft' }); await waitFor(() => expect(list()).toEqual(['报告 r1'])); expect(within(screen.getByRole('list', { name: '交付物' })).getByRole('link', { name: /合并请求/ })).toBeInTheDocument()
 })
 
 describe('one of several parts of one thing', () => {

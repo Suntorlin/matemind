@@ -56,8 +56,8 @@ function Desks(props: { list: Employee[]; add: ReactNode }) {
     const seats: Seat[] = list.filter((e) => e !== overseer).map((e) => {
         const ask = asks.find((a) => a.employeeId === e.id)
         const mine = items.filter((i) => i.employeeId === e.id && !i.paused)
-        const you = mine.find(isYours)
-        const team = mine.find((i) => i.side === 'team')
+        const you = mine.find((i) => isYours(i) && !i.helper?.of)
+        const team = mine.find((i) => i.side === 'team' && !i.helper) ?? mine.find((i) => i.side === 'team')
         const is = ask || you || e.state === 'wait' || e.state === 'stuck' ? 'wait' : e.pauseReason ? 'held' : team || e.state === 'busy' ? 'busy' : 'free'
         return { e, ask, item: is === 'wait' ? you : team, is }
     })

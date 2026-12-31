@@ -7,14 +7,11 @@ import { createMockSource } from '../api/mock'
 import { SourceError } from '../api/source'
 import { calm } from '../testing/calm'
 import type { DataSource } from '../api/source'
-import { readAgain, renderAt as openAt } from '../testing/renderPage'
+import { readAgain, renderAt } from '../testing/renderPage'
 import { homeOf } from './Home'
 
 afterEach(() => { vi.unstubAllGlobals() })
 
-/** The first demo question is about three covers, and with its pictures it is decided beside them. Here its report has none, so it is picked on the list. */
-const reports = createMockSource({ latency: 0 })
-const renderAt = (path: string, over: Partial<DataSource> = {}) => openAt(path, { report: async (id) => { const r = await reports.report(id); return { ...r, markdown: r.markdown?.replace(/!\[[^\]]*]\([^)]*\)/g, '') } }, ...over })
 
 const box = async () => (await screen.findByLabelText('交代事情')) as HTMLTextAreaElement
 const say = async (text: string) => { const b = await box(); fireEvent.change(b, { target: { value: text } }); fireEvent.keyDown(b, { key: 'Enter' }) }
@@ -333,7 +330,7 @@ describe('收件箱', () => {
         calm()
         fireEvent.click(b)
         await waitFor(() => expect(answerAsk).toHaveBeenCalledWith('report:cover:0', { optionId: 'o1' }, expect.any(String)))
-        expect(await screen.findByText(/^用 B，已经告诉/)).toBeTruthy()
+        await waitFor(() => expect(document.querySelector('.m-toast')).toHaveTextContent(/^用 B撤回/))
     })
 
     it('撤回 of a decision says so and brings the question back', async () => {
@@ -341,9 +338,9 @@ describe('收件箱', () => {
         const b = await screen.findByText('用 B')
         calm()
         fireEvent.click(b)
-        await screen.findByText(/^用 B，已经告诉/)
+        await waitFor(() => expect(document.querySelector('.m-toast')).toHaveTextContent(/^用 B撤回/))
         await waitFor(() => expect(screen.queryByText('冬季橱窗用哪张海报？')).toBeNull())
-        fireEvent.click(screen.getByText('撤回'))
+        fireEvent.click(within(document.querySelector<HTMLElement>('.m-toast')!).getByText('撤回'))
         expect(await screen.findByText('撤回了')).toBeTruthy()
         expect(await screen.findByText('冬季橱窗用哪张海报？')).toBeTruthy()
     })
@@ -358,16 +355,16 @@ describe('收件箱', () => {
             const b = () => screen.getByText('用 B').closest('button')!
             await screen.findByText('用 B')
             net(false); calm(); fireEvent.click(b())
-            const row = b().closest('li')!
-            expect(within(row).getByText('先存着，连上就发')).toBeTruthy()
-            expect(b().getAttribute('aria-pressed')).toBe('true')
-            fireEvent.click(within(row).getByText('撤回'))
-            expect(within(row).queryByText('先存着，连上就发')).toBeNull()
+            const toasted = () => document.querySelector<HTMLElement>('.m-toast')
+            await waitFor(() => expect(toasted()).toHaveTextContent('先存着，连上就发'))
+            const card = screen.getByText('用 B').closest<HTMLElement>('.m-icard')!
+            expect(within(card).getByText('用 B')).toBeTruthy()
+            fireEvent.click(within(card).getByRole('button', { name: '撤回' }))
+            await waitFor(() => expect(b()).toBeTruthy())
             calm(); fireEvent.click(b())
             expect(answerAsk).not.toHaveBeenCalled()
             net(true)
             await waitFor(() => expect(answerAsk).toHaveBeenCalledTimes(1))
-            expect(await screen.findByText(/^用 B，已经告诉/)).toBeTruthy()
         })
 
         it('decided elsewhere: no retry that cannot work, but the way back to that answer', async () => {
@@ -382,22 +379,26 @@ describe('收件箱', () => {
         })
     })
 
-    it('which of the pictures: the options stand in the report, beside them', async () => {
-        const { router } = openAt('/')
-        const row = (await screen.findByText('冬季橱窗用哪张海报？')).closest('li')!
-        fireEvent.click(await within(row).findByRole('button', { name: '看报告' }))
-        expect(screen.queryByText('用 B')).toBeNull()
-        await waitFor(() => expect(router.state.location.pathname).toBe('/r/r-cover'))
+    it('nobody has to open the report: what it is about, its pictures, and what each option costs stand on the card', async () => {
+        renderAt('/')
+        const card = (await screen.findByText('冬季橱窗用哪张海报？')).closest<HTMLElement>('.m-icard')!
+        expect(card).toHaveTextContent('B 只画了一个人和 5 个字，站在马路对面也看得清')
+        expect(card.querySelectorAll('.m-askpics .m-asset')).toHaveLength(3)
+        expect(within(card).getByTitle('用 B（推荐）')).toHaveTextContent('用 B推荐，停下来看的人多；代价：没有写书名')
+        expect(within(card).getByTitle('用 A')).toHaveTextContent('用 A信息最全，但远看只看得见前两行')
+        expect(screen.queryByText('看报告')).toBeNull()
     })
 
-    it('看报告 stands only on a line that has a report', async () => {
-        const one = (await createMockSource({ latency: 0 }).asks())[0]!, long = [{ id: 'a', label: '先把取货码放大，其余不动，看三天数据', recommended: true }]
-        renderAt('/', { asks: async () => [{ ...one, options: long }] })
-        expect(await screen.findByText('看报告')).toBeTruthy()
-        cleanup()
-        renderAt('/', { asks: async () => [{ ...one, id: 'inbox:1', reportId: null, options: long }] })
-        await screen.findByText('冬季橱窗用哪张海报？')
-        expect(screen.queryByText('看报告')).toBeNull()
+    it('three stand open; a tap opens another one in its place, and it stays open', async () => {
+        const one = (await createMockSource({ latency: 0 }).asks())[0]!, asks = Array.from({ length: 5 }, (_, i) => ({ ...one, id: `inbox:${i}`, reportId: null, lineId: null, pictures: undefined, title: `第 ${i + 1} 件`, question: `第 ${i + 1} 个问题怎么定？` }))
+        const { router } = renderAt('/', { asks: async () => asks })
+        await screen.findByRole('heading', { name: '5 件要你定' })
+        const groups = () => screen.getAllByRole('group', { name: '选一个' }).length
+        expect(groups()).toBe(3)
+        fireEvent.click(screen.getByText('第 5 个问题怎么定？').closest('button')!)
+        expect(groups()).toBe(4); expect(router.state.location.pathname).toBe('/')
+        expect(screen.getByText('第 5 个问题怎么定？').closest('.m-icard')).toHaveAttribute('aria-label', '第 5 件')
+        expect(screen.getByText('第 4 个问题怎么定？').closest('button')).toBeTruthy()
     })
 
     it('「…」 of a thing: 不用定了 takes all of it off the list without opening it, 先放着 puts it under the list with its time', async () => {
@@ -432,7 +433,7 @@ describe('收件箱', () => {
         expect(status()).not.toHaveTextContent(/撤回|再试/)
         calm()
         fireEvent.click(screen.getByRole('button', { name: /用 B/ }))
-        await waitFor(() => expect(document.querySelector('.m-now')).toHaveAttribute('class', 'm-now'))
+        await waitFor(() => expect(status()).toHaveTextContent(`没定成：${why}，你的选择没记下`))
         expect(screen.queryByText(/重试|再试/)).toBeNull()
     })
     it('answered on the list, and gone: the choice stays above the list, and one press tells the employee', async () => {
@@ -454,22 +455,21 @@ describe('收件箱', () => {
         expect(screen.getByText('1 份旧报告的同一题并进来了')).toBeTruthy()
     })
 
-    it('a report of no item with several questions is one line: its title, how many as a number, and one tap to 过一遍', async () => {
+    it('a report of no item with several questions is one line: its title, how many as a number, and its questions under it', async () => {
         const base = createMockSource({ latency: 0 }), asks = (await base.asks()).filter((a) => a.id.startsWith('report:home')).map((a) => ({ ...a, lineId: null }))
         const { router } = renderAt('/', { asks: async () => asks })
         expect(await screen.findByRole('heading', { name: '1 件要你定' })).toBeTruthy()
-        const rows = within(screen.getByRole('list', { name: '要你定的' })).getAllByRole('listitem')
-        expect(rows).toHaveLength(1)
-        expect(within(rows[0]!).getByRole('img', { name: '问题 3' })).toBeTruthy()
-        expect(screen.queryByText('老用户也一起换吗？')).toBeNull()
-        fireEvent.click(screen.getByText('云朵首页新版：看懂的人变多，城市列表变难找'))
+        const card = screen.getByRole('listitem', { name: '云朵首页新版：看懂的人变多，城市列表变难找' })
+        expect(within(card).getByRole('img', { name: '问题 3' })).toBeTruthy()
+        expect(within(card).getByText('老用户也一起换吗？')).toBeTruthy()
+        fireEvent.click(within(card).getByText('云朵首页新版：看懂的人变多，城市列表变难找'))
         await waitFor(() => expect(router.state.location.pathname).toBe('/review'))
     })
 
     it('every decision has its line, up to 20; a longer list starts with 15 and opens in place', async () => {
         const one = (await createMockSource({ latency: 0 }).asks())[0]!
         const many = (n: number) => async () => Array.from({ length: n }, (_, i) => ({ ...one, id: `inbox:${i}`, reportId: null, lineId: null, question: `第 ${i + 1} 个问题怎么定？` }))
-        const lines = () => within(screen.getByRole('list', { name: '要你定的' })).getAllByRole('listitem').length
+        const lines = () => screen.getByRole('list', { name: '要你定的' }).children.length
         renderAt('/', { asks: many(20) })
         await screen.findByRole('heading', { name: '20 件要你定' })
         expect(lines()).toBe(20)
@@ -481,16 +481,16 @@ describe('收件箱', () => {
         expect(lines()).toBe(30)
     })
 
-    it('a question with long options does not squeeze them in: it opens beside its report', async () => {
+    it('long options stand one under the other, whole', async () => {
         const one = (await createMockSource({ latency: 0 }).asks())[0]!
         renderAt('/', { asks: async () => [{ ...one, options: [{ id: 'a', label: '先把取货码放大，其余不动，看三天数据', recommended: true }, { id: 'b', label: '不改', recommended: false }] }] })
-        expect((await screen.findByText('冬季橱窗用哪张海报？')).closest('a')?.getAttribute('href')).toMatch(/^\/review\?a=/)
-        expect(screen.queryByRole('group', { name: '选一个' })).toBeNull()
+        expect((await screen.findByText('冬季橱窗用哪张海报？')).closest('.m-cask')).toHaveClass('m-cask--long')
+        expect(screen.getByText('先把取货码放大，其余不动，看三天数据')).toBeTruthy()
     })
 
     describe('the user wrote in the dialogue, and the question is still open: the card is like any other', () => {
         const NOTES = /你说过「|你后来|点一下就定|可能已处理/
-        const ask = async (over: object) => { const one = (await createMockSource({ latency: 0 }).asks())[0]!; return { ...one, reportId: null, said: undefined, options: [{ id: 'a', label: '上线', recommended: true }, { id: 'b', label: '先不上', recommended: false }], ...over } }
+        const ask = async (over: object) => { const one = (await createMockSource({ latency: 0 }).asks())[0]!; return { ...one, reportId: null, pictures: undefined, said: undefined, options: [{ id: 'a', label: '上线', recommended: true }, { id: 'b', label: '先不上', recommended: false }], ...over } }
         const marks: [string, object][] = [
             ['words after the question', { replied: { at: 5, words: '我想想，明天说' } }],
             ['words without a text', { replied: { at: 5 } }],
@@ -507,11 +507,10 @@ describe('收件箱', () => {
             const a = await ask({ id: 'inbox:q', question: '封面用哪张？', createdAt: 9, ...marks[2]![1] }), b = await ask({ id: 'inbox:r', question: '现在推送吗？', lineId: 'other', createdAt: 1, options: [{ id: 'a', label: long, recommended: true }, { id: 'b', label: '先不推', recommended: false }], ...marks[3]![1] })
             renderAt('/', { answerAsk, asks: async () => [a, b] })
             const list = await screen.findByRole('list', { name: '要你定的' })
-            expect(screen.getByText('2 件要你定')).toBeTruthy(); expect(within(list).getAllByRole('listitem')).toHaveLength(2)
-            expect(within(list).getByText('现在推送吗？').closest('a')?.getAttribute('href')).toMatch(/^\/review\?a=/)
+            expect(screen.getByText('2 件要你定')).toBeTruthy(); expect(within(list).getAllByRole('heading').map((h) => h.textContent)).toEqual(['封面用哪张？', '现在推送吗？'])
             expect(answerAsk).not.toHaveBeenCalled()
             await new Promise((r) => setTimeout(r, 450)) // a list that just changed takes no press
-            fireEvent.click(screen.getByRole('button', { name: /先不上/ }))
+            fireEvent.click(within(list).getByTitle('先不上'))
             await waitFor(() => expect(answerAsk.mock.calls[0]!.slice(0, 2)).toEqual(['inbox:q', { optionId: 'b' }]))
         })
         it('several questions of one item: no note on their row', async () => {
@@ -622,6 +621,11 @@ describe('收件箱', () => {
             const at = (snoozedUntil: number) => homeOf([card('c', 'a', { handIn: true })], [it_('a', 'given', { snoozedUntil })], true).given.length
             expect([at(Date.now() + 60_000), at(Date.now() - 60_000)]).toEqual([0, 1])
             expect(homeOf([], [it_('a', 'team', { paused: true })], true).doing).toEqual([])
+            // The dialogue of an employee stands for the user's words alone: what else it handed in keeps its card. That it hangs is said once.
+            expect(ids(homeOf([card('c', 'm', { handIn: true })], [it_('m', 'seen', { resident: true })], true)).given).toEqual(['c'])
+            expect(ids(homeOf([card('c', 'm', { handIn: true })], [it_('m', 'given', { resident: true })], true)).given.sort()).toEqual(['c', 'm'])
+            expect(ids(homeOf([card('h', 'm', { hang: true })], [it_('m', 'stuck', { resident: true, hangs: { line: 'm', why: 'quiet', since: 0 } })], true)).stuck).toEqual(['m'])
+            expect(ids(homeOf([card('h', 'm', { hang: true })], [it_('m', 'seen', { resident: true })], true)).stuck).toEqual(['h'])
         })
         it('卡住了: an item once, with the words of its card; the dialogue of an employee and one that never started by their card; one that goes on again not', () => {
             const r = homeOf([card('h1', 'a', hang), card('h2', 'main', hang), card('h3', 'failed', { ...danger, hang: true }), card('h4', 'closed', hang), card('h5', 'b', hang)],
@@ -635,6 +639,22 @@ describe('收件箱', () => {
             expect(r('done').given).toEqual([])
             // The card of a schedule speaks of the schedule: its newest run being put away does not end that.
             expect(ids(homeOf([card('d', 'a', { ...danger, schedule: 's1' })], [it_('a', 'done')], true)).given).toEqual(['d'])
+        })
+        it('what an employee sent out by itself counts in its item; with none it stands here only when it needs the user', () => {
+            const quiet = (line: string) => ({ line, why: 'quiet' as const, since: 1 }), to = (of: string | null) => ({ helper: { of } })
+            // It works, was read by who sent it out, or is over: nothing of it here.
+            expect(ids(homeOf([], [it_('a', 'team', to(null)), it_('b', 'seen', to(null)), it_('c', 'team', to('x')), it_('x', 'team')], true))).toEqual({ stuck: [], given: [], doing: ['x'] })
+            // It hangs, or gave the user something.
+            expect(ids(homeOf([card('h', 'a', hang)], [it_('a', 'stuck', { ...to(null), hangs: quiet('a') }), it_('b', 'given', to(null))], true))).toEqual({ stuck: ['a'], given: ['b'], doing: [] })
+            // Its item says that it hangs: once, with the words of the card.
+            const said = homeOf([card('h', 'a', hang)], [it_('x', 'stuck', { hangs: quiet('a') }), it_('a', 'stuck', { ...to('x'), hangs: quiet('a') })], true)
+            expect(ids(said)).toEqual({ stuck: ['x'], given: [], doing: [] }); expect(said.stuck[0]!.card!.id).toBe('h')
+            // Its item does not say it (挂起, read before the helper hung): the card does. It goes on again: neither.
+            expect(ids(homeOf([card('h', 'a', hang)], [it_('x', 'seen'), it_('a', 'stuck', { ...to('x'), hangs: quiet('a') })], true)).stuck).toEqual(['h'])
+            expect(ids(homeOf([card('h', 'a', hang)], [it_('x', 'team'), it_('a', 'team', to('x'))], true)).stuck).toEqual([])
+            // A note of it to the user is a card, whoever it works for. One that never started has its card, as before.
+            expect(ids(homeOf([card('g', 'a', { handIn: true })], [it_('x', 'team'), it_('a', 'given', to('x'))], true)).given).toEqual(['g'])
+            expect(ids(homeOf([card('h', 'a', { ...danger, hang: true })], [it_('a', 'done', { state: 'stuck', ...to(null) })], true)).stuck).toEqual(['h'])
         })
         it('a question and a hang: it stays under 要你定, and the line is known for the mark', () => {
             const r = homeOf([card('h', 'a', hang)], [it_('a', 'ask', { hangs: { line: 'helper', why: 'quiet', since: 1 } })], true)

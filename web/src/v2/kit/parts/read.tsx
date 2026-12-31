@@ -203,7 +203,7 @@ export function Headline(props: { title: string; lead?: ReactNode; note?: string
 }
 
 /** Long words cut after some lines, with 全文 only when something is cut. */
-export function Clamp(props: { lines: 1 | 3; quote?: boolean; children: ReactNode }) {
+export function Clamp(props: { lines: 1 | 3 | 5; quote?: boolean; children: ReactNode }) {
     const box = useRef<HTMLParagraphElement>(null), [cut, setCut] = useState(false), [all, setAll] = useState(false)
     useLayoutEffect(() => {
         const el = box.current

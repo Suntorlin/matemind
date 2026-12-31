@@ -87,7 +87,7 @@ export const useOpsEvents = (limit = 30) => {
     const s = useSource()
     return useQuery({ queryKey: ['v2', 'runtime', 'events', limit], queryFn: async () => ({ items: await s.recentEvents(limit) }), ...useLiveQ() })
 }
-/** 危险命令, a record. null = not for this page. */
+/** 操作记录. null = not for this page. */
 export const useDangers = (itemId?: string | null) => { const s = useSource(); return useQuery({ queryKey: ['v2', 'runtime', 'dangers', itemId ?? ''], queryFn: () => s.dangers(itemId ?? undefined), enabled: itemId !== null, ...useInboxQ() }) }
 /** Questions of an item that did not come to the user. null = not for this page. */
 export const useNotAsked = (itemId: string | null) => { const s = useSource(); return useQuery({ queryKey: ['v2', 'asks', 'notAsked', itemId ?? ''], queryFn: () => s.notAsked(itemId!), enabled: itemId !== null, ...useInboxQ() }) }
@@ -218,7 +218,7 @@ export const useRestoreSchedule = () => {
 export const useRerunSchedule = () => useWrite('rerunSchedule', (s, rid, id: string) => s.rerunSchedule(id, rid))
 export const useCreateSchedule = () => useWrite('createSchedule', (s, rid, draft: ScheduleDraft) => s.createSchedule(draft, rid))
 
-export const useAnswerAsk = () => useWrite('answerAsk', (s, rid, id: string, answer: { optionId?: string; note?: string }) => s.answerAsk(id, answer, rid))
+export const useAnswerAsk = () => useWrite('answerAsk', (s, rid, id: string, answer: { optionId?: string; note?: string; decided?: true }) => s.answerAsk(id, answer, rid))
 export const useReopenAsk = () => useWrite('reopenAsk', (s, _, id: string) => s.reopenAsk(id))
 export const useMarkAsks = () => useWrite('markAsks', (s, _, ids: string[], mark: AskMark) => s.markAsks(ids, mark))
 export const useMuteAsk = () => useWrite('muteAsk', (s, rid, id: string) => s.muteAsk(id, rid))

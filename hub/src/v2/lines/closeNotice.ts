@@ -3,6 +3,8 @@
  * is not told, or not told by whom, opens the same thing again.
  * Several closed one after the other are one notice: it waits SETTLE_MS, and takes in what comes until it is sent.
  */
+import { BACKGROUND_MARK } from '@matemind/protocol/v2'
+
 export const SETTLE_MS = 8_000
 
 export interface Closed { lineId: string; title: string; /** Open lines below it that went with it. */ below: number; /** A message of the one who opened it was being worked on. */ ran: boolean }
@@ -33,3 +35,12 @@ export function withoutClosed(before: string, lineId: string): string | null {
     const refs = [...before.matchAll(REF)].filter((m) => m[1] !== lineId).map((m) => m[0])
     return refs.length ? write(refs, marksIn(before)) : null
 }
+
+/** Under words of the user that go to another line: what they let somebody do is what they name. Said about one thing, they are no yes to another. */
+export const ONLY_THIS = '花钱、删除、推送、对外发送、动生产数据，他没点名的照旧先问。'
+/** Request id of their words about a thing that is over, on their way to a main dialogue (released.ts). A 「停」 among them is about that thing: it ends no round there (breakOff.ts). */
+export const OF_A_CLOSED_ONE = 'released:main:'
+
+/** Under an answer of the user whose question came from a line that is over: why it comes here, and that it is to be done. As background: they are not the user's words. */
+export const askedByClosed = (lineId: string, title: string | null | undefined): string =>
+    `${BACKGROUND_MARK}出这道题的那条线已经关了：《${titleOf(title)}》（line/${lineId}）。用户的决定转给你：照它接着做，或者派人做，不要只记下。只做这道题里写明的；${ONLY_THIS}做到哪了用 get 看那条线。`

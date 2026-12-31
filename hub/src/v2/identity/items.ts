@@ -7,6 +7,7 @@ import { ownWords } from '../kernel/ownWords'
 import { waitOf } from '../lines/waits'
 import { conclusionOf, decisionsOf, safeLine } from '../lines/conclusion'
 import { DECIDED_NOTE, decidedInItem } from '../lines/decided'
+import { WORK_SQL } from '../lines/talks'
 
 /** Things that are over stay in the list this long. */
 const RECENT_MS = 3 * 86_400_000
@@ -20,7 +21,7 @@ const ROWS = `WITH RECURSIVE up(line, id, parent) AS (SELECT id, id, parent_id F
         (EXISTS (SELECT 1 FROM line_rounds r WHERE r.destination_line_id = w.id AND r.status IN ('claimed','sent','running'))
             OR EXISTS (SELECT 1 FROM line_queue q WHERE q.destination_line_id = w.id AND q.status IN ('pending','enqueued','running'))) AS busy
     FROM work_lines w JOIN line_specs s ON s.line_id = w.id LEFT JOIN work_lines p ON p.id = w.parent_id LEFT JOIN employees e ON e.id = s.employee_id
-    WHERE w.namespace = ? AND ((w.parent_id IS NULL AND w.kind IN ('session','task','clone','run')) OR (p.kind = 'main' AND w.kind IN ('task','clone','run')))`
+    WHERE w.namespace = ? AND ${WORK_SQL('w', 'p')}`
 
 /** The state in words, for an agent to repeat to the user. */
 export function stateWord(r: Pick<Row, 'status' | 'paused' | 'busy'>, waits?: { who: string; what: string } | null): string {

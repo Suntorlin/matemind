@@ -44,7 +44,7 @@ export const inboxModule: V2Module = {
                 }),
             )()
             // The card stands either way. A refusal is the one answer of which the CLI passes the words on to the employee.
-            return kernel.askGate?.asked(caller, id) ?? { inbox_item_id: id }
+            return kernel.askGate?.asked(caller, id, input) ?? { inbox_item_id: id }
         })
     },
 }

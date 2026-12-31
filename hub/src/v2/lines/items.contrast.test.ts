@@ -91,6 +91,7 @@ async function world(seed: number) {
         () => waits(),
         // Work given to a colleague with an ask or a tell.
         () => { const sent = r.of(ids(`SELECT id FROM work_lines WHERE kind IN ('ask','tell')`)); if (sent) run(`INSERT INTO line_queue (id, namespace, command_id, work_line_id, destination_line_id, control_line_id, scope, kind, text, status, created_at, updated_at) VALUES (?, 'default', ?, ?, ?, ?, 'x', ?, '话', ?, ?, ?)`, id('q'), command(), sent, r.of(lines()), sent, r.of(['ask', 'tell']), r.of(['pending', 'enqueued', 'running']), ago(30 * MIN), now()) },
+        () => sentOut(),
         () => run('UPDATE line_specs SET title = ?, employee_id = ? WHERE line_id = ?', `改名${++n}`, r.of(['E1', 'E2', null]), some()),
         // A whole item is taken away; its marks, holds and the rest go by foreign keys.
         () => { const gone = db.query(`SELECT id FROM work_lines l WHERE NOT EXISTS (SELECT 1 FROM work_lines k WHERE k.parent_id = l.id) AND kind <> 'main' ORDER BY id LIMIT 1 OFFSET ?`).get(r.int(8)) as { id: string } | null; if (gone && r.chance(0.3)) try { run('DELETE FROM work_lines WHERE id = ?', gone.id) } catch { /* something still names it */ } },
@@ -103,11 +104,21 @@ async function world(seed: number) {
         const of = r.of(ids('SELECT id FROM schedules')), on = r.of(ids(`SELECT id FROM work_lines WHERE upstream = 'schedule'`))
         if (of && on) run(`INSERT INTO schedule_runs (id, schedule_id, slot_at, line_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'started', ?, ?)`, id('sr'), of, ++n, on, ago(), now())
     }
+    /** An employee hears a question of an item in its dialogue, and sends somebody out for it. */
+    function sentOut() {
+        const main = db.query(`SELECT id, root_id FROM work_lines WHERE kind = 'main' ORDER BY id LIMIT 1 OFFSET ?`).get(r.int(2)) as { id: string; root_id: string }, item = r.of(ids(`SELECT id FROM work_lines WHERE kind IN ('clone','task','session') AND depth < 2`))
+        const ask = id('L'), round = id('R'), helper = id('L')
+        run(`INSERT INTO work_lines (id, kind, parent_id, root_id, depth, upstream, status, created_at, updated_at) SELECT ?, 'ask', id, root_id, depth + 1, 'line', ?, ?, ? FROM work_lines WHERE id = ?`, ask, r.of(['running', 'closed']), now(), now(), item)
+        run(`INSERT INTO line_rounds (id, namespace, destination_line_id, session_id, binding_version, scope, status, created_at, finished_at) VALUES (?, 'default', ?, 's', 1, 'x', 'completed', ?, ?)`, round, main.id, now(), now())
+        run(`INSERT INTO line_queue (id, namespace, command_id, work_line_id, destination_line_id, control_line_id, sender_line_id, scope, kind, text, status, round_id, created_at, updated_at) VALUES (?, 'default', ?, ?, ?, ?, ?, 'x', 'ask', '话', 'completed', ?, ?, ?)`, id('q'), command('line:x'), ask, main.id, ask, item, round, now(), now())
+        run(`INSERT INTO work_lines (id, kind, parent_id, root_id, depth, upstream, current_session_id, status, created_at, updated_at) VALUES (?, 'clone', ?, ?, 1, 'line', ?, ?, ?, ?)`, helper, main.id, main.root_id, id('S'), r.of(['running', 'opening', 'delivered']), now(), now())
+        for (const x of [ask, helper]) run(`INSERT INTO line_specs (line_id, namespace, employee_id, title) VALUES (?, 'default', 'E1', ?)`, x, `派出去 ${x}`)
+    }
     function waits() {
         const round = db.query(`SELECT id, destination_line_id AS line FROM line_rounds ORDER BY created_at DESC, rowid DESC LIMIT 1 OFFSET ?`).get(r.int(4)) as { id: string; line: string } | null
         if (round) run(`INSERT OR REPLACE INTO line_waits (line_id, namespace, round_id, who, what, since, until) VALUES (?, 'default', ?, '店面设计师', '看稿', ?, ?)`, round.line, round.id, now(), now() + r.int(40 * MIN) - 5 * MIN)
     }
-    function command() { const c = id('c'); run(`INSERT INTO line_commands (id, namespace, actor_id, operation, request_id, payload_hash, created_at) VALUES (?, 'default', ?, 'post', ?, '', 0)`, c, r.of(['user', 'system:lines', 'line:x']), r.of([c, `answered:${c}`])); return c }
+    function command(actor = r.of(['user', 'system:lines', 'line:x'])) { const c = id('c'); run(`INSERT INTO line_commands (id, namespace, actor_id, operation, request_id, payload_hash, created_at) VALUES (?, 'default', ?, 'post', ?, '', 0)`, c, actor, r.of([c, `answered:${c}`])); return c }
     function queue(dest: string, round: string | null, status: string) {
         run(`INSERT INTO line_queue (id, namespace, command_id, work_line_id, destination_line_id, control_line_id, sender_line_id, scope, kind, text, status, round_id, created_at, updated_at) VALUES (?, 'default', ?, ?, ?, ?, ?, 'x', ?, '话', ?, ?, ?, ?)`,
             id('q'), command(), r.chance(0.7) ? dest : some(), dest, r.chance(0.7) ? dest : some(), r.chance(0.3) ? some() : null, r.of(['message', 'message', 'ask', 'trigger']), status, round, ago(30 * MIN), now())
@@ -128,9 +139,9 @@ for (const seed of [1, 2, 3, 4, 5, 6]) test(`the lists say the same as item by i
         else for (let k = w.r.int(4) + 1; k > 0; k--) w.step()
         const at = w.old.standings(), line = (id: string) => w.rt.scheduler.line(id)!
         for (const status of ['all', 'active', 'done']) {
-            const list = JSON.parse((await w.get(`/items?status=${status}&limit=200`)).text) as { items: { line: { id: string }; standing: { place: string; out?: string; waits?: unknown }; schedule?: { quiet: boolean; reports: boolean } }[] }
+            const list = JSON.parse((await w.get(`/items?status=${status}&limit=200`)).text) as { items: { line: { id: string }; standing: { place: string; out?: string; waits?: unknown }; schedule?: { quiet: boolean; reports: boolean }; helper?: { of: string | null } }[] }
             expect(list.items).toEqual(JSON.parse(JSON.stringify(list.items.map((x) => w.old.itemSummary(line(x.line.id), at)))))
-            for (const x of list.items) { places.add(x.standing.out ?? x.standing.place); if (x.standing.waits) places.add(`waits, ${x.standing.place}`); if (x.schedule) places.add(x.schedule.quiet ? 'quiet run' : x.schedule.reports ? 'run that reports' : 'run as before') }
+            for (const x of list.items) { places.add(x.standing.out ?? x.standing.place); if (x.helper) places.add(x.helper.of ? 'helper of an item' : 'helper alone'); if (x.standing.waits) places.add(`waits, ${x.standing.place}`); if (x.schedule) places.add(x.schedule.quiet ? 'quiet run' : x.schedule.reports ? 'run that reports' : 'run as before') }
         }
         const one = w.r.of(w.lines())
         expect(JSON.parse((await w.get(`/items/${one}`)).text)).toEqual(JSON.parse(JSON.stringify(w.old.detail(line(one)))))
@@ -146,7 +157,7 @@ for (const seed of [1, 2, 3, 4, 5, 6]) test(`the lists say the same as item by i
     }
 }, 600_000)
 
-test('the worlds had an item in every place there is', () => expect([...places].sort()).toEqual(['ask', 'doing', 'given', 'held', 'noted', 'over', 'passed', 'quiet run', 'run as before', 'run that reports', 'seen', 'snoozed', 'stuck', 'waits, doing', 'waits, given']))
+test('the worlds had an item in every place there is', () => expect([...places].sort()).toEqual(['ask', 'doing', 'given', 'held', 'helper alone', 'helper of an item', 'noted', 'over', 'passed', 'quiet run', 'run as before', 'run that reports', 'seen', 'snoozed', 'stuck', 'waits, doing', 'waits, given']))
 
 test('a group: an answer counts once it has been quiet for two minutes, and the kept answer sees that by itself', async () => {
     const w = await world(3), main = w.lines()[0]!, at = w.clock.now()

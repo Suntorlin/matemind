@@ -9,19 +9,21 @@ import { LINE_KIND_REGISTRY, type ItemStanding, type LineStatus } from '@matemin
 import { changesOf } from '../kernel/changes'
 import type { V2Kernel } from '../kernel/ports'
 import { LineFacts } from './facts'
-import { stuckAfterMs } from '../monitor/stuck'
+import { ownTurnUntil, stuckAfterMs } from '../monitor/stuck'
 import { asBefore } from './runReports'
 import { QUICK_HOLD, type LineScheduler } from './scheduler'
 import type { Wait } from './waits'
 import type { LineRow } from './store'
+import { putAwayAfterMs } from './talks'
 
 /** Handed out, or words wait, and this long nobody took it. The same time as patrol.queue_wait. */
 export const UNOPENED_MS = 10 * 60_000
+const LOOK_AGAIN_MS = 60_000
 
 type Stuck = NonNullable<ItemStanding['stuck']>
 export interface Facts {
     status: LineStatus
-    /** Closed with 归档, from before 关闭 was the one way. */
+    /** Closed with 归档, from before 关闭 was the one way. Or a dialogue of an employee: closed on the list, or nobody went on with it (talks.ts). */
     archived: boolean
     /** The reason of the hold that applies; null = nothing holds it. */
     hold: string | null
@@ -80,6 +82,7 @@ export class Standings {
     private readonly now: number
     private readonly asked: Set<string>
     private readonly quietMs: number
+    private idleMs: number | undefined
     private readonly paused = new Map<string, boolean>()
 
     constructor(private readonly kernel: V2Kernel, s: LineScheduler) {
@@ -90,26 +93,40 @@ export class Standings {
     }
 
     /** Before of(), for a list: one reading for all of them. */
-    load(items: readonly LineRow[]): this {
-        this.facts.load(items)
+    load(items: readonly LineRow[], whole = false): this {
+        this.facts.load(items, whole)
         return this
     }
 
     of(l: LineRow): ItemStanding & { busy: boolean } {
         if (l.status === 'closed' || l.status === 'failed') return { place: 'none', out: 'over', busy: false }
-        const { facts } = this.load([l]), tree = facts.tree(l)
+        const { facts } = this.load([l]), tree = facts.own(l), talk = facts.talks.get(l.id)
         const mark = facts.marks.get(l.id), work = this.work(l, tree)
         const waits = facts.waitOf(tree.filter((x) => x.status !== 'closed' && x.status !== 'failed'))
         // Nothing came in the time given: that is news too, also after 知道了.
         const resultAt = Math.max(this.resultAt(l, tree), waits && !this.isAhead(waits.until) ? waits.until : 0)
+        const asks = tree.some((x) => this.asked.has(x.id)), idle = !work.active && !work.words && !asks && !(waits && waits.until > this.now)
         const read: Facts = {
-            status: l.status, archived: !!mark?.archived, hold: facts.pauseReason(l.id), snoozed: this.isAhead(mark?.until ?? 0), owned: !!facts.ownerOf(l),
-            asks: tree.some((x) => this.asked.has(x.id)), hangs: work.hangs, session: l.current_session_id !== null,
+            status: l.status, archived: talk ? (mark?.archived ?? 0) >= talk.at || (idle && this.isOld(Math.max(resultAt, mark?.until ?? 0))) : !!mark?.archived, hold: facts.pauseReason(l.id), snoozed: this.isAhead(mark?.until ?? 0), owned: !!facts.ownerOf(l),
+            asks, hangs: work.hangs, session: l.current_session_id !== null,
             active: work.active, words: work.words, waits, seen: mark?.seen != null && mark.seen >= resultAt, forUser: this.forUser(l, tree), freeSince: Math.max(l.created_at, l.updated_at, facts.freed(l.id)),
         }
         this.isAhead(read.freeSince + UNOPENED_MS)
         const at = standingOf(l.id, read, this.now)
         return { ...at, ...(at.place === 'given' ? { resultAt } : {}), busy: work.active || work.words }
+    }
+
+    /**
+     * The row a helper counts in; null = it has none that is there, so 收件箱 keeps its place when it needs the user. undefined = it is no helper.
+     * What it said to the user themself, after a question of theirs, and did not hand in, no row knows of.
+     */
+    helperOf(l: LineRow): string | null | undefined {
+        const { facts } = this.load([l])
+        if (!facts.helpers.is(l.id)) return undefined
+        if (l.status === 'closed' || l.status === 'failed') return null // it counts nowhere any more
+        const id = facts.helpers.rowOf(l.id), row = id ? this.kernel.db.query('SELECT * FROM work_lines WHERE id = ?').get(id) as LineRow | null : null
+        if (!row || (row.kind === 'main' && !this.load([row]).facts.talks.has(row.id)) || this.of(row).out === 'over') return null
+        return this.of(l).place === 'given' && (facts.given.get(l.id)?.any ?? 0) < (facts.answered.get(l.id)?.since ?? 0) ? null : row.id
     }
 
     /** Is this moment still to come? Then what was worked out here holds only up to it. */
@@ -119,9 +136,17 @@ export class Standings {
         return true
     }
 
+    /** A dialogue nobody went on with since then. */
+    private isOld(at: number): boolean {
+        this.idleMs ??= putAwayAfterMs(this.kernel.db) ?? Infinity
+        return this.idleMs !== Infinity && !this.isAhead(at + this.idleMs)
+    }
+
     /** When the newest thing for the user came: a hand-in, also a note of a helper to the user, or the end of an answer. */
     private resultAt(l: LineRow, tree: LineRow[]): number {
-        const { given, answered } = this.facts
+        const { given, answered, talks } = this.facts, talk = talks.get(l.id)
+        // What else it handed in is no answer to the user, and has a card of its own.
+        if (talk) return Math.max(talk.at, answered.get(l.id)?.until ?? 0)
         return Math.max(given.get(l.id)?.any ?? 0, ...tree.map((x) => given.get(x.id)?.user ?? 0), answered.get(l.id)?.until ?? 0, l.created_at)
     }
 
@@ -145,7 +170,7 @@ export class Standings {
     }
 
     private work(l: LineRow, tree: LineRow[]): { active: boolean; words: boolean; hangs: Stuck | null } {
-        const { facts } = this
+        const { facts } = this, talk = facts.talks.get(l.id)
         const lines = tree.filter((x) => x.status !== 'closed' && x.status !== 'failed')
         // A question to a colleague is worked on in the dialogue of the colleague, not under this item.
         const asks = lines.filter((x) => x.kind === 'ask')
@@ -154,19 +179,24 @@ export class Standings {
         const away = lines.some((x) => (x.kind === 'ask' || x.kind === 'tell') && facts.away.has(x.id))
         const waiting = [...new Set([...lines.flatMap((x) => facts.waitingFor.get(x.id) ?? []), ...asks.flatMap((x) => facts.waitingOf.get(x.id) ?? [])])]
             // Held back by 先记下, 挂起 or 暂停, its own or the one of its line: these words go nowhere now, so they are no work.
-            .filter((q) => !this.isPaused(q.line) && !this.isPaused(q.control))
+            .filter((q) => !this.isPaused(q.line) && !this.isPaused(q.control) && (!talk || q.line !== l.id || talk.words.has(q.id)))
         const hangs = lines.flatMap((x): Stuck[] => {
             if (!LINE_KIND_REGISTRY[x.kind].holdsSession || this.isPaused(x.id)) return []
             const round = facts.rounds.get(x.id)
+            // A dialogue that works on something else hangs only for the user when their words wait behind that.
+            if (round && !facts.isOwn(x.id, round.id) && !waiting.length) return []
             if (round) { const since = Math.max(round.at, facts.progress.get(x.id) ?? 0); return this.isAhead(since + this.quietMs) ? [] : [{ why: 'quiet', since, lineId: x.id }] }
             const mine = waiting.filter((q) => q.line === x.id)
             if (!mine.length) return []
             // Let go a moment ago, or the round before them ended just now: they wait since then.
             const since = Math.max(Math.min(...mine.map((q) => q.at)), facts.settled.get(x.id) ?? 0, facts.freed(x.id, true))
-            return this.isAhead(since + UNOPENED_MS) ? [] : [{ why: 'start', since, lineId: x.id }]
+            if (this.isAhead(since + UNOPENED_MS)) return []
+            // The session works on a turn of its own. What it says is in no table, so this is looked at again in a minute.
+            const until = ownTurnUntil(this.kernel.db, this.kernel.liveness, x.id, x.current_session_id, UNOPENED_MS, this.quietMs)
+            return until !== null && until > this.now && this.isAhead(Math.min(until, this.now + LOOK_AGAIN_MS)) ? [] : [{ why: 'start', since, lineId: x.id }]
         })
         return {
-            active: lines.some((x) => facts.rounds.has(x.id)) || away || waiting.some((q) => q.line !== l.id), words: waiting.some((q) => q.line === l.id),
+            active: lines.some((x) => { const r = facts.rounds.get(x.id); return !!r && facts.isOwn(x.id, r.id) }) || away || waiting.some((q) => q.line !== l.id), words: waiting.some((q) => q.line === l.id),
             // The item itself first, then the one that stands still longest.
             hangs: hangs.sort((a, b) => Number(b.lineId === l.id) - Number(a.lineId === l.id) || a.since - b.since)[0] ?? null,
         }

@@ -3,11 +3,14 @@
  * State changes follow INBOX_STATE_MACHINE (I4). Answering a decision writes a user_decision
  * event and an outbox row (topic inbox.answered) for the waiting line (I3).
  */
-import { INBOX_STATE_MACHINE, InboxItemSchema, RECORD_RULES, type OutboxPayload, type InboxItem, type InboxStatus, type Refusal } from '@matemind/protocol/v2'
+import { INBOX_STATE_MACHINE, InboxItemSchema, DANGER_RULE, RECORD_RULES, type OutboxPayload, type InboxItem, type InboxStatus, type Refusal } from '@matemind/protocol/v2'
 import type { V2Kernel } from '../kernel/ports'
+import { changesOf } from '../kernel/changes'
+import type { Database } from 'bun:sqlite'
 import { OUTBOX_DEAD_RULE, replayOutboxRow } from '../kernel/outboxClaim'
 import { payloadHash } from '../kernel/ids'
 import { tellInbox } from '../kernel/sqlPorts'
+import { itemFinder, withoutReason } from './written'
 import { CARD_ASKED, CARD_NOTE } from '../memory/answer'
 
 export const INBOX_ANSWERED_TOPIC = 'inbox.answered' as const
@@ -95,16 +98,31 @@ export function getItem(kernel: V2Kernel, id: string): InboxItem | null {
 /** Open. What was handed in for a thing that is over is not waiting to be looked at any more. */
 const WAITS = "status IN ('open','seen') AND NOT (kind = 'delivery' AND EXISTS (SELECT 1 FROM work_lines w WHERE w.id = line_id AND w.status IN ('closed','failed')))"
 
+/** 先放着 (ask_marks, desk): the user put this question off, and its time has not come. Then nothing says that it waits for them. item: the table or its name in the statement; now: a parameter. */
+export const putOff = (item: string, now: string) => `EXISTS (SELECT 1 FROM ask_marks m WHERE m.namespace = ${item}.namespace AND m.ask_id = 'inbox:' || ${item}.id AND m.snoozed_until > ${now})`
+/** What was worked out with putOff holds until the next one comes back. */
+export function untilBack(db: Database, namespace: string, now: number): void {
+    const next = (db.query('SELECT MIN(snoozed_until) AS t FROM ask_marks WHERE namespace = ? AND snoozed_until > ?').get(namespace, now) as { t: number | null }).t
+    if (next !== null) changesOf(db).until(next)
+}
+
 /** Newest first. Cursor = "<updated_at>:<id>" of the last item of the previous page. */
 type ListQuery = { status: 'open' | 'all'; limit: number; cursor?: string; kind?: InboxItem['kind']; per?: 'kind'; rule?: string; under?: string }
 const RULE = "coalesce(json_extract(payload, '$.ruleKey'), '')"
 const UNDER = 'line_id IN (WITH RECURSIVE tree(id) AS (SELECT id FROM work_lines WHERE id = ? UNION SELECT l.id FROM work_lines l JOIN tree t ON l.parent_id = t.id) SELECT id FROM tree)'
 
-export function listItems(kernel: V2Kernel, q: ListQuery): { items: InboxItem[]; nextCursor: string | null; itemOf?: Record<string, string> } {
+function onlyWaiting({ db, namespace, clock }: V2Kernel, item: string, where: string[], args: (string | number)[]): void {
+    const now = clock.now()
+    where.push(WAITS, `NOT ${putOff(item, '?')}`)
+    args.push(now)
+    untilBack(db, namespace, now)
+}
+
+export function listItems(kernel: V2Kernel, q: ListQuery): { items: InboxItem[]; nextCursor: string | null; itemOf?: Record<string, string>; unsaid?: Record<string, number> } {
     if (q.per) return perKind(kernel, q)
     const where = ['namespace = ?']
     const args: (string | number)[] = [kernel.namespace]
-    if (q.status === 'open') where.push(WAITS)
+    if (q.status === 'open') onlyWaiting(kernel, 'inbox_items', where, args)
     if (q.kind) {
         where.push('kind = ?')
         args.push(q.kind)
@@ -129,29 +147,24 @@ export function listItems(kernel: V2Kernel, q: ListQuery): { items: InboxItem[];
 /**
  * What 收件箱 needs, each kind with its own limit. One list of the newest 100 lost hand-ins behind the leftovers of the check-up.
  * What is only a record (RECORD_RULES) is not for that page. itemOf: a card can name a line under an item (a helper); the page shows it with the item.
+ * The 操作记录 have a limit of their own: there can be many pushes in a day. unsaid, with the rule of the 危险命令: how many times of a card have no 操作记录 (written.ts).
  */
-function perKind(kernel: V2Kernel, q: ListQuery): { items: InboxItem[]; nextCursor: null; itemOf: Record<string, string> } {
+function perKind(kernel: V2Kernel, q: ListQuery): { items: InboxItem[]; nextCursor: null; itemOf: Record<string, string>; unsaid?: Record<string, number> } {
     const { db, namespace } = kernel
     const where = ['namespace = ?'], args: (string | number)[] = [namespace]
-    if (q.status === 'open') where.push(WAITS)
+    if (q.status === 'open') onlyWaiting(kernel, 'i', where, args)
     if (q.kind) { where.push('kind = ?'); args.push(q.kind) }
     if (q.rule) { where.push(`kind = 'fault' AND ${RULE} = ?`); args.push(q.rule) } else { where.push(`NOT (kind = 'fault' AND ${RULE} IN (SELECT value FROM json_each(?)))`); args.push(JSON.stringify(RECORD_RULES)) }
     if (q.under) { where.push(UNDER); args.push(q.under) }
-    const rows = db.query(`SELECT * FROM (SELECT i.*, row_number() OVER (PARTITION BY kind, kind = 'fault' AND coalesce(json_extract(payload, '$.target'), '') LIKE 'issue:%' ORDER BY updated_at DESC, id DESC) AS nth
+    const rows = db.query(`SELECT * FROM (SELECT i.*, row_number() OVER (PARTITION BY kind, kind = 'fault' AND coalesce(json_extract(payload, '$.target'), '') LIKE 'issue:%', kind = 'fault' AND coalesce(json_extract(payload, '$.target'), '') LIKE 'record:%' ORDER BY updated_at DESC, id DESC) AS nth
             FROM inbox_items i WHERE ${where.join(' AND ')}) WHERE nth <= ? ORDER BY updated_at DESC, id DESC`)
         .all(...args, q.limit) as Row[]
-    const parent = db.query('SELECT l.parent_id AS up, p.kind AS above FROM work_lines l LEFT JOIN work_lines p ON p.id = l.parent_id WHERE l.id = ?')
-    const itemOf: Record<string, string> = {}
+    const find = itemFinder(db), itemOf: Record<string, string> = {}, items = rows.map(readRow)
     for (const from of new Set(rows.flatMap((r) => r.line_id ?? []))) {
-        let id = from
-        for (let depth = 0; depth < 32; depth++) {
-            const at = parent.get(id) as { up: string | null; above: string | null } | null
-            if (!at?.up || at.above === 'main' || at.above === 'key') break
-            id = at.up
-        }
+        const id = find(from)
         if (id !== from) itemOf[from] = id
     }
-    return { items: rows.map(readRow), nextCursor: null, itemOf }
+    return { items, nextCursor: null, itemOf, ...(q.rule === DANGER_RULE ? { unsaid: withoutReason(kernel, items, find) } : {}) }
 }
 
 export type InboxAction =

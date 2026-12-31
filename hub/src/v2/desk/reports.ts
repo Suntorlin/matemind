@@ -13,7 +13,7 @@ import type { V2Kernel } from '../kernel/ports'
 import { parseDecisions, type DecideQuestion } from './decide'
 import { tableExists } from './util'
 
-export type AskedReport = { id: string; title: string; createdAt: number; lineId: string | null; employeeId: string | null; questions: DecideQuestion[] }
+export type AskedReport = { id: string; title: string; createdAt: number; updatedAt: number; lineId: string | null; employeeId: string | null; questions: DecideQuestion[] }
 
 type Cached = { updatedAt: number; id: string; title: string; createdAt: number; questions: DecideQuestion[] }
 
@@ -73,7 +73,7 @@ export class ReportAsks {
             const head = this.head(rid, updated_at)
             if (head.questions.length === 0) continue
             const spec = employee.get(line.line_id) as { employee_id: string | null } | null
-            out.push({ id: head.id, title: head.title, createdAt: line.rank === 0 ? Math.max(line.at, head.createdAt) : head.createdAt, lineId: line.line_id, employeeId: spec?.employee_id ?? null, questions: head.questions })
+            out.push({ id: head.id, title: head.title, createdAt: line.rank === 0 ? Math.max(line.at, head.createdAt) : head.createdAt, updatedAt: updated_at, lineId: line.line_id, employeeId: spec?.employee_id ?? null, questions: head.questions })
         }
         return out
     }

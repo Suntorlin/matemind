@@ -31,6 +31,18 @@ export function sentenceOf(text: string, quote: string): { sentence: string; res
     return { sentence: text.slice(from, to).trim(), rest: text.slice(to) }
 }
 
+/**
+ * What the user picked on the page of a report and sent as one message (reportTheme.ts): 「1. <question>：<option>」, 「…：未选」, 「…：<option>（<remark>）」.
+ * The option they picked for this question, when nothing is added to it. A question that ends in 「吗？」 is not the user asking.
+ */
+export function pickedOnPage(text: string, question: string, labels: string[]): { line: string; option: number } | null {
+    const flat = (t: string) => t.normalize('NFKC').replace(/\s+/g, ' ').trim(), asked = `${flat(question)}:`
+    const from = text.split('\n').findIndex((l) => /^二、待决问题\s*$/.test(l.trim()))
+    const lines = from < 0 ? [] : text.split('\n').slice(from + 1).map((l) => l.replace(/^\s*\d+\.\s*/, '').trim()).filter((l) => flat(l).startsWith(asked))
+    const option = lines.length === 1 ? labels.findIndex((l) => flat(l) === flat(lines[0]!).slice(asked.length).trim()) : -1
+    return option < 0 ? null : { line: lines[0]!, option }
+}
+
 /** They ask, guess, or set a condition. */
 export const unsure = (sentence: string): boolean => /[？?]|吗|呢|是不是|能不能|要不要|可不可以|如果|要是|假如|的话|除非|好像|可能|也许|应该|大概|考虑|再说|再看|再定|看情况|等.{0,12}(?:再|后)|(?:通过|确认|没问题|测完|看过|好)(?:了|之后|以后|后)?(?:再|才)|\b(?:if|maybe|perhaps|unless)\b/i.test(sentence)
 

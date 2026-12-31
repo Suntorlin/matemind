@@ -26,7 +26,7 @@ const CONSUMER = 'desk.stale', CLOSED = 'desk.closed'
 /** An open question with what the user said about it in the dialogue: the message, the words in it, the option it means. */
 export type Said = { ask: Ask; queueId: string; quote: string; option: string }
 /** why: for the user, on the closed question. ref: what it stands on. */
-export type Gone = { why: string; ref: string; key: 'done' | 'dropped' | 'closed' | 'moot' | 'again'; probability: number | null }
+export type Gone = { why: string; ref: string; key: 'done' | 'dropped' | 'closed' | 'moot' | 'again' | /** back to its employee (reportGate.ts) */ 'own'; probability: number | null }
 
 export function saysDone(question: string, option: string, handIn: string): JudgeQuestion {
     return {
@@ -139,7 +139,7 @@ export class StaleAsks {
 
     /** The user wrote in an item: what was handed in there before that, they have answered. */
     private wrote(lineId: string, queueId: string): void {
-        const m = this.kernel.db.query("SELECT q.text, q.created_at AS at FROM line_queue q JOIN line_commands c ON c.id = q.command_id WHERE q.id = ? AND c.actor_id = 'user' AND c.request_id NOT LIKE 'ask:%' AND c.request_id NOT GLOB 'ob_*'").get(queueId) as { text: string; at: number } | null
+        const m = this.kernel.db.query("SELECT q.text, q.created_at AS at FROM line_queue q JOIN line_commands c ON c.id = q.command_id WHERE q.id = ? AND c.actor_id = 'user' AND c.request_id NOT LIKE 'ask:%' AND c.request_id NOT LIKE 'asked:%' AND c.request_id NOT GLOB 'ob_*'").get(queueId) as { text: string; at: number } | null
         if (m && answersHandIn(ownWords(m.text))) this.settleCards(lineId, m.at)
     }
 

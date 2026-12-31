@@ -4,12 +4,12 @@
  * predicate serves several rules (patrol.silent_remind and patrol.stuck share line_silent).
  */
 import type { Database } from 'bun:sqlite'
-import type { LineId, Predicate, PredicateContext, RuleHit } from '@matemind/protocol/v2'
-import { similarity } from '../memory/adapters/similarity'
+import type { LineId, LivenessPort, Predicate, PredicateContext, RuleHit } from '@matemind/protocol/v2'
 import { hasSecret } from '../plan/history'
+import { dangerParams, ranOf, RELEASE } from './ran'
 import { troubledSchedules } from './runs'
 import { QUOTA_WAITS } from '../lines/quotaWait'
-import { PROGRESS_EVENTS, STUCK_HELP, nameOfLine, spell } from './stuck'
+import { PROGRESS_EVENTS, STUCK_HELP, nameOfLine, ownTurnUntil, spell } from './stuck'
 
 const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d)
 const strs = (v: unknown, d: string[]) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : d)
@@ -59,29 +59,11 @@ function offlineMachines(db: Database): Set<string> {
     return new Set(rows.filter((r) => !r.online).map((r) => String(r.machine_id)))
 }
 
-/** asks: the lines with a question for the user that is open, also one in a report. */
-/** This much alike and two issues are one thing, told twice. */
-const SAME_ISSUE = 0.55
-
-export function buildPredicates(db: Database, asks?: () => string[]): Record<string, Predicate> {
+/** asks: the lines with a question for the user that is open, also one in a report. live: what the sessions say; without it a turn counts only by its round. */
+export function buildPredicates(db: Database, asks?: () => string[], live?: () => LivenessPort): Record<string, Predicate> {
     const stuckWords = (lineId: string, ms: number) => {
         const n = (db.query("SELECT COUNT(*) AS n FROM line_queue WHERE destination_line_id = ? AND status = 'pending' AND kind <> 'notice'").get(lineId) as { n: number }).n
         return `${nameOfLine(db, lineId)}卡住 ${spell(ms)}了${n ? `，${n} 条消息在等` : ''}`
-    }
-    /** Issue → the oldest one that says the same, whose card it shares. One that got a card of its own before keeps it: cards of the user do not go by themselves. */
-    let grouped: { of: string; cards: Map<string, string> } = { of: '', cards: new Map() }
-    const oneCardEach = (rows: { id: string; text: string }[]): Map<string, string> => {
-        const own = new Set((db.query("SELECT json_extract(payload, '$.target') AS target FROM inbox_items WHERE kind = 'fault' AND status IN ('open','seen') AND dedupe_key LIKE 'rule:patrol.issue_escalate:issue:%'").all() as { target: string }[]).map((r) => r.target.slice('issue:'.length)))
-        const of = rows.map((r) => `${r.id}${own.has(r.id) ? '+' : ''}`).join()
-        if (grouped.of === of) return grouped.cards
-        const cards = new Map<string, string>(), heads: { id: string; text: string }[] = []
-        for (const r of rows) {
-            const head = own.has(r.id) ? undefined : heads.find((h) => similarity(h.text, r.text) >= SAME_ISSUE)
-            if (head) cards.set(r.id, head.id)
-            else heads.push(r)
-        }
-        grouped = { of, cards }
-        return cards
     }
     return {
         /** account_state event with data.state = params.state. Target: the account. */
@@ -98,28 +80,24 @@ export function buildPredicates(db: Database, asks?: () => string[]): Record<str
             return [{ target: `approval:${String(d.requestId)}`, lineId: ctx.event?.lineId ?? null, summary: `会话在等你批准：${String(d.tool ?? '')}`, evidence: { sessionId: d.sessionId } }]
         },
 
-        /** tool_call event whose command matches one of params.patterns ({pattern, label}). */
+        /**
+         * tool_call event whose command matches params.patterns, or runs one of params.commands (ran.ts): one hit for each kind. What went live,
+         * or to where others get it, has the target release:<event>:<kind>; written.ts looks there for the ones nobody wrote a reason for.
+         */
         command_match(ctx) {
-            const command = String(data(ctx).command ?? '')
-            const patterns = Array.isArray(ctx.params.patterns) ? (ctx.params.patterns as { pattern: string; label: string }[]) : []
-            for (const p of patterns) {
-                let re: RegExp
-                try {
-                    re = new RegExp(p.pattern)
-                } catch {
-                    continue
-                }
-                if (re.test(command)) {
-                    // One card for a line and a kind of command, with its times and commands, newest first. Every one of
-                    // them stays on record by itself as well: its tool_call and its rule_hit event.
-                    const card = `danger:${ctx.event?.lineId ?? 'none'}:${p.label}`
-                    const before = (db.query("SELECT json_extract(payload, '$.detail') AS detail FROM inbox_items WHERE dedupe_key = ? AND status IN ('open','seen')").get(`rule:guard.danger_command:${card}`) as { detail: string } | null)?.detail
-                    const at = new Date(ctx.event?.at ?? ctx.now), two = (n: number) => String(n).padStart(2, '0')
-                    const line = `${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())} ${hasSecret(command) ? '（命令里像有密钥，不写出来）' : command.replace(/\s+/g, ' ').slice(0, 160)}`
-                    return [{ target: `event:${ctx.event?.id}`, lineId: ctx.event?.lineId ?? null, summary: `危险命令：${p.label}`, evidence: { command: command.slice(0, 200), card, help: [line, ...(before ? [before] : [])].join('\n') } }]
-                }
-            }
-            return []
+            const command = String(data(ctx).command ?? ''), params = dangerParams(ctx.params), ran = ranOf(command, params)
+            const named = params.patterns.find((p) => { try { return new RegExp(p.pattern).test(command) } catch { return false } })
+            // Words that only look like one are written down as before (a record of too much does no harm), but nobody has to give a reason for them.
+            const found = ran.length || !named ? ran : [{ label: named.label, text: command, release: false }]
+            return found.map((r) => {
+                // One card for a line and a kind of command, with its times and commands, newest first. Every one of
+                // them stays on record by itself as well: its tool_call and its rule_hit event.
+                const card = `danger:${ctx.event?.lineId ?? 'none'}:${r.label}`
+                const before = (db.query("SELECT json_extract(payload, '$.detail') AS detail FROM inbox_items WHERE dedupe_key = ? AND status IN ('open','seen')").get(`rule:guard.danger_command:${card}`) as { detail: string } | null)?.detail
+                const at = new Date(ctx.event?.at ?? ctx.now), two = (n: number) => String(n).padStart(2, '0')
+                const line = `${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())} ${hasSecret(command) ? '（命令里像有密钥，不写出来）' : command.replace(/\s+/g, ' ').slice(0, 160)}`
+                return { target: r.release ? `${RELEASE}${ctx.event?.id}:${r.label}` : `event:${ctx.event?.id}`, lineId: ctx.event?.lineId ?? null, summary: `危险命令：${r.label}`, evidence: { command: command.slice(0, 200), card, help: [line, ...(before ? [before] : [])].join('\n') } }
+            })
         },
 
         /**
@@ -162,13 +140,13 @@ export function buildPredicates(db: Database, asks?: () => string[]): Record<str
         /**
          * Pending queue items older than params.waitMs, one hit per destination line. Words that wait behind a turn which goes
          * on are no problem: such a card goes away by itself. A turn that stands still
-         * for params.silentMs counts, with the words of line_silent.
+         * for params.silentMs counts, with the words of line_silent. A turn without a round is a turn too (ownTurnUntil).
          */
         queue_wait(ctx) {
-            const waitMs = num(ctx.params.waitMs, 10 * 60_000)
+            const waitMs = num(ctx.params.waitMs, 10 * 60_000), silentMs = num(ctx.params.silentMs, 35 * 60_000)
             const rows = db
                 .query(
-                    `SELECT q.destination_line_id AS line_id, COUNT(*) AS n, MIN(q.created_at) AS oldest,
+                    `SELECT q.destination_line_id AS line_id, w.current_session_id AS session_id, COUNT(*) AS n, MIN(q.created_at) AS oldest,
                             (SELECT MAX(r.created_at) FROM line_rounds r WHERE r.destination_line_id = q.destination_line_id AND r.status IN ('claimed','sent','running')) AS round_at,
                             (SELECT MAX(at) FROM line_events e WHERE e.line_id = q.destination_line_id AND e.type IN (SELECT value FROM json_each(?2))) AS last_at
                      FROM line_queue q JOIN work_lines w ON w.id = q.destination_line_id
@@ -177,9 +155,10 @@ export function buildPredicates(db: Database, asks?: () => string[]): Record<str
                        AND NOT EXISTS (SELECT 1 FROM line_queue x WHERE x.destination_line_id = q.destination_line_id AND x.status = 'pending' AND ${QUOTA_WAITS('x', '?3')})
                      GROUP BY q.destination_line_id`,
                 )
-                .all(ctx.now - waitMs, JSON.stringify(PROGRESS_EVENTS), ctx.now) as { line_id: string; n: number; oldest: number; round_at: number | null; last_at: number | null }[]
+                .all(ctx.now - waitMs, JSON.stringify(PROGRESS_EVENTS), ctx.now) as { line_id: string; session_id: string | null; n: number; oldest: number; round_at: number | null; last_at: number | null }[]
             const quietFor = (r: (typeof rows)[number]) => (r.round_at === null ? null : ctx.now - Math.max(r.round_at, r.last_at ?? 0))
-            return rows.filter((r) => (quietFor(r) ?? Infinity) >= num(ctx.params.silentMs, 35 * 60_000)).map((r) => ({
+            const ownTurn = (r: (typeof rows)[number]) => r.round_at === null && !!live && (ownTurnUntil(db, live(), r.line_id, r.session_id, waitMs, silentMs) ?? 0) > ctx.now
+            return rows.filter((r) => (quietFor(r) ?? Infinity) >= silentMs && !ownTurn(r)).map((r) => ({
                 target: `line:${r.line_id}`,
                 lineId: r.line_id as LineId,
                 summary: r.round_at === null ? `${nameOfLine(db, r.line_id)}有 ${r.n} 条消息等了 ${spell(ctx.now - r.oldest)}，还没开始看` : stuckWords(r.line_id, quietFor(r)!),
@@ -416,7 +395,7 @@ export function buildPredicates(db: Database, asks?: () => string[]): Record<str
             const rows = db
                 .query(`SELECT id, text, employee_id, source FROM issues WHERE status = 'open' AND updated_at <= ? ORDER BY created_at, rowid LIMIT 200`)
                 .all(ctx.now - ageMs) as { id: string; text: string; employee_id: string | null; source: string | null }[]
-            const lineExists = db.query('SELECT 1 FROM work_lines WHERE id = ?'), cards = oneCardEach(rows)
+            const lineExists = db.query('SELECT 1 FROM work_lines WHERE id = ?')
             return rows.map((r) => {
                 // The line the issue came from, when its source names one: "line:<id>" (log tool) or "rule:<key>:line:<id>".
                 const named = /(?:^|:)line:([^:]+)$/.exec(r.source ?? '')?.[1] ?? null
@@ -425,7 +404,7 @@ export function buildPredicates(db: Database, asks?: () => string[]): Record<str
                     target: `issue:${r.id}`,
                     lineId,
                     summary: `遗留问题 ${Math.round(ageMs / 86_400_000)} 天没人再提：${r.text}`,
-                    evidence: { issueId: r.id, employeeId: r.employee_id, ...(cards.has(r.id) ? { card: `issue:${cards.get(r.id)}` } : {}) },
+                    evidence: { issueId: r.id, employeeId: r.employee_id },
                 }
             })
         },

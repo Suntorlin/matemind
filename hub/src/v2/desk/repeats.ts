@@ -4,6 +4,7 @@
  *   the user closed that one    this one is closed too, with a mark like his own: its employee is told, 撤回 opens it for good.
  *                               Nothing is approved by it, so money and publishing need no exception.
  *                               Only what the user closed counts: a question closed here is no ground for the next one.
+ *                               The words must say so as well (older.ts sameDecision). If not, it just stands there.
  *   the user picked an answer   it stays, with what they picked beside it. Nobody answers for the user.
  *   the user wrote own words    nothing: that mostly asked for another round.
  * Verdicts live in memory. After a restart they are asked again; closed marks are on record.

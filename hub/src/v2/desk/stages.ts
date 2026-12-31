@@ -1,6 +1,6 @@
 /**
- * 候选 → 生效 → 停用, and what the last nightly pass changed. The window is the one of the morning report
- * (memory/nightly.ts): 24 hours before the pass started until it finished. Rows of the migration are not
+ * 候选 → 生效 → 停用, and what the last nightly pass changed. The window:
+ * 24 hours before the pass (memory/nightly.ts) started until it finished. Rows of the migration are not
  * changes of that night; neither are the summary rows of the steps (memory_id NULL). Moves between resident and on demand have no place in the contract and are left out.
  */
 import type { MemoryStages } from '@matemind/protocol/v2'

@@ -35,6 +35,8 @@ export type WriteRequest = {
     quoted?: true
     /** All the user wrote, when `text` is one sentence of it. */
     whole?: string
+    /** When it was said or handed in; the memory has that day, also when it is read later. Default: now. */
+    at?: number
 }
 
 export type PipelineDeps = {
@@ -178,15 +180,15 @@ export class MemoryPipeline {
         // 4/5. Status by origin.
         let status: 'candidate' | 'active' = request.origin === 'agent' && maturity !== 'fact' ? 'candidate' : 'active'
         if (conflictWith || passing) status = 'candidate'
-        const validTo = request.origin === 'agent' && maturity === 'fact' ? store.now() + AGENT_FACT_TTL_MS : null
+        const validTo = request.origin === 'agent' && maturity === 'fact' ? (request.at ?? store.now()) + AGENT_FACT_TTL_MS : null
         const tier = status === 'active' ? this.tierFor(coordinates, layers) : 'on_demand'
 
         const entry = store.insert({
             text, coordinates, facets: mergeTags(facetTags, shadow), maturity, origin: request.origin,
-            sourceRefs: request.sourceRefs ?? [], status, tier, validTo, chainId: replaces?.chainId
+            sourceRefs: request.sourceRefs ?? [], status, tier, validTo, chainId: replaces?.chainId, createdAt: request.at
         }, request.actor)
         if (vector) store.setVector(entry.id, vector)
-        // Scope widened past the line: say so in the morning report, undo narrows it back.
+        // Scope widened past the line: it is on record, undo narrows it back.
         if (!request.quoted && Object.keys(coordinates).length < Object.keys(lineCoords).length) {
             const dropped = Object.keys(lineCoords).filter((layer) => !(layer in coordinates))
             store.change(entry.id, 'widen', request.actor, { text, from: lineCoords, to: coordinates, dropped },
@@ -246,7 +248,7 @@ export class MemoryPipeline {
         const promote = existing.status === 'candidate'
             && (support >= CANDIDATE_PROMOTE_SUPPORT || rank > MEMORY_ORIGIN_RANK.agent)
             && !store.edges(existing.id).some((edge) => edge.kind === 'conflicts')
-        store.update(existing.id, { support, sourceRefs, lastSeenAt: store.now(), ...(promote ? { status: 'active' as const } : {}) })
+        store.update(existing.id, { support, sourceRefs, lastSeenAt: Math.max(existing.lastSeenAt, request.at ?? store.now()), ...(promote ? { status: 'active' as const } : {}) })
         for (const ref of request.sourceRefs ?? []) store.addEdge(existing.id, ref, 'source')
         store.change(existing.id, promote ? 'merge_promote' : 'merge', request.actor, { text: request.text.slice(0, 200), origin: request.origin, ...answered(request) },
             { op: 'restore', id: existing.id, status: existing.status, support: existing.support })

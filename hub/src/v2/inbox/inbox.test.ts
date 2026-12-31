@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { bootMonitor, count, line, MIN, T0 } from '../monitor/fixtures.test-util'
 import { act, listItems } from './store'
-import { healthOf, maybeDigest } from '../monitor/health'
+import { healthOf } from '../monitor/health'
 
 const caller = { kind: 'line' as const, lineId: 'L' as never, sessionId: 's1' as never, bindingVersion: 1 }
 const ask = { question: '先做哪块？', options: [{ id: 'a', label: '体检', recommended: true }, { id: 'b', label: '等重构' }], request_id: 'req-1' }
@@ -73,7 +73,7 @@ describe('inbox gate', () => {
 })
 
 describe('daily health', () => {
-    test('5 metrics for a day and one digest item the next morning', async () => {
+    test('5 metrics for a day, for who asks', async () => {
         const { app, db, clock } = await bootMonitor()
         const k = app.kernel
         line(db, 'A', { kind: 'clone' })
@@ -86,16 +86,7 @@ describe('daily health', () => {
             "INSERT INTO line_queue (id, namespace, command_id, work_line_id, destination_line_id, control_line_id, scope, kind, text, status, round_id, created_at, updated_at) VALUES ('q1', 'default', 'c1', 'A', 'A', 'A', 'chat:x', 'message', 't', 'completed', 'r1', ?, ?)",
         ).run(T0, T0)
         expect(healthOf(db, 'default', '2026-12-22')).toEqual({ day: '2026-12-22', interruptions: 1, reworks: 1, queueWaitP95Ms: 2 * MIN, stuck: 0, heals: 1 })
-        const state = { lastDay: null as string | null }
-        clock.set(T0 + 86_400_000 + 7 * 60 * MIN)
-        expect(maybeDigest(k, clock.now(), state)).toBeNull()
         clock.set(T0 + 86_400_000 + 8 * 60 * MIN)
-        const id = maybeDigest(k, clock.now(), state)
-        expect(id).toBeTruthy()
-        expect(maybeDigest(k, clock.now() + MIN, { lastDay: null })).toBeNull()
-        const item = listItems(k, { status: 'open', limit: 10 }).items.find((i) => i.kind === 'digest')!
-        expect(item.title).toContain('2026-12-22')
-        expect(item.kind === 'digest' && item.payload.stats.interruptions).toBe(1)
         const api = (await app.router['handlers'].get('healthDaily')!({ query: { days: 2 } } as never)) as { items: { day: string }[] }
         expect(api.items.map((d) => d.day)).toEqual(['2026-12-22', '2026-12-23'])
     })

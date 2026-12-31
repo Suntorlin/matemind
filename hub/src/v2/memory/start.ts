@@ -56,10 +56,15 @@ export interface StartConfig extends PermitLists {
     notes: ReadonlyMap<string, string>
     /** Whose words the employee itself writes down (quoted.ts): no judge picks them out of the messages, and no lessons are drawn from what it hands in. */
     ownNotes: ReadonlySet<string>
+    /**
+     * Lessons are drawn from what employees hand in. Off unless the file says true: it calls a paid model for every delivery.
+     * Which memories a delivery used is booked either way.
+     */
+    deliveryLessons: boolean
     /** A project that is a part of another: what holds for the whole comes with the part, and not the other way round. */
     within: ReadonlyMap<string, string>
 }
-export const NO_CONFIG: StartConfig = { hold: new Set(), lean: new Set(), replaced: new Map(), only: new Map(), also: new Set(), projects: new Set(), related: new Set(), notes: new Map(), ownNotes: new Set(), within: new Map(), permits: new Map(), plain: new Set() }
+export const NO_CONFIG: StartConfig = { hold: new Set(), lean: new Set(), replaced: new Map(), only: new Map(), also: new Set(), projects: new Set(), related: new Set(), notes: new Map(), ownNotes: new Set(), deliveryLessons: false, within: new Map(), permits: new Map(), plain: new Set() }
 
 /** Without words of the user it is no permit. */
 function readPermit(row: Record<string, unknown>): Permit | null {
@@ -82,6 +87,7 @@ export function readStartConfig(path: string): StartConfig {
             notes: new Map(rows('notes').flatMap((row) => (typeof row.note === 'string' ? [[row.id, row.note] as const] : []))),
             related: raw.related === 'all' ? 'all' : names(raw.related),
             ownNotes: names(raw.ownNotes),
+            deliveryLessons: raw.deliveryLessons === true,
             within: new Map(Object.entries((raw.within ?? {}) as Record<string, unknown>).filter((one): one is [string, string] => typeof one[1] === 'string')),
             also: new Set(rows('also').map((row) => row.id)),
             permits: new Map(rows('permits').flatMap((row) => { const permit = readPermit(row); return permit ? [[row.id, permit] as const] : [] })),

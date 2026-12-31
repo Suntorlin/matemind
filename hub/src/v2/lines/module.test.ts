@@ -253,6 +253,10 @@ describe('lines module and the v2 contracts (.2–.11)', () => {
         expect(rows).toEqual([{ kind: 'notice', text: '[Matemind] still there?' }, { kind: 'message', text: '[user] [decision] prod' }])
         await h.get('line.pause')({ lineId: ml, reason: 'flood', by: 'watch.flood' }, { id: 'ob3', attempt: 1 })
         expect(t.rt.scheduler.isPaused(ml)).toBe(true)
+        // Not over an answer of the user that nobody has read yet.
+        await h.get('line.close')({ lineId: ml, reason: 'test' }, { id: 'ob6', attempt: 1 })
+        expect(t.rt.scheduler.line(ml)!.status).not.toBe('closed')
+        t.db.query("UPDATE line_queue SET status = 'completed' WHERE destination_line_id = ?").run(ml)
         await h.get('line.close')({ lineId: ml, reason: 'test' }, { id: 'ob4', attempt: 1 })
         expect(t.rt.scheduler.line(ml)!.status).toBe('closed')
     })

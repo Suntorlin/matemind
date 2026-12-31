@@ -118,8 +118,9 @@ describe('what was read stands until the hub says that it changed', () => {
         expect(h.asked()).toEqual(['/item-marks', '/items active'])
         h.s.follow.hint({ type: 'group', groupId: 'g' }); await page()
         expect(h.asked()).toEqual(['/item-groups'])
+        // Put off, it leaves the open cards too, and the page of its item reads those.
         h.s.follow.hint({ type: 'ask', askId: 'inbox:1' }); await page()
-        expect(h.asked()).toEqual(['/asks', '/items active'])
+        expect(h.asked()).toEqual(['/asks', '/inbox open', '/items active'])
         // A card that closed by itself.
         h.s.follow.hint({ type: 'inbox', itemId: 'i', change: 'updated' }); await page()
         expect(h.asked()).toEqual(['/asks', '/inbox all', '/inbox open', '/items active'])

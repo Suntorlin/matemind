@@ -1,17 +1,17 @@
 import type { RunWith } from '@matemind/protocol/v2'
 import { RunPick } from './RunPick'
 import { useMemo, useRef, useState } from 'react'
-import { useAnswerAsk, useDismissInbox, useHandover, useHome, useItems, useOpenItems, useReopenAsk, useReport, useUndoDecision } from '../api/hooks'
+import { useDismissInbox, useHandover, useHome, useItems, useOpenItems, useUndoDecision } from '../api/hooks'
 import type { Ask as AskItem } from '../api/desk'
 import { useMatters, useMinutes, type Matter } from '../api/matters'
 import { hintOf, when } from '../api/hub'
 import { OPEN_ISSUE, type InboxEntry, type Item } from '../api/model'
-import { Ago, Avatar, BarHead, Body, Button, Chip, Cols, Composer, Fail, Few, IconAsk, IconButton, IconClock, IconMore, IconNext, IconPause, IconPin, IconStuck, Load, NowRow, Options, P, Page, Row, Rows, Section, Slot, Stat, TextButton, Xiaoha, addsTo, hasPicture, listError, toast, useEmployeeName, useGo, orAgain, saysNo, why, plain } from '../kit'
+import { Ago, BarHead, Body, Button, Chip, Cols, Composer, Few, IconAsk, IconButton, IconClock, IconDown, IconMore, IconPause, IconPin, IconStuck, Load, P, Page, Row, Rows, Section, Slot, Stat, Xiaoha, addsTo, listError, toast, useGo, why, plain } from '../kit'
 import { MoreOf, PutOff, aboutOld } from './askMarks'
-import { ELSEWHERE, KEPT, decidedElsewhere, keepForLater, online, takeKept, useKept, youSaid } from './answering'
 import { HandoverCard } from './Handover'
+import { aboutOf } from './askDecision'
 import { MatterCard } from './MatterCard'
-import { LostQuestion, begun, lostOf, useLost } from './lostAsk'
+import { LostQuestion, begun, useLost } from './lostAsk'
 import { InstallLine } from './Install'
 import { canPause, isSnoozed, useItemActions } from './itemActions'
 import { useCompose } from './Plan'
@@ -24,12 +24,16 @@ const isLeftover = (e: InboxEntry) => OPEN_ISSUE.test(e.say) || (e.group === 'st
 export type HomeRow = { id: string; item?: Item; card?: InboxEntry; at: number; /** So many results of one schedule are not read; this is the newest. */ unread?: number }
 /**
  * What stands under 卡住了, 交给你看的 and 在做. Items stand where the hub says (Item.side) and nowhere else; a card only lends its words.
+ * What an employee sent out by itself counts in the item it was sent out for. Only when there is none it stands here itself, and only when it needs the user.
  * hung: every line that hangs, for the mark on a question. What is over or 挂起 is off the page.
  */
 export function homeOf(inbox: InboxEntry[], items: Item[], asksLoaded: boolean): { stuck: HomeRow[]; given: HomeRow[]; doing: Item[]; leftovers: number; hung: Set<string> } {
     const rest = inbox.filter((e) => !e.brief && !(asksLoaded && e.decision)), cards = rest.filter((e) => !isLeftover(e)), byId = new Map(items.map((i) => [i.id, i]))
-    const here = items.filter((i) => !isSnoozed(i)), idOf = (e: InboxEntry) => e.item ?? (e.to?.kind === 'item' ? e.to.id : ''), of = (e: InboxEntry) => byId.get(idOf(e)), newest = (list: InboxEntry[]) => list.reduce<InboxEntry | undefined>((a, b) => (a && a.createdAt >= b.createdAt ? a : b), undefined)
-    const rows = (side: Item['side'], mine: (e: InboxEntry) => boolean) => here.filter((i) => i.side === side).map((i): HomeRow => { const card = newest(cards.filter((e) => mine(e) && idOf(e) === i.id)); return { id: i.id, item: i, card, at: i.resultAt ?? card?.createdAt ?? i.updatedAt } })
+    const here = items.filter((i) => !isSnoozed(i)), idOf = (e: InboxEntry) => e.item ?? (e.to?.kind === 'item' ? e.to.id : ''), /** The dialogue of an employee is here for the user's words alone: of its cards only the one that it hangs is about them. */
+        of = (e: InboxEntry) => { const i = byId.get(idOf(e)); return i?.resident && !(e.hang && i.hangs) ? undefined : i?.helper?.of && (e.hang ? i.side === 'stuck' : e.handIn && i.side !== 'done') ? carrier(i.helper.of, e) : i },
+        /** What a helper gave the user has a card and no other place. That it hangs its item says, while that is here. */
+        carrier = (id: string, e: InboxEntry) => (e.hang && byId.get(id)?.hangs ? byId.get(id) : undefined), newest = (list: InboxEntry[]) => list.reduce<InboxEntry | undefined>((a, b) => (a && a.createdAt >= b.createdAt ? a : b), undefined)
+    const rows = (side: Item['side'], mine: (e: InboxEntry) => boolean) => here.filter((i) => i.side === side && !i.helper?.of).map((i): HomeRow => { const card = newest(cards.filter((e) => mine(e) && of(e) === i)); return { id: i.id, item: i, card, at: i.resultAt ?? card?.createdAt ?? i.updatedAt } })
     const alone = (keep: (e: InboxEntry, i: Item | undefined) => boolean) => cards.filter((e) => keep(e, of(e))).map((card): HomeRow => ({ id: card.id, card, item: card.hang || card.handIn ? undefined : of(card), at: card.createdAt }))
     /** Several results of one schedule are one row, the newest. 知道了 on it brings the one before, so none is lost. */
     const byRun = (list: HomeRow[]) => { const first = new Map<string, HomeRow>(); return list.filter((r) => { const id = r.item?.side === 'given' ? r.item.schedule?.id : r.card?.handIn ? r.card.schedule : undefined, has = id && first.get(id); if (has) has.unread = (has.unread ?? 1) + 1; else if (id) first.set(id, r); return !has }) }
@@ -38,7 +42,7 @@ export function homeOf(inbox: InboxEntry[], items: Item[], asksLoaded: boolean):
         // A dialogue of an employee is no item, and one that never started is over: their card stands for them.
         stuck: sorted([...rows('stuck', (e) => !!e.hang), ...alone((e, i) => !!e.hang && (!i || (i.side === 'done' && i.state === 'stuck')))]),
         given: byRun(sorted([...rows('given', (e) => !!e.handIn), ...alone((e, i) => !e.hang && (e.handIn ? !i : !i || !!e.schedule || !(i.side === 'done' || isSnoozed(i))))])),
-        doing: here.filter((i) => i.side === 'team' && !i.paused && !i.schedule?.quiet).sort((a, b) => (b.pinned ?? 0) - (a.pinned ?? 0) || b.updatedAt - a.updatedAt),
+        doing: here.filter((i) => i.side === 'team' && !i.helper && !i.paused && !i.schedule?.quiet).sort((a, b) => (b.pinned ?? 0) - (a.pinned ?? 0) || b.updatedAt - a.updatedAt),
         leftovers: rest.length - cards.length,
         hung: new Set([...items.flatMap((i) => (i.hangs ? [i.id, i.hangs.line] : [])), ...cards.flatMap((e) => (e.hang && e.to?.kind === 'item' ? [e.to.id] : []))]),
     }
@@ -147,65 +151,29 @@ function Decide(props: { list: Matter[]; onLost: OnLost; hung?: Set<string> }) {
     return props.list.length ? <Waits list={props.list} onLost={props.onLost} hung={props.hung} /> : <BarHead title="没有要你定的了" />
 }
 
+/** So many stand open. The others are a line each, and a tap opens one in its place. */
+const OPEN_CARDS = 3
+
 function Waits(props: { list: Matter[]; onLost: OnLost; hung?: Set<string> }) {
-    const { list } = props, go = useGo(), minutes = useMinutes(list), live = useMemo(() => list.flatMap((m) => m.asks), [list]), cards = useRef(new Set<string>()), hangs = (m: Matter) => !!m.lineId && !!props.hung?.has(m.lineId)
-    // It stays a card while the page is open, also with one question left: it says there what became of the others.
-    const isCard = (m: Matter) => { if (m.itemId && m.asks.length > 1) cards.current.add(m.id); return cards.current.has(m.id) }
+    const { list } = props, go = useGo(), minutes = useMinutes(list), live = useMemo(() => list.flatMap((m) => m.asks), [list]), hangs = (m: Matter) => !!m.lineId && !!props.hung?.has(m.lineId)
+    // What was open stays open while the page is there, also when another one goes and it moves up or down.
+    const open = useRef(new Set<string>()), [, draw] = useState(0)
+    list.slice(0, OPEN_CARDS).forEach((m) => open.current.add(m.id))
+    list.forEach((m) => { if (m.itemId && m.asks.length > 1) open.current.add(m.id) })
     return (
         <section>
             <BarHead title={`${list.length} 件要你定`} stats={minutes ? [{ icon: IconClock, n: `${minutes} 分`, label: '大约要' }] : undefined} end={<Button kind="primary" onClick={() => go(P.review())}>开始过一遍</Button>} />
-            <Few items={list} rowsLabel="要你定的">{(m) => (isCard(m) ? <MatterCard key={m.id} m={m} live={live} mark={hangs(m) ? <Hangs /> : undefined} /> : m === list[0] && canPickHere(m) ? <Now key={m.asks[0]!.id} ask={m.asks[0]!} m={m} hangs={hangs(m)} onLost={props.onLost} /> : <Waiting key={m.id} m={m} hangs={hangs(m)} first={m === list[0]} />)}</Few>
+            <Few items={list} rowsLabel="要你定的">{(m) => (open.current.has(m.id) ? <MatterCard key={m.id} m={m} live={live} mark={hangs(m) ? <Hangs /> : undefined} onLost={props.onLost} /> : <Waiting key={m.id} m={m} hangs={hangs(m)} onOpen={() => { open.current.add(m.id); draw((n) => n + 1) }} />)}</Few>
         </section>
     )
 }
 
-/** Only a single question with a few short options fits beside its title. The others open beside their report. */
-const canPickHere = (m: Matter) => m.asks.length === 1 && m.asks[0]!.options.length > 0 && m.asks[0]!.options.length <= 3 && m.asks[0]!.options.every((o) => o.label.length <= 10)
-
 /** The question comes first, and its employee hangs as well: the row says both. */
 const Hangs = () => <Chip mark>卡住</Chip>
 
-function Waiting(props: { m: Matter; first: boolean; hangs: boolean }) {
+function Waiting(props: { m: Matter; hangs: boolean; onOpen: () => void }) {
     const { m } = props, a = m.asks[0]!, one = m.asks.length === 1, hint = one ? hintOf(a) : undefined
-    return <Row tall who={m.employeeId} state="wait" title={one ? a.question : m.title} note={hint ?? aboutOld(m) ?? (one ? addsTo(a.question, a.title) : undefined)} noted={!!hint || !!aboutOld(m)} more={<MoreOf m={m} />} end={<>{props.hangs ? <Hangs /> : null}{props.first && m.reportId ? <Chip>看报告</Chip> : null}<Stat icon={IconAsk} n={m.asks.length} label="问题" /><Ago>{when(m.createdAt)}</Ago></>} to={P.review(a.id)} />
-}
-
-/** The first thing to decide, answerable right here. */
-function Now(props: { ask: AskItem; m: Matter; hangs: boolean; onLost: OnLost }) {
-    const a = props.ask, go = useGo(), name = useEmployeeName(a.employeeId), report = useReport(a.reportId ?? '', { enabled: !!a.reportId }).data, look = !!report && hasPicture(report, a)
-    const answer = useAnswerAsk(), reopen = useReopenAsk(), waits = useKept().has(a.id), [picked, setPicked] = useState<string>(), [failed, setFailed] = useState<unknown>()
-    // This block is gone by the time the user undoes: the next question took its place, so the words come from the promise.
-    const undo = async () => {
-        if (takeKept(a.id)) { setPicked(undefined); return toast('撤回了') }
-        if (!online()) return toast('没有网络，连上再撤回')
-        try { await reopen.mutateAsync([a.id]); toast('撤回了') } catch (e) { toast(`没撤回：${why(e)}`, ...orAgain(e, '再试', () => void undo())) }
-    }
-    const landed = (said: string) => toast(`${plain(said, 24)}，已经告诉${name}`, { label: '撤回', run: () => void undo() })
-    const fell = (e: unknown, pick?: string) => {
-        setPicked(undefined)
-        const gone = lostOf(e)
-        if (decidedElsewhere(e)) toast(ELSEWHERE, { label: '撤回那次', run: () => void undo() })
-        // The list drops this question the moment it loads again. What was picked or written stands above it then.
-        else if (gone) props.onLost(a, gone, pick)
-        else if (saysNo(e)) toast(`「${plain(a.question, 16)}」没定成：${why(e)}`)
-        else setFailed(e)
-    }
-    const pick = (id: string) => {
-        const said = a.options.find((o) => o.id === id)?.label ?? ''
-        setFailed(undefined); setPicked(id)
-        if (online()) return void answer.mutateAsync([a.id, { optionId: id }]).then(() => landed(said), (e: unknown) => fell(e, said))
-        keepForLater(a.id, { out: { kind: 'answer', ask: a.id, optionId: id }, done: () => { landed(said); return true }, failed: (e) => fell(e, said) })
-        toast(KEPT, { label: '撤回', run: () => void undo() })
-    }
-    const say = async (note: string) => {
-        setFailed(undefined)
-        if (!online()) { keepForLater(a.id, { out: { kind: 'answer', ask: a.id, note, draft: `own:${a.id}` }, done: () => { landed(youSaid(note)); return true }, failed: fell }); toast(KEPT, { label: '撤回', run: () => void undo() }); return }
-        try { const r = await answer.mutateAsync([a.id, { note }]); if (r?.stillOpen) toast('记下了你的话。这件还要你选一个'); else landed(youSaid(note)) } catch (e) { fell(e); throw e }
-    }
-    return <NowRow lead={<Avatar id={a.employeeId} state="wait" size={24} />} title={a.question} mark={props.hangs ? <Hangs /> : undefined} note={hintOf(a) ?? aboutOld(props.m) ?? a.why ?? addsTo(a.question, a.title)}
-        options={look ? <Button small onClick={() => go(P.report(a.reportId!, a.id))}>看报告</Button> : <Options options={a.options.map((o) => ({ id: o.id, label: o.label, primary: o.recommended }))} onPick={pick} quiet chosen={picked} own={{ draft: `own:${a.id}`, onSay: say }} disabled={waits || answer.isPending || answer.isSuccess} />}
-        more={<span className="m-now__more"><MoreOf m={props.m} />{a.reportId ? <IconButton label="看依据" onClick={() => go(P.review(a.id))}><IconNext /></IconButton> : null}</span>}
-        foot={waits ? <span className="m-kept m-note">{KEPT}<TextButton onClick={() => void undo()}>撤回</TextButton></span> : failed ? <Fail what="没定成" error={failed} /> : null} />
+    return <Row tall who={m.employeeId} state="wait" title={one ? a.question : m.title} note={hint ?? aboutOld(m) ?? (one ? addsTo(a.question, m.title) ?? aboutOf(a) : undefined)} noted={!!hint || !!aboutOld(m)} more={<MoreOf m={m} />} end={<>{props.hangs ? <Hangs /> : null}<Stat icon={IconAsk} n={m.asks.length} label="问题" /><Ago>{when(m.createdAt)}</Ago><IconDown /></>} onClick={props.onOpen} />
 }
 
 function Doing(props: { list: Item[]; act: Act }) {

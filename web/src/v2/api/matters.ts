@@ -32,10 +32,10 @@ export function mattersOf(asks: Ask[], items?: Map<string, string>): Matter[] {
     return out
 }
 
-/** The open items by name. Undefined: not known yet. */
+/** The open items by name, without the dialogues of employees: those are about many things. Undefined: not known yet. */
 export function useItemNames(): Map<string, string> | undefined {
     const items = useOpenItems(), open = items.data, known = !!open || items.isError || !!items.errorUpdateCount
-    return useMemo(() => (known ? new Map((open ?? []).map((i) => [i.id, i.title])) : undefined), [open, known])
+    return useMemo(() => (known ? new Map((open ?? []).filter((i) => !i.resident).map((i) => [i.id, i.title])) : undefined), [open, known])
 }
 
 /** useAsks, one entry a matter. */

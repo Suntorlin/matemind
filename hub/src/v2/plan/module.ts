@@ -9,6 +9,7 @@ import type { V2Kernel, V2Module, V2Wiring } from '../kernel/ports'
 import { newId } from '../kernel/ids'
 import { forRouter } from './areas'
 import { forJudge, HISTORY_FILE, readHistory } from './history'
+import { splitsWork } from './one'
 import { buildPlan, type PlanContext, type PlanEmployee, type PlanLine } from './route'
 import { PlanRunner } from './run'
 import { PlanStore } from './store'
@@ -60,14 +61,17 @@ export async function loadContext(kernel: V2Kernel, wiring: V2Wiring, store: Pla
 export interface PlanModuleOptions {
     /** The list of files with their places, as a message carries it. Wired in boot.ts. */
     describeFiles?: (ids: string[]) => string
+    /** One message may become several things. Absent: as MATEMIND_V2_SPLIT_WORK says, which is no. */
+    split?: boolean
 }
 
 export function createPlanModule(options: PlanModuleOptions = {}): V2Module {
     return {
         name: 'plan',
         install(kernel, wiring) {
+            const split = options.split ?? splitsWork()
             const store = new PlanStore(kernel.db, kernel.namespace, () => kernel.clock.now())
-            const runner = new PlanRunner(kernel, wiring, store, options.describeFiles ?? (() => ''))
+            const runner = new PlanRunner(kernel, wiring, store, options.describeFiles ?? (() => ''), split)
             wiring.router.handle('composeRun', ({ body, raw }) => runner.run(body, viewedPage(kernel.db, kernel.namespace, raw.headers.get('referer'))))
             wiring.router.handle('composePlan', async ({ body }) => {
                 const started = performance.now()
@@ -75,7 +79,7 @@ export function createPlanModule(options: PlanModuleOptions = {}): V2Module {
                 if (body.employeeId && !ctx.employees.some((e) => e.id === body.employeeId)) return { ok: false, code: 'not_found', message: '找不到这位员工', next: '换一位员工，或者不选' }
                 const planId = newId('plan', kernel.clock.now())
                 const plan = await buildPlan(body.text, ctx, {
-                    employeeId: body.employeeId,
+                    employeeId: body.employeeId, whole: !split,
                     judge: { ask: (questions) => kernel.judge.ask(questions) },
                     judgeMs: Math.max(0, PLAN_MS - 100 - (performance.now() - started)),
                     newId: (i) => `${planId}_${i + 1}`,
@@ -87,7 +91,7 @@ export function createPlanModule(options: PlanModuleOptions = {}): V2Module {
                 } catch (error) {
                     console.warn('[v2 plan] not recorded:', error instanceof Error ? error.message : error) // the user still gets the plan
                 }
-                return { segments: plan.segments, parts: plan.parts.map(({ basis: _b, words: _w, ...part }) => part), ...(plan.groups ? { groups: plan.groups } : {}) }
+                return { segments: plan.segments, parts: plan.parts.map(({ basis: _b, words: _w, ...part }) => part), ...(plan.groups ? { groups: plan.groups } : {}), ...(plan.whole ? { whole: plan.whole } : {}) }
             })
         },
     }

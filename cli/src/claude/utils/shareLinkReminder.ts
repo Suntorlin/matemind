@@ -1,3 +1,4 @@
+import type { MessageMeta } from '@/api/types';
 import type { ClaudeHookEvent, HookResponse } from '@/claude/hooks';
 
 /** A report share link (`https://<host>/share/r/<token>`), the public link the user reads a turn's result through. */
@@ -59,6 +60,23 @@ export function newReportReminder(event: ClaudeHookEvent, reports: TurnReports):
     return { exit_code: 0, stdout: JSON.stringify({ decision: 'block', reason: `这一轮新建或更新了报告，回复里没有它的链接：${url} 。把原来的回复重写一遍，带上这个链接，不用再发报告。` }) };
 }
 
+/**
+ * Who reads the reply of this turn. The link is a rule of the user for replies to them; what a clone says goes to the one who sent it, by
+ * line_deliver. The hub says so with each round (`round.readBy`). It holds until the next words come: Claude also goes on by itself, when
+ * a command in the background ends.
+ */
+export class TurnReader {
+    private line = false;
+
+    /** Every message goes through here. Words without a round and without a source were typed by the user; a start context or a notice changes nothing. */
+    take(meta: MessageMeta | undefined): void {
+        if (meta?.round) this.line = meta.round.readBy === 'line';
+        else if (!meta?.source) this.line = false;
+    }
+
+    get isLine(): boolean { return this.line; }
+}
+
 type FetchJson = (path: string, init?: RequestInit) => Promise<Record<string, unknown>>;
 const noPublicShares = new Map<string, boolean>();
 
@@ -81,4 +99,12 @@ export async function hubHasNoPublicShares(sessionId: string, fetchJson: FetchJs
     } catch {
         return false;
     }
+}
+
+/** The link check at the end of a turn. `wanted`: `requireShareLink` of settings.json, false when the hub has no public links; not read for a turn that goes to another line. */
+export async function holdForLink(event: ClaudeHookEvent, turn: { reader: TurnReader; reports: TurnReports }, wanted: () => Promise<boolean | 'new' | undefined>): Promise<HookResponse | undefined> {
+    if (event.hook_event_name !== 'Stop') return undefined;
+    if (turn.reader.isLine) { turn.reports.clear(); return undefined; }
+    const want = await wanted();
+    return want === 'new' ? newReportReminder(event, turn.reports) : shareLinkReminder(event, want === true);
 }

@@ -10,12 +10,12 @@ import { useSource, v2Keys } from './hooks'
  * again, from this page, a page opened later or a second tab, never sends it twice.
  */
 export type Say = { kind: 'say'; line: string; text: string; files: Attachment[]; /** The box the words go back to. */ draft: string; /** The last turn before it: what comes after may be this one. */ seen?: string | null }
-export type Answer = { kind: 'answer'; ask: string; optionId?: string; note?: string; /** The hub has an older answer, which goes back first. */ again?: boolean; draft?: string }
+export type Answer = { kind: 'answer'; ask: string; optionId?: string; note?: string; decided?: true; /** The hub has an older answer, which goes back first. */ again?: boolean; draft?: string }
 /** key: what it is about, one at a time. sentAt: the hub has it; it stays until the dialogue shows it. */
 export type Out = (Say | Answer) & { id: string; key: string; at: number; sentAt?: number }
 /** What the page that wrote it does when it goes out. A page that is gone needs nothing. */
 /** went: the thing was over for good, and the words opened this one. */
-type Went = { stillOpen?: boolean; went?: string } | void
+type Went = { stillOpen?: boolean; asked?: boolean; went?: string } | void
 type Live = { /** true: it told the user itself. */ done?: (r: Went) => boolean | void; failed?: (error: unknown) => void }
 
 const KEY = 'matemind.outbox', TRIED = 'matemind.outbox.tried'
@@ -104,7 +104,7 @@ async function deliver(s: DataSource, o: Out): Promise<Went> {
     if (o.kind === 'say') { const went = await s.reply(o.line, o.text, o.files, o.id); return went ? { went } : undefined }
     // Off the disk before the answer goes: a second try must not take back what the first one said.
     if (o.again) { await s.reopenAsk(o.ask); patch(o.id, { again: false }) }
-    return s.answerAsk(o.ask, o.note ? { note: o.note } : { optionId: o.optionId }, o.id)
+    return s.answerAsk(o.ask, o.note ? { note: o.note, ...(o.decided ? { decided: o.decided } : {}) } : { optionId: o.optionId }, o.id)
 }
 
 /** onSome: how many went out by themselves. onLost: refused; the words go back to their box. told: the page that wrote it says so. */

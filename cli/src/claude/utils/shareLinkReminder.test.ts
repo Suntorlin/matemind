@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ClaudeHookEvent } from '@/claude/hooks';
-import { hubHasNoPublicShares, isShortAnswer, newReportReminder, shareLinkReminder, TurnReports } from './shareLinkReminder';
+import type { MessageMeta } from '@/api/types';
+import { MessageMetaSchema } from '@/api/types';
+import { holdForLink, hubHasNoPublicShares, isShortAnswer, newReportReminder, shareLinkReminder, TurnReader, TurnReports } from './shareLinkReminder';
 
 /** A reply too long to count as a short answer. */
 const LONG = '改好了，测试全过。'.repeat(30);
@@ -109,5 +111,58 @@ describe("requireShareLink: 'new'", () => {
         const none = new TurnReports();
         none.add(null);
         expect(newReportReminder(stop(LONG), none)).toBeUndefined();
+    });
+});
+
+describe('who reads the reply', () => {
+    /** Through the schema, as a message from the hub comes in. */
+    const round = (readBy?: string): MessageMeta => MessageMetaSchema.parse({ sentFrom: 'webapp', round: { roundId: 'r1', attemptId: 'a1', bindingVersion: 1, items: [{ queueId: 'q1', workLineId: 'l1', kind: 'message', text: '做这件' }], ...(readBy ? { readBy } : {}) } });
+    const turn = (...metas: (MessageMeta | undefined)[]) => { const reader = new TurnReader(); for (const m of metas) reader.take(m); return { reader, reports: new TurnReports() }; };
+    const held = async (t: ReturnType<typeof turn>, wanted: boolean | 'new' = true) => (await holdForLink(stop(LONG), t, async () => wanted)) !== undefined;
+
+    it('a round for another line is not held; the setting and the hub are not even asked', async () => {
+        let asked = 0;
+        expect(await holdForLink(stop(LONG), turn(round('line')), async () => { asked++; return true; })).toBeUndefined();
+        expect(asked).toBe(0);
+    });
+
+    it('a round for the user, one of a schedule and one of an older hub are held as before', async () => {
+        expect(await held(turn(round()))).toBe(true);
+        expect(await held(turn())).toBe(true);
+        expect(await held(turn(round()), false)).toBe(false);
+    });
+
+    it('the user speaks in a clone: that turn is held, the next one from its owner is not', async () => {
+        const t = turn(round('line'), round());
+        expect(await held(t)).toBe(true);
+        t.reader.take(round('line'));
+        expect(await held(t)).toBe(false);
+        t.reader.take({ sentFrom: 'webapp' }); // typed into the session itself, without a round
+        expect(await held(t)).toBe(true);
+    });
+
+    it('a start context or a notice says nothing about the reader', async () => {
+        expect(await held(turn(round('line'), { source: 'status-pack' }))).toBe(false);
+        expect(await held(turn({ source: 'status-pack' }))).toBe(true);
+    });
+
+    it("with 'new' a report of a clone is not asked for either, and is not carried into the next turn", async () => {
+        const t = turn(round('line'));
+        t.reports.add('https://matemind.example.com/share/r/abcdefghijklmnopqrstu');
+        expect(await held(t, 'new')).toBe(false);
+        t.reader.take(round());
+        expect(await held(t, 'new')).toBe(false);
+        t.reports.add('https://matemind.example.com/share/r/abcdefghijklmnopqrstu');
+        expect(await held(t, 'new')).toBe(true);
+    });
+
+    it('a value of a newer hub reads as not known, and the round still comes through', () => {
+        const meta = round('somebody-new');
+        expect(meta.round?.roundId).toBe('r1');
+        expect(meta.round?.readBy).toBeUndefined();
+    });
+
+    it('only the end of a turn is looked at', async () => {
+        expect(await holdForLink({ hook_event_name: 'UserPromptSubmit' } as ClaudeHookEvent, turn(round()), async () => true)).toBeUndefined();
     });
 });

@@ -8,6 +8,7 @@ import type { Actor, LineNode } from '@matemind/protocol/v2'
 import type { V2Router } from '../api/router'
 import type { V2Kernel } from '../kernel/ports'
 import { conclusionFrom } from './conclusion'
+import { Abouts } from './about'
 import { toConversation } from './conversation'
 import { discardedBy, discardNote } from './discard'
 import { refuse } from './errors'
@@ -22,6 +23,7 @@ import { QUICK_ANSWERED } from './scheduler'
 import { refusing, refusingNow } from './tools'
 import { deliveryView, lineView, specView } from './views'
 import { AttachmentStore } from './attachments'
+import { ITEM_SQL, talkTitle } from './talks'
 
 const USER: Actor = { kind: 'user' }
 
@@ -32,12 +34,12 @@ export function registerLineRoutes(kernel: V2Kernel, rt: LinesRuntime, schedules
 
     /** at: one for all items of a request, with all of them loaded (Standings.load), so that no item reads anything by itself. */
     const itemSummary = (l: LineRow, at = rt.standings().load([l])) => {
-        const { facts } = at, spec = facts.specs.get(l.id)
-        const sub = facts.tree(l).slice(1), { busy, ...standing } = at.of(l)
-        const last = facts.last.get(l.id) ?? null, pauseReason = facts.pauseReason(l.id), run = facts.runs.get(l.id)
+        const { facts } = at, spec = facts.specs.get(l.id), talk = facts.talks.get(l.id)
+        const sub = facts.own(l).slice(1), { busy, ...standing } = at.of(l)
+        const helper = at.helperOf(l), last = talk ? null : facts.last.get(l.id) ?? null, pauseReason = facts.pauseReason(l.id), run = facts.runs.get(l.id)
         return {
             line: lineView(l),
-            title: spec?.title ?? spec?.brief?.slice(0, 80) ?? l.kind,
+            title: talk ? talkTitle(db, facts.ownerOf(l), talk.text) : spec?.title ?? spec?.brief?.slice(0, 80) ?? l.kind,
             // Every item has an owner (AD-35); an old line without one shows its root's owner or the supervisor.
             employeeId: facts.ownerOf(l),
             employeeName: null,
@@ -50,8 +52,9 @@ export function registerLineRoutes(kernel: V2Kernel, rt: LinesRuntime, schedules
             busy,
             asleep: facts.asleep.has(l.id),
             conclusion: conclusionFrom(db, l.id, facts.words.get(l.id)!, kernel.clock.now())?.text ?? null,
-            lastActivityAt: Math.max(l.updated_at, facts.touched.get(l.id) ?? 0, last?.created_at ?? 0),
+            lastActivityAt: talk ? Math.max(talk.at, facts.answered.get(l.id)?.until ?? 0) : Math.max(l.updated_at, facts.touched.get(l.id) ?? 0, last?.created_at ?? 0),
             legacyRef: spec?.legacy_ref ?? null,
+            ...(helper !== undefined ? { helper: { of: helper } } : {}),
             ...(run ? { schedule: { id: run.scheduleId, name: run.name, reports: run.reports, quiet: run.quiet, at: run.at } } : {}),
         }
     }
@@ -71,7 +74,9 @@ export function registerLineRoutes(kernel: V2Kernel, rt: LinesRuntime, schedules
             // Finished things too (goOn.ts): the answer says which item has the words.
             const say = async (lineId: string) => {
                 const around = { before: () => schedules.settle(), after: () => router.invoke('itemMark', { body: { lineIds: [lineId], archived: false, snoozedUntil: null, seen: null } }) }
-                return { ok: true as const, ...(await sayTo(kernel, rt, { requestId: body.requestId, lineId, text, title: ownWords(body.text).slice(0, 80) }, around)) }
+                const took = await sayTo(kernel, rt, { requestId: body.requestId, lineId, text, title: ownWords(body.text).slice(0, 80) }, around)
+                if (s.line(took.lineId)?.kind === 'main') await around.after() // the dialogue was put away on the list, never closed
+                return { ok: true as const, ...took }
             }
             switch (to.kind) {
                 case 'employee':
@@ -130,6 +135,7 @@ export function registerLineRoutes(kernel: V2Kernel, rt: LinesRuntime, schedules
             const lineId = params.lineId!
             const line = s.line(lineId)
             if (!line) refuse('not_found', `Line ${lineId} not found.`)
+            if (line.kind === 'main') refuse('invalid_input', '这是员工自己的对话，不能交给别人')
             const mainLineId = rt.usages.resolve(USER, `employee/${body.employeeId}`) // the employee must have a main line
             // T9: owner, parent, placement and the draft hold in one transaction. Trial freeze: the draft hold stays.
             const from = s.store.spec(lineId)?.employee_id ?? null
@@ -198,12 +204,11 @@ export function registerLineRoutes(kernel: V2Kernel, rt: LinesRuntime, schedules
                 params.push(Number(query.cursor))
             }
             params.push(query.limit + 1)
-            // 事项 (AD-12): user-visible roots, and tasks or clones right under an employee's main line.
             const rows = db
                 .query<LineRow, (string | number)[]>(
                     `SELECT l.* FROM work_lines l JOIN line_specs s ON s.line_id = l.id LEFT JOIN work_lines p ON p.id = l.parent_id
                      WHERE l.namespace = ? ${status} ${extra}
-                       AND ((l.parent_id IS NULL AND l.kind IN ('session','task','clone','run')) OR (p.kind = 'main' AND l.kind IN ('task','clone','run')))
+                       AND ${ITEM_SQL('l', 'p')}
                      ORDER BY l.created_at DESC LIMIT ?`,
                 )
                 .all(...params)
@@ -220,7 +225,7 @@ export function registerLineRoutes(kernel: V2Kernel, rt: LinesRuntime, schedules
         refusingNow(() => {
             const l = s.line(params.lineId!)
             if (!l) refuse('not_found', `Line ${params.lineId} not found.`)
-            const at = rt.standings().load([l]), { facts } = at, all = facts.tree(l), ids = JSON.stringify(all.map((x) => x.id))
+            const at = rt.standings().load([l], true), { facts } = at, all = facts.tree(l), ids = JSON.stringify(all.map((x) => x.id))
             // The item's own subtree only (an item under a main line shares the main line's root).
             const handed = new Map<string, DeliveryRow[]>(all.map((x) => [x.id, []]))
             for (const d of db.query('SELECT * FROM deliveries WHERE line_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, rowid').all(ids) as DeliveryRow[]) handed.get(d.line_id)!.push(d)
@@ -253,6 +258,14 @@ export function registerLineRoutes(kernel: V2Kernel, rt: LinesRuntime, schedules
                 discardNote(kernel, lineId, b.requestId, view)
                 return { ok: true as const, line: view }
             }
+            // The dialogue of an employee is only a row on the list: 关闭, 重启 and 挂起 of it are marks, and never end or stop the employee.
+            const main = s.line(lineId)?.kind === 'main' ? s.line(lineId)! : null
+            if (main && (b.op === 'close' || b.op === 'reopen')) {
+                // Off first: a mark that is there keeps its time, and words may have come after it.
+                for (const archived of b.op === 'close' ? [false, true] : [false]) await router.invoke('itemMark', { body: { lineIds: [lineId], archived } })
+                return { ok: true as const, line: lineView(main) }
+            }
+            if (main && b.op === 'pause' && b.reason === 'snooze') return { ok: true as const, line: lineView(main) }
             switch (b.op) {
                 case 'stop':
                     await s.stopRounds(USER, base)
@@ -341,8 +354,10 @@ export function registerLineRoutes(kernel: V2Kernel, rt: LinesRuntime, schedules
                 )
                 .all(...sessions, at, at, row, query.limit + 1)
             const page = rows.slice(0, query.limit), oldest = page.at(-1), hasMore = rows.length > query.limit
+            const abouts = new Abouts(db, l.id)
             const items = markColleague(page.reverse().map((m) => toConversation(l.id, m, (roundId) => roundSource(db, roundId))))
                 .map((m) => (m.role === 'line' && m.from ? { ...m, fromEmployeeId: s.store.spec(m.from)?.employee_id ?? null } : m))
+                .map((m) => { const about = m.roundId && (m.role === 'line' || m.role === 'system') ? abouts.of(m.roundId) : undefined; return about ? { ...m, about } : m })
             return { items: [...items.filter((i) => i.text), ...waiting], hasMore, before: hasMore && oldest ? `${oldest.created_at}:${oldest.n}` : null, busy, stopped, work: workOf(db, l.id, (oldest?.created_at ?? 0) - 5000, at), ...(stopping ? { stopping } : {}) }
         }),
     )

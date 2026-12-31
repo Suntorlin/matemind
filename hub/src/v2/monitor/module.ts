@@ -2,7 +2,7 @@
  * monitor context: rule table, rule engine, self-heal, ops read models, daily health check.
  * - install: seed the rule rows (INSERT OR IGNORE: config rows the user changed stay as they are),
  *   register predicates and heal actions, register routes and the tick.
- * - Each tick: guards on new events, due patrols, and the morning health digest.
+ * - Each tick: guards on new events, due patrols, then the cards whose matter is over (passed.ts).
  */
 import type { RuleHit } from '@matemind/protocol/v2'
 import type { V2Module } from '../kernel/ports'
@@ -11,13 +11,14 @@ import { buildPredicates } from './predicates'
 import { buildHeals, buildLocalHeals } from './heals'
 import { seedRules } from './rules'
 import { opsOverview, opsRules, patchRule } from './ops'
-import { healthDays, maybeDigest } from './health'
+import { healthDays } from './health'
+import { passedClearer } from './passed'
 
 export const monitorModule: V2Module = {
     name: 'monitor',
     install(kernel, wiring) {
         seedRules(kernel.db, kernel.clock.now())
-        for (const [name, p] of Object.entries(buildPredicates(kernel.db, () => kernel.openAsks?.lines() ?? []))) {
+        for (const [name, p] of Object.entries(buildPredicates(kernel.db, () => kernel.openAsks?.lines('soon') ?? [], () => kernel.liveness))) {
             if (!kernel.predicates.has(name)) kernel.predicates.register(name, p)
         }
         // Outbox row id = (topic, target, time): the rule cooldown already spaces heals of one target,
@@ -28,10 +29,10 @@ export const monitorModule: V2Module = {
         }
 
         const engine = new RuleEngine(kernel)
-        const digest = { lastDay: null as string | null }
+        const clear = passedClearer(kernel)
         wiring.onTick('monitor.rules', async (now) => {
             await engine.tick(now)
-            maybeDigest(kernel, now, digest)
+            clear(now)
         })
 
         wiring.router.handle('opsOverview', async () => opsOverview(kernel.db, kernel.namespace, kernel.clock.now()))

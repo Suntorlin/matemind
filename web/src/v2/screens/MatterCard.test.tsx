@@ -1,5 +1,5 @@
 /** One item is one card with everything it still needs, and the reports of one item stand on top of each of them. */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { createCardSource } from '../api/cardMock'
 import type { DataSource } from '../api/source'
@@ -13,7 +13,7 @@ const card = async () => screen.findByRole('listitem', { name: '读书会报名�
 const asked = (c: HTMLElement) => within(c).queryAllByRole('heading').map((h) => h.textContent)
 
 describe('一件事一张卡', () => {
-    it('all open questions of one item on one card, the newest first, each with its report; single ones stay a line', async () => {
+    it('all open questions of one item on one card, the newest first, each with its report; a single one is a card too', async () => {
         open('/')
         const c = await card()
         await waitFor(() => expect(asked(c)).toEqual(['首图用哪张？', '报名表要收手机号吗？', '开场前几点发短信提醒？']))
@@ -21,11 +21,34 @@ describe('一件事一张卡', () => {
         expect(await within(c).findByRole('link', { name: /最新.*报名页做好了/ })).toHaveAttribute('href', '/r/rp-3')
         expect(within(c).getAllByRole('link', { name: /^看出处：《报名页方案》/ }).map((a) => a.getAttribute('href'))).toEqual(['/r/rp-2?q=q-phone', '/r/rp-2?q=q-sms'])
     })
-    it('a question about a picture opens its report; the others are picked on the card', async () => {
-        const { router } = open('/'), c = await card(), look = await within(c).findByRole('button', { name: '看报告' })
-        expect(within(c).queryByText('用 A 书架')).toBeNull(); expect(within(c).getByText('不收')).toBeTruthy()
-        fireEvent.click(look)
-        await waitFor(() => expect(router.state.location.href).toBe('/r/rp-3?q=q-pic'))
+    it('a question about a picture has its pictures beside it, and is picked on the card like the others', async () => {
+        open('/')
+        const c = await card(), pic = (await within(c).findByText('首图用哪张？')).closest<HTMLElement>('.m-cask')!
+        expect(pic.querySelectorAll('.m-askpics .m-asset')).toHaveLength(2)
+        expect(within(pic).getByTitle('用 A 书架（推荐）')).toHaveTextContent('推荐，字放在左边')
+        expect(within(c).getByText('不收')).toBeTruthy(); expect(within(c).queryByRole('button', { name: '看报告' })).toBeNull()
+    })
+    it('what two questions are about is said once when it is the same', async () => {
+        const s = createCardSource({ latency: 0 })
+        open('/', { asks: async () => (await s.asks()).map((a) => ({ ...a, background: '报名页的草稿写好了。' })) })
+        const c = await card()
+        await waitFor(() => expect(asked(c).length).toBeGreaterThan(1))
+        expect(within(c).getAllByText('报名页的草稿写好了。')).toHaveLength(1)
+    })
+    it('two sentences stand there; 详细 shows all of it in their place, and 收起 folds it', async () => {
+        const s = createCardSource({ latency: 0 }), detail = '页面做好了。\n分支 #12 先不带。\n还差首图没定。'
+        open('/', { asks: async () => (await s.asks()).filter((a) => a.id === 'q-phone').map((a) => ({ ...a, background: '页面做好了。还差首图没定。', detail })) })
+        const c = (await screen.findByText('报名表要收手机号吗？')).closest<HTMLElement>('.m-icard')!
+        expect(c).toHaveTextContent('页面做好了。还差首图没定。'); expect(c).not.toHaveTextContent('#12')
+        fireEvent.click(within(c).getByRole('button', { name: '详细' })); expect(c).toHaveTextContent('分支 #12 先不带。')
+        fireEvent.click(within(c).getByRole('button', { name: '收起' })); expect(c).not.toHaveTextContent('#12')
+    })
+    it('a recommended option without a reason has its star and no second 「推荐」, also beside options with a note', async () => {
+        const s = createCardSource({ latency: 0 })
+        open('/', { asks: async () => (await s.asks()).filter((a) => a.id === 'q-phone').map((a) => ({ ...a, options: a.options.map((o) => (o.recommended ? o : { ...o, name: o.label, note: '每条短信 5 分钱' })) })) })
+        const pick = await screen.findByTitle('不收（推荐）')
+        expect(pick.textContent).toBe('不收'); expect(within(pick).getByRole('img', { name: '推荐' })).toBeTruthy()
+        expect(screen.getByTitle('收')).toHaveTextContent('每条短信 5 分钱')
     })
     it('an answer keeps its line; the one it made needless is gone without a word', async () => {
         open('/')
@@ -40,6 +63,25 @@ describe('一件事一张卡', () => {
         open('/', { asks: async () => (await s.asks()).map((a) => ({ ...a, replied: { at, words: '那就不收' } as { at: number }, guess: { optionId: 'o1', quote: '那就不收', at } })) })
         const c = await card()
         expect(c).not.toHaveTextContent(/说过|点一下|可能/); expect(c.querySelector('.m-opt[aria-pressed="true"]')).toBeNull()
+    })
+    it('words that only ask go to the employee: the question stays, says so, and can be taken as an answer after all', async () => {
+        const s = createCardSource({ latency: 0 }), answerAsk = vi.fn((...a: Parameters<typeof s.answerAsk>) => s.answerAsk(...a))
+        open('/', { answerAsk })
+        const c = await card(); await calm()
+        const write = (words: string) => { fireEvent.click(within(c).getAllByRole('button', { name: /都不是，我说/ })[0]!); fireEvent.change(within(c).getByLabelText('都不是，我说'), { target: { value: words } }) }
+        write('收了做什么用')
+        fireEvent.click(within(c).getByRole('button', { name: '问一句' }))
+        expect(await within(c).findByRole('status')).toHaveTextContent('问给活动策划了：「收了做什么用」。题还开着，等答复来了再选')
+        expect(asked(c)).toContain('报名表要收手机号吗？'); expect(within(c).queryByRole('button', { name: '撤回' })).toBeNull(); expect(within(c).queryByLabelText('都不是，我说')).toBeNull()
+        fireEvent.click(within(c).getByRole('button', { name: '不是在问，就按这句定' }))
+        expect(await within(c).findByText('你说：收了做什么用')).toBeTruthy(); expect(within(c).queryByRole('status')).toBeNull()
+        expect(answerAsk.mock.calls.map((x) => x[1])).toEqual([{ note: '收了做什么用' }, { note: '收了做什么用', decided: true }])
+    })
+    it('the button says beforehand whether the words decide or ask', async () => {
+        open('/')
+        const c = await card(); await calm()
+        fireEvent.click(within(c).getAllByRole('button', { name: /都不是，我说/ })[0]!)
+        for (const [words, name] of [['只收邮箱', '就这么定'], ['为什么要收', '问一句'], ['只收邮箱，多久能好？', '就这么定']] as const) { fireEvent.change(within(c).getByLabelText('都不是，我说'), { target: { value: words } }); expect(within(c).getByRole('button', { name })).toBeTruthy() }
     })
     it('words begun in a question that goes stay in its place', async () => {
         writeDraft('own:q-sms', '提前两小时')

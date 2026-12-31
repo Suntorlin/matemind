@@ -5,8 +5,10 @@
  * reads several questions in one block, "1. question", "[x]" boxes, the question:/options:/label: form,
  * one line cut by "|", and a block that has only options (the question is then the text above it).
  */
+import { cardOf, sectionsOf, type Card } from './card'
+
 export type DecideOption = { label: string; recommended: boolean; why: string | null; raw: string }
-export type DecideQuestion = { n: number; question: string; why: string | null; options: DecideOption[] }
+export type DecideQuestion = { n: number; question: string; why: string | null; options: DecideOption[]; /** What stands in the report about it (card.ts). */ card: Card }
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*(.*)$/
 /** Blocks whose content is markdown again: a decide block inside them is still a real one. */
@@ -183,16 +185,16 @@ function reasonAbove(before: string[]): string | null {
 /** Every question of a report, numbered from 1 in reading order. */
 export function parseDecisions(markdown: string): DecideQuestion[] {
     if (!markdown.includes('decide')) return []
-    const out: DecideQuestion[] = []
-    for (const block of blocksOf(markdown.split(/\r?\n/))) {
+    const out: DecideQuestion[] = [], lines = markdown.split(/\r?\n/), whole = sectionsOf(lines)
+    for (const block of blocksOf(lines)) {
         for (const draft of draftsOf(block.body)) {
             const question = draft.question || lineAbove(block.before)
             if (!question && draft.options.length === 0) continue
             // One suggestion only: with several marked, none is the recommended one.
             const marked = draft.options.filter((option) => option.recommended)
             if (marked.length > 1) for (const option of marked) option.recommended = false
-            const why = marked.length === 1 ? marked[0]!.why ?? reasonAbove(block.before) : null
-            out.push({ n: out.length + 1, question, why, options: draft.options })
+            const above = marked.length === 1 && !marked[0]!.why ? reasonAbove(block.before) : null, why = marked.length === 1 ? marked[0]!.why ?? above : null
+            out.push({ n: out.length + 1, question, why, options: draft.options, card: cardOf(block.before, whole, { question, options: draft.options, reason: above }) })
         }
     }
     return out

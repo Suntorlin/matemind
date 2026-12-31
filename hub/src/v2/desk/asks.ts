@@ -3,17 +3,21 @@
  * An answer always lands first (inbox item or report_ask_answers), then goes to the line that asked.
  * A stopped line keeps the message waiting; a frozen instance gets no message until it runs again.
  */
-import { LINE_KIND_REGISTRY, type Ask, type AskState, type GoneAsk, type ItemAsk, type LineKind, type OutboxPayload, type Refusal, type SaidBefore } from '@matemind/protocol/v2'
+import { LINE_KIND_REGISTRY, asksBack, type Ask, type AskState, type GoneAsk, type ItemAsk, type LineKind, type OutboxPayload, type Refusal, type SaidBefore } from '@matemind/protocol/v2'
 import { changesOf } from '../kernel/changes'
 import type { V2Kernel } from '../kernel/ports'
 import { newId } from '../kernel/ids'
 import { decisionPayload } from '../inbox/store'
-import { parseOption, type DecideQuestion } from './decide'
+import { askedByClosed } from '../lines/closeNotice'
+import { remarkOf } from './card'
+import { parseOption, type DecideOption, type DecideQuestion } from './decide'
 import { lockOf } from './locks'
 import type { DeskPorts } from './ports'
+import { Fresh, type FreshReport } from './fresh'
 import { Guesses } from './guesses'
 import { Moot } from './moot'
-import { askedAgain, rewordedOnly, sameAsked } from './older'
+import { askedAgain, rewordedOnly, sameAsked, sameDecision } from './older'
+import { sentencesOf, shortly, termsOf } from './plain'
 import { Repeats, type Before } from './repeats'
 import { ReportAsks, type AskedReport } from './reports'
 import type { Gone } from './stale'
@@ -35,8 +39,14 @@ export type Marked = { ok: true; changed: string[]; gone?: GoneAsk[]; decided?: 
 type Ref = { from: 'inbox'; id: string } | { from: 'report'; reportId: string; key: string }
 
 const OK = { ok: true as const }
+/** stillOpen: the words were kept or passed on, and the question still needs an answer. asked: they went to the employee as a question. */
+type Answered = { ok: true; stillOpen?: true; asked?: true }
 /** An option without the remark in brackets behind it. */
 const core = (label: string) => questionKey(label.replace(/\s*[(（][^()（）]*[)）]\s*$/, ''), [])
+/** The option as its card says it: the name, and the gain and the price under it. */
+const worded = (o: Pick<DecideOption, 'label' | 'why'>, more?: string | null) => { const { name, note } = remarkOf(o.label), all = [o.why, note].filter(Boolean).join('；') || more; return all ? { name, note: all } : {} }
+/** What stands behind the question of ask_user: two sentences, and all of it when there is more. */
+const told = (rest: string, about: string) => { const { short, more } = shortly([sentencesOf(rest)], about); return { background: short, ...(more ? { detail: rest } : {}) } }
 /** An inbox question this long before the report counts as the same asking. */
 const TWIN_BEFORE_MS = 24 * 3600_000
 
@@ -77,6 +87,8 @@ export class Asks {
     readonly moot: Moot
     /** The same question in another report. */
     readonly repeats: Repeats
+    /** New questions of reports that are not with the user yet. */
+    readonly fresh: Fresh
     private readonly texts = new WeakMap<DecideQuestion, { question: string; key: string; lock: Ask['lock']; options: Ask['options'] }>()
     private twins = new Map<string, Twin[]>()
     /** The words of every report question that was shown, by id: the id alone says nothing once its report was changed. Newest last. */
@@ -84,17 +96,27 @@ export class Asks {
     private lastResend = 0
     private warm = false
 
-    constructor(private readonly kernel: V2Kernel, private readonly ports: DeskPorts) {
+    constructor(private readonly kernel: V2Kernel, private readonly ports: DeskPorts, waitMs = 0) {
         this.reports = new ReportAsks(kernel)
         this.guesses = new Guesses(kernel, () => this.open().filter((a) => !this.isMemoryCard(a.id)), (id) => this.find(id) !== null, (ask, optionId, from) => this.answerSaid(ask, optionId, from))
         this.moot = new Moot(kernel, { open: () => this.open(), itemOf: (id) => this.guesses.itemOf(id), isMemoryCard: (id) => this.isMemoryCard(id), close: (ask, gone, tell) => this.closeStale(ask, gone, tell), receiver: (id) => this.receiver(id), said: (round) => this.guesses.said(round) })
         this.repeats = new Repeats(kernel, ports, { open: () => this.all(), before: (since) => this.before(since), closeAs: (ask, was, p) => this.closeAs(ask, was, p) })
+        let of: AskedReport[] | null = null, made: FreshReport[] = []
+        this.fresh = new Fresh(kernel, {
+            reports: () => {
+                const list = this.reports.list()
+                if (list !== of) { of = list; made = list.map((r) => ({ id: r.id, createdAt: r.createdAt, updatedAt: r.updatedAt, keys: r.questions.map((q) => this.key(r, q)) })) }
+                return made
+            },
+            open: () => this.all(), spokeSince: (lineId, since) => this.guesses.spokeSince(lineId, since), tell: (id) => this.tell(id, 'system:desk'),
+            settled: (id) => { const ref = parseAskId(id); return ref?.from === 'report' && (!!this.openAnswer(ref.reportId, ref.key) || (!!this.markOf(id)?.closed_at && !this.wentBecause(id))) },
+        }, waitMs)
     }
 
     /* ---------------------------------------------------------------- read */
 
     list(): Ask[] {
-        return this.guesses.decorate(this.open()).map((a) => this.withItem(a))
+        return this.guesses.decorate(this.shown()).map((a) => this.withItem(a))
     }
 
     /** itemId: the item a question belongs to, also when a helper under it asked. Not in the contract; an older page does not read it. */
@@ -103,7 +125,12 @@ export class Asks {
         return itemId ? { ...a, itemId } : a
     }
 
-    /** The same, without what the user said about them since. */
+    /** What the user is to decide now: a new question of a report comes a little later (fresh.ts). */
+    shown(): Ask[] {
+        return this.open().filter((a) => !this.fresh.until(a))
+    }
+
+    /** The same with those, without what the user said about them since. For every check of the desk. */
     open(): Ask[] {
         const now = this.kernel.clock.now(), marks = this.marks()
         // One that is put off comes back by itself.
@@ -327,7 +354,7 @@ export class Asks {
         const picked = db.query(`SELECT a.report_id AS reportId, a.question_key AS key, a.question, a.choice, a.note, a.answered_at AS at, r.title FROM report_ask_answers a JOIN reports r ON r.id = a.report_id
             WHERE a.namespace = ? AND a.withdrawn_at IS NULL AND a.choice IS NOT NULL AND a.answered_at >= ?`).all(namespace, since) as { reportId: string; key: string; question: string; choice: string; note: string | null; at: number; title: string }[]
         // Closed by closeAs or closeStale at that very time, and not again by the user since.
-        const byItself = new Set((db.query("SELECT substr(dedupe_key, instr(dedupe_key, ':') + 1) || ':' || created_at AS k FROM held_asks WHERE namespace = ? AND substr(dedupe_key, 1, instr(dedupe_key, ':')) IN ('repeat:','done:','dropped:','closed:','moot:','again:')").all(namespace) as { k: string }[]).map((r) => r.k))
+        const byItself = new Set((db.query("SELECT substr(dedupe_key, instr(dedupe_key, ':') + 1) || ':' || created_at AS k FROM held_asks WHERE namespace = ? AND substr(dedupe_key, 1, instr(dedupe_key, ':')) IN ('repeat:','done:','dropped:','closed:','moot:','again:','own:')").all(namespace) as { k: string }[]).map((r) => r.k))
         const closed = [...this.marks().values()].flatMap((m): Before[] => {
             const ref = m.closed_at !== null && m.closed_at >= since && !byItself.has(`${m.ask_id}:${m.closed_at}`) ? parseAskId(m.ask_id) : null
             return ref?.from === 'report' ? [{ reportId: ref.reportId, key: ref.key, question: m.question, title: m.title, answer: CLOSED, closed: true, at: m.closed_at! }] : []
@@ -338,6 +365,9 @@ export class Asks {
     /** Closed like the user's own 不用定了, once: a question they put off or opened again keeps its mark and is left alone. */
     private closeAs(ask: Ask, was: Before, probability: number): void {
         if (this.markOf(ask.id) || isRefusal(this.waiting(ask.id))) return
+        // The judge alone is not enough. Its report may ask something else by now: then nobody can say, and the question stays.
+        const old = this.optionsOf(`report:${was.reportId}:${was.key}`)
+        if (!old || !sameDecision({ question: ask.question, options: ask.options.map((o) => o.label) }, { question: was.question, options: old })) return
         const { db, namespace, clock } = this.kernel, now = clock.now()
         db.transaction(() => {
             // On record with the questions that did not reach the user: which one it was taken for, and how sure that was.
@@ -346,14 +376,20 @@ export class Asks {
             this.markClosed(ask, was, now)
         })()
     }
+    private optionsOf(id: string): string[] | null {
+        const ref = parseAskId(id), at = ref?.from === 'report' ? this.reportQuestion(ref) : null
+        return at ? at.q.options.map((o) => o.label) : this.known.get(id)?.options ?? null
+    }
     private markClosed(ask: Ask, was: Before, now: number): void {
         this.put({ ...ask, question: `${ask.question}（和《${was.title}》里关掉的「${was.question}」是同一题）` }, { closed_at: now }, 'system:desk')
     }
 
     /** Out of date for certain (stale.ts): put away like 不用定了, once, with the reason on record. 撤回 opens it for good. Its employee is not told when it comes from them. */
-    closeStale(ask: Ask, gone: Gone, tell = false): boolean {
+    closeStale(ask: Ask, gone: Gone, tell = false, note?: string): boolean {
         const ref = parseAskId(ask.id)
         if (!ref || this.markOf(ask.id) || isRefusal(this.waiting(ask.id))) return false
+        // The one that asked is over (the user may have closed it), or nobody may start now: then nobody is told to go on, and the user gets the question.
+        if (note && (!ask.lineId || this.receiver(ask.lineId) !== ask.lineId || this.mustWait(ask.lineId))) return false
         const { db, namespace, clock } = this.kernel, now = clock.now()
         return db.transaction(() => {
             if (ref.from === 'inbox' && isRefusal(this.ports.inbox.dismiss(ref.id))) return false
@@ -361,6 +397,8 @@ export class Asks {
                 .run(newId('ha', now), namespace, ask.question, gone.why, gone.ref, gone.probability, ask.employeeId, ask.lineId, `${gone.key}:${ask.id}`, now)
             this.put({ ...ask, question: `${ask.question}（${gone.why}）` }, { closed_at: now }, 'system:desk')
             if (!tell) db.query("UPDATE ask_marks SET told = 'closed' WHERE namespace = ? AND ask_id = ?").run(namespace, ask.id)
+            // What the employee is to do instead (reportGate.ts), as a note of Matemind: with the closing, or not at all.
+            if (note) this.kernel.outbox.enqueue('desk.say', { lineId: ask.lineId, text: note, system: true } satisfies OutboxPayload<'desk.say'>)
             return true
         })()
     }
@@ -368,7 +406,7 @@ export class Asks {
     /** Why a question went by itself, in words for the user. Null: they closed it, or it is open. */
     private wentBecause(askId: string): { why: string } | null {
         const at = this.markOf(askId)?.closed_at
-        const row = at ? this.kernel.db.query("SELECT how AS why FROM held_asks WHERE namespace = ? AND created_at = ? AND dedupe_key IN (?, ?, ?, ?, ?)").get(this.kernel.namespace, at, ...['moot', 'again', 'dropped', 'done', 'closed'].map((k) => `${k}:${askId}`)) as { why: string } | null : null
+        const row = at ? this.kernel.db.query("SELECT how AS why FROM held_asks WHERE namespace = ? AND created_at = ? AND dedupe_key IN (?, ?, ?, ?, ?, ?)").get(this.kernel.namespace, at, ...['moot', 'again', 'dropped', 'done', 'closed', 'own'].map((k) => `${k}:${askId}`)) as { why: string } | null : null
         return row
     }
 
@@ -402,7 +440,7 @@ export class Asks {
             // Options of a memory card are whole memory texts; nothing in them is a mark.
             const isMemory = payload.source.startsWith('memory:')
             const parsed = payload.options.map((o) => ({ id: o.id, option: isMemory ? { label: o.label, recommended: !!o.recommended, why: null } : parseOption(o.label), recommended: o.recommended }))
-            const options = parsed.map((p) => ({ id: p.id, label: p.option.label, recommended: p.recommended ?? p.option.recommended }))
+            const options = parsed.map((p) => ({ id: p.id, label: p.option.label, recommended: p.recommended ?? p.option.recommended, ...(isMemory ? {} : worded(p.option)) }))
             // An employee often writes its background behind the question. Only the question is the title.
             const { question, rest } = isMemory ? { question: payload.question, rest: '' } : headOf(payload.question)
             const reason = parsed.find((_, i) => options[i]!.recommended)?.option.why ?? null
@@ -412,6 +450,7 @@ export class Asks {
                 // A memory card keeps the user's words until an option is picked; show them, so they are not lost.
                 why: payload.note ? `你写过：${payload.note}` : [rest, rest && reason ? `推荐的理由：${reason}` : reason].filter(Boolean).join('\n') || null,
                 options,
+                ...(isMemory ? {} : told(rest, [payload.question.slice(0, payload.question.length - rest.length), ...payload.options.map((o) => o.label)].join('\n'))),
                 employeeId: row.employee_id,
                 lineId: row.line_id,
                 reportId: null,
@@ -502,7 +541,9 @@ export class Asks {
             reportId: inbox.reportId ?? report.reportId,
             why: inbox.why && report.why && !known ? `${inbox.why}\n推荐的理由：${report.why}` : inbox.why ?? report.why,
             lock: inbox.lock ?? report.lock,
-            options: known ? inbox.options : inbox.options.map((o) => ({ ...o, recommended: report.options.some((r) => r.recommended && core(r.label) === core(o.label)) })),
+            ...(inbox.background || inbox.detail ? {} : { background: report.background, ...(report.detail ? { detail: report.detail } : {}) }),
+            ...(report.pictures ? { pictures: report.pictures } : {}),
+            options: inbox.options.map((o) => { const twin = report.options.find((r) => core(r.label) === core(o.label)); return { ...o, ...(!o.note && twin?.note ? { name: o.label, note: twin.note } : {}), recommended: known ? o.recommended : !!twin?.recommended } }),
         }
     }
 
@@ -520,8 +561,9 @@ export class Asks {
         const fresh = {
             question,
             key: own + (nth > 1 ? `-${nth}` : ''),
-            lock: lockOf(question, q.options.map((o) => o.raw)),
-            options: q.options.map((o, i) => ({ id: ids[i]!, label: o.label, recommended: o.recommended })),
+            // Also what the card says under an option and in front of the question: a price that stands in the report alone, and what a yes allows as well.
+            lock: lockOf(question, [...q.options.map((o) => o.raw), ...termsOf({ why: q.why, notes: q.card.notes, about: q.card.detail ?? q.card.background })]),
+            options: q.options.map((o, i) => ({ id: ids[i]!, label: o.label, recommended: o.recommended, ...worded(o, q.card.notes[i]) })),
         }
         this.texts.set(q, fresh)
         return fresh
@@ -541,6 +583,9 @@ export class Asks {
             question,
             why: q.why,
             options,
+            background: q.card.background,
+            ...(q.card.detail ? { detail: q.card.detail } : {}),
+            ...(q.card.pictures.length ? { pictures: q.card.pictures } : {}),
             employeeId: report.employeeId,
             lineId: report.lineId,
             reportId: report.id,
@@ -571,7 +616,9 @@ export class Asks {
         const own = db.query(`WITH RECURSIVE tree(id) AS (SELECT id FROM work_lines WHERE namespace = ? AND id = ? UNION SELECT l.id FROM work_lines l JOIN tree t ON l.parent_id = t.id)
             SELECT d.report_id AS id, MIN(d.created_at) AS at FROM deliveries d WHERE d.line_id IN (SELECT id FROM tree) AND d.report_id IS NOT NULL
               AND (SELECT kind FROM work_lines WHERE id = ?) NOT IN ('main','key') GROUP BY d.report_id ORDER BY at`).all(namespace, lineId, lineId) as { id: string }[]
-        const ids = [...new Set([...own.map((r) => r.id), ...more])].slice(0, 200)
+        const ids = [...new Set([...own.map((r) => r.id), ...more])].slice(0, 200), now = this.kernel.clock.now()
+        /** One the user put off is there and is not asked: it says until when. */
+        const later = (a: ItemAsk): ItemAsk => { const until = a.answer === null ? this.markOf(a.id)?.snoozed_until ?? 0 : 0; if (until <= now) return a; changesOf(db).until(until); return { ...a, snoozedUntil: until } }
         return ids.flatMap((id) => {
             const report = this.reports.list(id)[0]
             if (!report) return []
@@ -589,7 +636,7 @@ export class Asks {
                 if (to) return { ...ask, old, answer: MERGED }
                 return { ...ask, old, answer: said }
             })
-            return gone ? all.filter((a) => a.answer !== null) : all
+            return (gone ? all.filter((a) => a.answer !== null) : all).map(later)
         })
     }
 
@@ -663,8 +710,22 @@ const answered = row.status === 'done' || row.status === 'dismissed'
 
     /* -------------------------------------------------------------- answer */
 
-    answer(id: string, body: { optionId?: string; note?: string; requestId: string }): Promise<{ ok: true; stillOpen?: true } | Refusal> {
-        return command<{ ok: true; stillOpen?: true }>(this.kernel, body.requestId, { op: 'answer', id, optionId: body.optionId ?? null, note: body.note ?? null }, () => this.record(id, body.optionId, body.note), () => this.flush())
+    answer(id: string, body: { optionId?: string; note?: string; decided?: true; requestId: string }): Promise<Answered | Refusal> {
+        const { optionId, note, decided } = body
+        return command<Answered>(this.kernel, body.requestId, { op: 'answer', id, optionId: optionId ?? null, note: note ?? null, ...(decided ? { decided } : {}) }, () => (!optionId && !decided && note?.trim() ? this.askBack(id, note.trim()) : null) ?? this.record(id, optionId, note), () => this.flush())
+    }
+
+    /**
+     * 「这是做什么用的」 in the box of a question is no answer: it goes to the one who asked, as words of the user, and the question stays. A card
+     * of the memory keeps its note as before. Null: these words decide, or there is nothing to ask about. Nobody there to answer it: the user hears so, and their words stay in the box.
+     */
+    private askBack(askId: string, words: string): Answered | Refusal | null {
+        const { id } = this.canonical(askId), found = this.find(id)
+        if (!found || found.answered || found.unreadable || found.memoryCard || !asksBack(words, found.ask.options.map((o) => o.label))) return null
+        const { ask } = found
+        if (!this.receiver(ask.lineId)) return refusal('conflict', '这是一个问题，但问你的人已经不在了，没人能答。', '直接选一项，或写明怎么定。')
+        this.kernel.outbox.enqueue('desk.say', { lineId: ask.lineId, text: `《${ask.title}》「${ask.question}」\n${words}\n（我先问一句，这题还没定。答了我再选。）`, asked: true } satisfies OutboxPayload<'desk.say'>)
+        return { ok: true, stillOpen: true, asked: true }
     }
 
     /** Writes the answer down. Runs inside the transaction of the command; flush() sends it afterwards. */
@@ -729,7 +790,8 @@ const answered = row.status === 'done' || row.status === 'dismissed'
         const to = row ? this.receiver(row.line_id) : null
         if (!row || !to || this.mustWait(to)) return
         const said = row.choice ? ` → ${row.choice}。${row.note ? `补充：${row.note}` : ''}` : ` → ${row.note}`
-        const sent = await this.ports.lines.postAsUser(to, `《${this.reportTitle(row.report_id)}》我定了：${row.question}${said}`, `ask:${row.id}`)
+        const over = to !== row.line_id && this.kernel.db.query("SELECT l.id, s.title FROM work_lines l LEFT JOIN line_specs s ON s.line_id = l.id WHERE l.id = ? AND l.status IN ('closed','failed')").get(row.line_id) as { id: string; title: string | null } | null
+        const sent = await this.ports.lines.postAsUser(to, `《${this.reportTitle(row.report_id)}》我定了：${row.question}${said}${over ? askedByClosed(over.id, over.title) : ''}`, `ask:${row.id}`)
         if (isRefusal(sent)) return
         this.kernel.db.query('UPDATE report_ask_answers SET queue_id = ?, sent_to_line_id = ? WHERE id = ?').run(sent.queueId, to, row.id)
     }
@@ -774,9 +836,9 @@ const answered = row.status === 'done' || row.status === 'dismissed'
         const { db, namespace, clock } = this.kernel
         const says = db.query("SELECT id, payload FROM outbox WHERE namespace = ? AND topic = 'desk.say' AND status = 'pending' ORDER BY created_at, rowid LIMIT 50").all(namespace) as { id: string; payload: string }[]
         for (const row of says) {
-            const { lineId, text } = JSON.parse(row.payload) as OutboxPayload<'desk.say'>
+            const { lineId, text, asked, system } = JSON.parse(row.payload) as OutboxPayload<'desk.say'>
             const to = this.receiver(lineId)
-            if (!to || this.mustWait(to) || isRefusal(await this.ports.lines.postAsUser(to, text, row.id))) continue
+            if (!to || this.mustWait(to) || isRefusal(await (system ? this.ports.lines.tell(to, text, row.id) : this.ports.lines.postAsUser(to, text, asked ? `asked:${row.id}` : row.id)))) continue
             db.query("UPDATE outbox SET status = 'done', attempts = attempts + 1, done_at = ? WHERE id = ?").run(clock.now(), row.id)
         }
         const rows = db.query('SELECT id FROM report_ask_answers WHERE queue_id IS NULL AND withdrawn_at IS NULL AND namespace = ? ORDER BY answered_at, rowid LIMIT 50').all(namespace) as { id: string }[]

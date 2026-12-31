@@ -77,6 +77,11 @@ export const ItemSummarySchema = z.object({
     /** Where it stands, in one sentence (at most 80 characters, no links). */
     conclusion: z.string().nullable().optional(),
     legacyRef: z.string().nullable().optional(), // set when the item came from v1 (line_specs.legacy_ref)
+    /**
+     * An employee sent it out by itself, and the user never touched it (hub lines/helpers.ts): 事项 has no row for it, the page of the employee has.
+     * of: the row its work counts in. null = there is none, so when it is stuck or gave the user something 收件箱 shows it itself.
+     */
+    helper: z.object({ of: z.string().nullable() }).optional(),
     /** It is one run of this schedule. at: when it started. Its runs stand as one row on the pages. */
     schedule: z.object({ id: z.string(), name: z.string(), reports: z.boolean(), quiet: z.boolean(), at: z.number().int() }).optional(),
 })
@@ -160,6 +165,9 @@ export const ConversationMessageSchema = z.object({
     fromEmployeeId: z.string().nullable().optional(), // role line: whose line `from` is
     /** a round another employee started, and what this one said in it. */
     colleague: z.boolean().optional(),
+    /** a round the user did not start. rounds: the rounds of this line with the user's words that it goes back to (a helper
+     *  sent out there handed in); none = a schedule, a notice, a colleague. toUser: it asked the user something or handed something in to them. */
+    about: z.object({ rounds: z.array(z.string()), toUser: z.boolean() }).optional(),
 })
 
 /** one thing an employee did in a round. tool: the name of the tool, 'think', or 'say' (words before the answer).
@@ -277,7 +285,7 @@ export const V2_ROUTES = {
         method: 'GET',
         path: '/inbox',
         query: PageQuery.extend({ status: z.enum(['open', 'all']).default('open'), kind: z.enum(['decision', 'delivery', 'violation', 'fault', 'digest']).optional(),
-            // kind: the limit counts for each kind alone, and for the leftovers of the check-up (issue:…) alone, so that many of one never push out another. No cursor then.
+            // kind: the limit counts for each kind alone, and for the leftovers of the check-up (issue:…) and the 操作记录 (record:…) alone, so that many of one never push out another. No cursor then.
             // RECORD_RULES are left out then, unless `rule` names one.
             per: z.literal('kind').optional(),
             /** Alerts of this rule only. */
@@ -285,7 +293,8 @@ export const V2_ROUTES = {
             /** Of this line and the lines under it. */
             under: z.string().min(1).max(128).optional() }),
         // itemOf, with per=kind: the item that a card of a line under it belongs to, by the id of that line.
-        response: Page(InboxItemSchema).extend({ itemOf: z.record(z.string(), z.string()).optional() }),
+        // unsaid, with rule=DANGER_RULE: how many times of a push or a release have no 操作记录 that fits, by the id of the card.
+        response: Page(InboxItemSchema).extend({ itemOf: z.record(z.string(), z.string()).optional(), unsaid: z.record(z.string(), z.number().int()).optional() }),
     },
     inboxAct: {
         method: 'POST',

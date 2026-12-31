@@ -96,7 +96,7 @@ See [Voice Assistant](./voice-assistant.md).
 
 ### Is there an English interface?
 
-Yes. Matemind starts in the language of your browser, and you can change it in Me → Settings → Language. Two parts are not ready in English yet: a request is not split up (all of it goes to the supervisor, who hands it out), and phone notifications are in Chinese. The instructions that Matemind gives to agents are in Chinese too.
+Yes. Matemind starts in the language of your browser, and you can change it in Me → Settings → Language. Two parts are not ready in English yet: Matemind finds an employee only when you write the name (all else goes to the supervisor, who hands it out), and phone notifications are in Chinese. The instructions that Matemind gives to agents are in Chinese too.
 
 ## Security
 

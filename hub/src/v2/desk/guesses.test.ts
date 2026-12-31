@@ -36,6 +36,16 @@ describe('the note that goes with the words', () => {
         // The answer the desk sends is no message of the user, and nothing is open any more.
         expect(t.got()).toContain('我定了'); expect(t.got()).not.toContain('ask_answered')
     })
+    test('words from a session that was let go were said before: they answer no card, however clear', async () => {
+        const t = await desk()
+        t.report('R1', '封面用哪张？', '雪夜', '海边')
+        t.clock.advance(1000); await t.s.post(user, { requestId: 'released:m1', to: [t.x.lineId], kind: 'message', text: '用海边', workLineId: t.x.lineId }); await t.s.drain()
+        expect(t.got()).toBe('用海边')
+        expect((await t.mark('封面用哪张？', 2, '用海边')).status).not.toBe(200)
+        expect(await t.of('封面用哪张？')).toBeDefined()
+        await t.end(); await t.say('用海边'); await t.mark('封面用哪张？', 2, '用海边')
+        expect(await t.of('封面用哪张？')).toBeUndefined()
+    })
     test('at most four, each cut; not in the own dialogue of an employee', async () => {
         const t = await desk()
         for (let i = 1; i <= 6; i++) t.report(`R${i}`, `第 ${i} 题${'很长'.repeat(60)}？`, '甲'.repeat(80), '乙')
@@ -44,6 +54,43 @@ describe('the note that goes with the words', () => {
         expect(lines).toHaveLength(4); expect(Math.max(...lines.map((l) => l.length))).toBeLessThan(110)
         await t.rt.sessionOnline(t.main); await t.say('上线吧', t.mainId)
         expect(t.got(t.main)).toBe('上线吧')
+    })
+})
+
+describe('what their words did not settle is asked while they are there', () => {
+    test('the note tells the employee to end its reply with one of the open questions, and which of them only a press can settle', async () => {
+        const t = await desk()
+        t.report('R1', '封面用哪张？', '雪夜', '海边'); t.report('R2', '合同怎么签？', '按原样', '改一条')
+        await t.say('先整理下')
+        const note = t.got()
+        expect(note).toContain('在这次回复的最后单独写一行：「还等你定：题目。回「选项」就行」。只带一道')
+        expect(note).toMatch(/封面用哪张？ 1=雪夜；2=海边$/m); expect(note).toMatch(/合同怎么签？ .*（在卡上点）$/m)
+        await t.end(); await t.say('用海边'); await t.mark('封面用哪张？', 2, '用海边')
+        expect((await t.asks()).map((a) => a.question)).toEqual(['合同怎么签？'])
+    })
+    test('saying the words of that line back settles it', async () => {
+        const t = await desk()
+        t.report('R1', '要不要上线？', '上线，整站一起上', '先不上线，还要改')
+        await t.say('可以的')
+        const r = await t.mark('要不要上线？', 1, '可以的'), back = /回「(.+?)」就行/.exec(r.body.next)![1]!
+        expect([r.body.message.includes('要他点名做什么'), back]).toEqual([true, '上线，整站一起上'])
+        await t.end(); await t.say(back)
+        expect((await t.mark('要不要上线？', 1, back)).body.message).toStartWith('已经定了')
+    })
+    test('more open than fit: the ones their words are about go along', async () => {
+        const t = await desk()
+        t.report('R0', '首屏配乐用哪首？', '钢琴', '吉他')
+        for (let i = 1; i <= 6; i++) t.report(`R${i}`, `第 ${i} 章放哪里？`, '前面', '后面')
+        await t.say('首屏配乐用钢琴')
+        expect(t.got()).toContain('首屏配乐用哪首？'); expect(t.got().split('\n').filter((l) => /^- [0-9a-f]{6} /.test(l))).toHaveLength(4)
+        expect((await t.mark('首屏配乐用哪首？', 1, '首屏配乐用钢琴')).body.message).toStartWith('已经定了')
+    })
+    test('「按推荐做」 for several at once: the ones without a step go, one that costs or goes out stays with the user', async () => {
+        const t = await desk()
+        t.report('R1', '封面用哪张？', '雪夜（推荐）', '海边'); t.report('R2', '订单 7：退 50 元并回复客人？', '退，并发回复（推荐）', '不退'); t.report('R3', '标题要不要短一点？', '短一点（推荐）', '不改')
+        await t.say('都按你的推荐做')
+        for (const q of ['封面用哪张？', '订单 7：退 50 元并回复客人？', '标题要不要短一点？']) await t.mark(q, 1, '都按你的推荐做')
+        expect((await t.asks()).map((a) => a.question)).toEqual(['订单 7：退 50 元并回复客人？'])
     })
 })
 
@@ -62,7 +109,10 @@ describe('the card', () => {
         t.report('R1', '用哪个？', '甲', '乙')
         await t.say('乙好像好一点')
         const n = t.queued(t.x.lineId).length
-        expect(await t.mark('用哪个？', 2, '乙好像好一点')).toMatchObject({ status: 200, body: { ok: true, option: '乙' } })
+        // Its employee hears that it is not settled, why, and the line to end its reply with.
+        const r = await t.mark('用哪个？', 2, '乙好像好一点')
+        expect([r.status, r.body.message]).toEqual([409, '记下了，不用再标。「用哪个？」还没定，卡上替他预选了「乙」：他在问、带了条件，或者说得不肯定。'])
+        expect(r.body.next).toBe('不要当成他同意了。在这次回复的最后单独写一行：「还等你定：用哪个？ 回「乙」就行，或者在卡上点」。')
         // The page that is open picks it too.
         expect(t.db.query("SELECT data FROM line_events WHERE type = 'ask_marked'").all()).toEqual([{ data: JSON.stringify({ askId: (await t.of('用哪个？'))!.id }) }])
         const a = (await t.of('用哪个？'))!
@@ -82,7 +132,8 @@ describe('the card', () => {
             const id = (await t.of('封面用哪张？'))!.id
             await t.say('就用海边那张吧，标题也短一点')
             const n = t.queued(t.x.lineId).length, r = await t.mark('封面用哪张？', 2, '海边那张')
-            // Not the plain answer: the CLI would say that the question stays open.
+            // Not the plain answer: the CLI would say that the question stays open. The user reads in the reply what was settled.
+            expect(r.body.next).toStartWith('在这次回复里写一句：「按你这句定了：海边，可撤回」。')
             expect([r.status, r.body.message]).toEqual([409, '已经定了，不用再标：「封面用哪张？」按用户的话「就用海边那张吧，标题也短一点」选了「海边」，和他点了卡一样。'])
             expect(await t.asks()).toEqual([])
             await t.s.drain(); await t.app.tick(t.clock.now()); await t.s.drain()
@@ -103,6 +154,22 @@ describe('the card', () => {
             await t.say('还是海边那张'); await t.mark('封面用哪张？', 2, '海边那张')
             expect(await t.of('封面用哪张？')).toMatchObject({ guess: { quote: '还是海边那张' } })
         }
+    })
+    test('spoken in one breath, and picked on the page of a report: answered, with all of the words; not a card about a step', async () => {
+        const t = await desk()
+        t.report('R1', '招牌用哪款？', 'A1 白底', 'A4 蓝底')
+        const text = 'A4吧，但是边框太粗，角上的图标去掉'
+        await t.say(text)
+        expect((await t.mark('招牌用哪款？', 2, 'A4吧')).body.message).toContain(`按用户的话「${text}」选了「A4 蓝底」`)
+        await t.end()
+        t.report('R2', '菜单也一起换吗？', '一起改', '先只改首页'); t.report('R3', '旧图一起删掉吗？', '一起删掉', '先留着')
+        await t.say('《报告》批注\n\n一、批注（1 条）\n1. 【首页】这个图要换！\n\n二、待决问题\n1. 菜单也一起换吗？：一起改\n2. 旧图一起删掉吗？：一起删掉')
+        // The employee may copy the option only, or name another one than the user picked.
+        expect((await t.mark('菜单也一起换吗？', 2, '一起改')).body.message).toStartWith('记下了')
+        expect(await t.of('菜单也一起换吗？')).toBeDefined()
+        expect((await t.mark('菜单也一起换吗？', 1, '一起改')).body.message).toStartWith('已经定了')
+        expect((await t.mark('旧图一起删掉吗？', 1, '旧图一起删掉吗？：一起删掉')).body.message).toStartWith('记下了')
+        expect((await t.asks()).map((a) => a.question)).toEqual(['旧图一起删掉吗？'])
     })
     test('asked by a helper of the item: it gets the answer like any other', async () => {
         const t = await desk()

@@ -6,16 +6,18 @@
 import type { V2Kernel } from '../kernel/ports'
 import { changesOf } from '../kernel/changes'
 import { PROGRESS_EVENTS } from '../monitor/stuck'
+import { Helpers } from './helpers'
 import { XIAOHA_NOTE, type ConclusionSource } from './conclusion'
 import type { RunOf } from './runReports'
 import { QUICK_HOLD } from './scheduler'
 import type { DeliveryRow, HoldRow, LineRow } from './store'
+import { putAwayAfterMs, readTalks, type Talk } from './talks'
 import type { Wait } from './waits'
 
 export interface ItemSpec { line_id: string; employee_id: string | null; title: string | null; brief: string | null; legacy_ref: string | null }
 export interface Mark { archived: number | null; until: number | null; seen: number | null }
 export interface LastRound { id: string; line: string; sid: string; since: number; until: number }
-export interface Waiting { line: string; control: string; work: string; kind: string; at: number }
+export interface Waiting { id: string; line: string; control: string; work: string; kind: string; at: number }
 
 const over = (l: LineRow) => l.status === 'closed' || l.status === 'failed'
 const put = <T>(map: Map<string, T[]>, key: string, value: T) => { const had = map.get(key); if (had) had.push(value); else map.set(key, [value]) }
@@ -36,7 +38,7 @@ export class LineFacts {
     readonly asleep = new Set<string>()
     /** The last round that ended with an answer. */
     readonly answered = new Map<string, LastRound>()
-    readonly rounds = new Map<string, { line: string; at: number }>()
+    readonly rounds = new Map<string, { id: string; line: string; at: number }>()
     readonly progress = new Map<string, number>()
     readonly settled = new Map<string, number>()
     /** The schedule an item is a run of (runReports.runOf). */
@@ -53,22 +55,40 @@ export class LineFacts {
     /** Rounds that began with words of the user. */
     readonly spoken = new Set<string>()
     readonly words = new Map<string, ConclusionSource>()
+    /** The dialogues of employees the user wrote in. Of these only the rounds about the user's words are read, and of what is under them only the helpers sent out for these words. */
+    readonly talks = new Map<string, Talk>()
+    /** What employees sent out by themselves: it has no row, and counts in the one it was sent out for. */
+    readonly helpers: Helpers
     private boss: string | null | undefined
 
-    constructor(private readonly kernel: V2Kernel, private readonly now: number, private readonly supervisor: () => string | null) {}
+    constructor(private readonly kernel: V2Kernel, private readonly now: number, private readonly supervisor: () => string | null) { this.helpers = new Helpers(kernel.db, kernel.namespace) }
 
     has(id: string): boolean { return this.items.has(id) }
 
-    /** Reads all there is to know about these items and the lines under them. */
-    load(items: readonly LineRow[]): void {
+    /** Reads all there is to know about these items and the lines under them. whole: also all under a dialogue, for its own page. */
+    load(items: readonly LineRow[], whole = false): void {
         const fresh = items.filter((l) => !this.items.has(l.id))
         if (!fresh.length) return
         const { namespace } = this.kernel, ids = JSON.stringify(fresh.map((l) => l.id))
         for (const l of fresh) this.items.add(l.id)
+        const mains = fresh.filter((l) => l.kind === 'main').map((l) => l.id)
+        // What is older than the time after which a dialogue is put away does not change where it stands.
+        const quiet = mains.length ? putAwayAfterMs(this.kernel.db) ?? Infinity : 0
+        if (mains.length) for (const [id, t] of readTalks(this.kernel.db, JSON.stringify(mains))) {
+            const since = Math.max(t.at, this.now - quiet)
+            for (const read of [() => this.helpers.goesOn(id, since), () => this.helpers.cameBack(id, since, t.rounds)]) {
+                const on = read()
+                for (const r of on.rounds) t.rounds.add(r)
+                for (const q of on.words) t.words.add(q)
+            }
+            this.talks.set(id, t)
+        }
+        this.helpers.load(fresh.map((l) => l.id))
+        const seeds = JSON.stringify(fresh.flatMap((l) => [l.id, ...(over(l) ? [] : this.helpers.under(l.id))]))
 
-        // The lines under them, in the order of children(), then the ones above.
-        const under = this.all<LineRow>(`WITH RECURSIVE tree(id) AS (SELECT value FROM json_each(?) UNION SELECT l.id FROM work_lines l JOIN tree t ON l.parent_id = t.id)
-            SELECT l.* FROM tree t JOIN work_lines l ON l.id = t.id ORDER BY l.created_at, l.status, l.rowid`, ids)
+        // The lines under them, in the order of LineStore.children, then the ones above.
+        const under = this.all<LineRow>(`WITH RECURSIVE tree(id) AS (SELECT value FROM json_each(?1) UNION SELECT l.id FROM work_lines l JOIN tree t ON l.parent_id = t.id WHERE t.id NOT IN (SELECT value FROM json_each(?2)))
+            SELECT l.* FROM tree t JOIN work_lines l ON l.id = t.id ORDER BY l.created_at, l.status, l.rowid`, seeds, JSON.stringify(whole ? [] : mains.filter((id) => this.talks.has(id))))
         const isNew = new Set(under.filter((l) => !this.kids.has(l.id)).map((l) => l.id))
         for (const id of isNew) this.kids.set(id, [])
         for (const l of under) { this.lines.set(l.id, l); if (l.parent_id && isNew.has(l.parent_id)) this.kids.get(l.parent_id)?.push(l) }
@@ -81,7 +101,10 @@ export class LineFacts {
         for (const r of this.all<{ id: string; t: number }>('SELECT work_line_id AS id, MAX(updated_at) AS t FROM line_queue WHERE work_line_id IN (SELECT value FROM json_each(?)) GROUP BY work_line_id', ids)) this.touched.set(r.id, r.t)
         for (const r of this.all<{ id: string }>(`SELECT DISTINCT w.id FROM json_each(?) i JOIN work_lines w ON w.id = i.value JOIN line_sleeps z ON z.line_id = w.id AND z.mode = 'on' AND z.woke_at IS NULL WHERE w.current_session_id IS NULL AND w.status IN ('running','blocked','delivered')`, ids)) this.asleep.add(r.id)
         for (const r of this.all<LastRound>(`SELECT r.id, r.destination_line_id AS line, r.session_id AS sid, r.created_at AS since, r.finished_at AS until FROM json_each(?) i JOIN line_rounds r
-            ON r.rowid = (SELECT x.rowid FROM line_rounds x WHERE x.destination_line_id = i.value AND x.status = 'completed' ORDER BY x.finished_at DESC, x.rowid DESC LIMIT 1)`, ids)) this.answered.set(r.line, r)
+            ON r.rowid = (SELECT x.rowid FROM line_rounds x WHERE x.destination_line_id = i.value AND x.status = 'completed' ORDER BY x.finished_at DESC, x.rowid DESC LIMIT 1)`, ids)) if (!this.talks.has(r.line)) this.answered.set(r.line, r)
+        const spoken = JSON.stringify([...this.talks.values()].flatMap((t) => [...t.rounds]))
+        for (const r of this.all<LastRound>(`SELECT id, destination_line_id AS line, session_id AS sid, created_at AS since, finished_at AS until FROM line_rounds
+            WHERE id IN (SELECT value FROM json_each(?)) AND status = 'completed' ORDER BY finished_at, rowid`, spoken)) this.answered.set(r.line, r)
         const runs = JSON.stringify(fresh.filter((l) => l.upstream === 'schedule').map((l) => l.id))
         for (const r of this.all<{ line: string; id: string; name: string; reports: number; quiet: number; at: number }>(`SELECT r.line_id AS line, s.id, s.name, s.reports, s.reports = 0 AND s.reports_by IS 'user' AS quiet, r.created_at AS at
             FROM json_each(?) i JOIN schedule_runs r ON r.line_id = i.value JOIN schedules s ON s.id = r.schedule_id ORDER BY r.created_at DESC, r.rowid`, runs)) if (!this.runs.has(r.line)) this.runs.set(r.line, { scheduleId: r.id, name: r.name, reports: r.reports === 1, quiet: r.quiet === 1, at: r.at })
@@ -90,18 +113,18 @@ export class LineFacts {
         // The rest is for the ones that are not over.
         const open = fresh.filter((l) => !over(l))
         if (!open.length) return
-        const openIds = JSON.stringify(open.map((l) => l.id)), trees = open.flatMap((l) => this.tree(l)), treeIds = JSON.stringify(trees.map((l) => l.id))
+        const openIds = JSON.stringify(open.map((l) => l.id)), trees = open.flatMap((l) => this.own(l)), treeIds = JSON.stringify(trees.map((l) => l.id))
         for (const m of this.all<Mark & { id: string }>('SELECT line_id AS id, archived_at AS archived, snoozed_until AS until, seen_at AS seen FROM item_marks WHERE namespace = ? AND line_id IN (SELECT value FROM json_each(?))', namespace, openIds)) this.marks.set(m.id, m)
         for (const d of this.all<{ id: string; any: number; user: number | null }>('SELECT line_id AS id, MAX(created_at) AS "any", MAX(CASE WHEN to_line_id IS NULL THEN created_at END) AS user FROM deliveries WHERE line_id IN (SELECT value FROM json_each(?)) GROUP BY line_id', treeIds)) this.given.set(d.id, d)
         const live = trees.filter((l) => !over(l)), liveIds = JSON.stringify(live.map((l) => l.id)), asks = JSON.stringify(live.filter((l) => l.kind === 'ask').map((l) => l.id))
         const sent = JSON.stringify(live.filter((l) => l.kind === 'ask' || l.kind === 'tell').map((l) => l.id))
         for (const c of this.all<{ id: string }>(`SELECT DISTINCT line_id AS id FROM inbox_items WHERE kind = 'delivery' AND status IN ('open','seen') AND line_id IN (SELECT value FROM json_each(?))`, treeIds)) this.cards.add(c.id)
-        for (const { id, ...w } of this.all<Wait & { id: string }>(`SELECT w.line_id AS id, w.who, w.what, w.since, w.until FROM line_waits w WHERE w.line_id IN (SELECT value FROM json_each(?))
-            AND w.round_id = (SELECT r.id FROM line_rounds r WHERE r.destination_line_id = w.line_id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1)`, liveIds)) this.waits.set(id, w)
-        for (const r of this.all<{ line: string; at: number }>(`SELECT destination_line_id AS line, created_at AS at FROM line_rounds WHERE status IN ('claimed','sent','running') AND destination_line_id IN (SELECT value FROM json_each(?))`, liveIds)) this.rounds.set(r.line, r)
+        for (const { id, round, ...w } of this.all<Wait & { id: string; round: string }>(`SELECT w.line_id AS id, w.round_id AS round, w.who, w.what, w.since, w.until FROM line_waits w WHERE w.line_id IN (SELECT value FROM json_each(?))
+            AND w.round_id = (SELECT r.id FROM line_rounds r WHERE r.destination_line_id = w.line_id ORDER BY r.created_at DESC, r.rowid DESC LIMIT 1)`, liveIds)) if (this.isOwn(id, round)) this.waits.set(id, w)
+        for (const r of this.all<{ id: string; line: string; at: number }>(`SELECT id, destination_line_id AS line, created_at AS at FROM line_rounds WHERE status IN ('claimed','sent','running') AND destination_line_id IN (SELECT value FROM json_each(?))`, liveIds)) this.rounds.set(r.line, r)
         for (const p of this.all<{ id: string; t: number }>('SELECT line_id AS id, MAX(at) AS t FROM line_events WHERE line_id IN (SELECT value FROM json_each(?)) AND type IN (SELECT value FROM json_each(?)) GROUP BY line_id', JSON.stringify([...this.rounds.keys()]), JSON.stringify(PROGRESS_EVENTS))) this.progress.set(p.id, p.t)
         for (const r of this.all<{ id: string }>(`SELECT DISTINCT work_line_id AS id FROM line_queue WHERE kind IN ('ask','tell') AND status IN ('enqueued','running') AND work_line_id IN (SELECT value FROM json_each(?))`, sent)) this.away.add(r.id)
-        const waiting = this.all<Waiting>(`SELECT destination_line_id AS line, control_line_id AS control, work_line_id AS work, kind, created_at AS at FROM line_queue
+        const waiting = this.all<Waiting>(`SELECT id, destination_line_id AS line, control_line_id AS control, work_line_id AS work, kind, created_at AS at FROM line_queue
             WHERE status = 'pending' AND (destination_line_id IN (SELECT value FROM json_each(?1)) OR (kind = 'ask' AND work_line_id IN (SELECT value FROM json_each(?2))))`, liveIds, asks)
         for (const q of waiting) { put(this.waitingFor, q.line, q); if (q.kind === 'ask') put(this.waitingOf, q.work, q) }
         this.reach(waiting.flatMap((q) => [q.line, q.control]))
@@ -114,6 +137,7 @@ export class LineFacts {
     /** What an item said last: a decision, a hand-in, an answer. */
     private loadWords(items: readonly LineRow[], ids: string): void {
         for (const l of items) this.words.set(l.id, { decided: [], answers: [], given: null, round: this.answered.get(l.id) ?? null })
+        items = items.filter((l) => !this.talks.has(l.id)); ids = JSON.stringify(items.map((l) => l.id)) // of a dialogue only the answer: the rest is about other things
         for (const r of this.all<{ id: string; payload: string; at: number }>(`SELECT line_id AS id, payload, updated_at AS at FROM inbox_items WHERE kind = 'decision' AND status = 'done' AND line_id IN (SELECT value FROM json_each(?)) ORDER BY updated_at DESC, rowid`, ids)) this.words.get(r.id)!.decided.push(r)
         for (const r of this.all<{ id: string; question: string; choice: string | null; note: string | null; at: number }>('SELECT line_id AS id, question, choice, note, answered_at AS at FROM report_ask_answers WHERE withdrawn_at IS NULL AND line_id IN (SELECT value FROM json_each(?)) ORDER BY answered_at DESC, rowid', ids)) this.words.get(r.id)!.answers.push(r)
         for (const r of this.all<{ id: string; text: string; at: number }>('SELECT d.line_id AS id, d.text, d.created_at AS at FROM json_each(?1) i JOIN deliveries d ON d.rowid = (SELECT x.rowid FROM deliveries x WHERE x.line_id = i.value AND substr(x.text, 1, ?2) <> ?3 ORDER BY x.created_at DESC, x.rowid DESC LIMIT 1)', ids, XIAOHA_NOTE.length, XIAOHA_NOTE)) this.words.get(r.id)!.given = r
@@ -140,6 +164,15 @@ export class LineFacts {
         for (let i = 0; i < out.length; i++) out.push(...this.children(out[i]!.id))
         return out
     }
+
+    /** What counts for where it stands: it and all under it, of a dialogue only itself; and the helpers employees sent out for it. */
+    own(l: LineRow): LineRow[] {
+        const self = this.talks.has(l.id) ? [this.lines.get(l.id) ?? l] : this.tree(l)
+        return [...self, ...(over(l) ? [] : this.helpers.under(l.id)).flatMap((id) => { const h = this.lines.get(id); return h && id !== l.id ? this.tree(h) : [] })]
+    }
+
+    /** Is this round of the line the user's business? In a dialogue only one with their words, or about them. */
+    isOwn(line: string, round: string): boolean { return this.talks.get(line)?.rounds.has(round) ?? true }
 
     children(id: string): LineRow[] { return this.kids.get(id) ?? [] }
 

@@ -74,7 +74,7 @@ export const CORE_RULE_KEYS = [
 /** Extra rules seeded on top of CORE_RULE_KEYS (AD-20). */
 export const EXTRA_RULE_KEYS = ['guard.danger_command', 'patrol.queue_wait', 'patrol.delivery_lost', 'watch.run_watchdog', 'patrol.silent_remind'] as const
 
-/** Rules from plan §12 rows 4, 7, 13, 14, 17, 18, added as registry rows only (open-closed drill O1). Seeds total 21. */
+/** Rules added as registry rows only. Seeds total 20. */
 export const PLAN_RULE_KEYS = [
     'guard.auth_sweep',
     'watch.run_idle',
@@ -82,6 +82,5 @@ export const PLAN_RULE_KEYS = [
     'patrol.deliver_timeout',
     'patrol.archive_idle_clone',
     'patrol.archive_stale_run',
-    'patrol.issue_escalate',
     'patrol.issue_expire',
 ] as const

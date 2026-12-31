@@ -365,6 +365,8 @@ export const InjectRoundSchema = z.object({
     attemptId: z.string(),
     bindingVersion: z.number().int().nonnegative(),
     items: z.array(RoundItemSchema).min(1),
+    /** 'line' = what the session says at the end of this round goes to another line, not to the user (hub/src/v2/lines/readBy.ts). Absent: the user, or not known. */
+    readBy: z.literal('line').optional().catch(undefined),
 })
 export type InjectRound = z.infer<typeof InjectRoundSchema>
 

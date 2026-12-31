@@ -2,6 +2,7 @@
  * MCP tool `log`: one run-log line, or open / close an issue.
  * - goal, done, decision, todo, note: appended to the run log file of the day,
  *   <db dir>/run-logs/<YYYY-MM-DD>/<employee or line>.md, one markdown bullet per line.
+ *   done with ref 「依据：…」 is a 操作记录 as well (written.ts).
  * - issue_open: one open issue per (employee, text); a repeat raises its count. At most 120 characters.
  * - issue_close: text = the first 8+ characters of the issue id; closes it.
  */
@@ -10,6 +11,7 @@ import { dirname, join } from 'node:path'
 import type { Actor, Refusal } from '@matemind/protocol/v2'
 import type { V2Kernel } from '../kernel/ports'
 import { newId } from '../kernel/ids'
+import { putRecord, writtenOf } from './written'
 import { dayOf, EVENT_DAY_TZ } from '../events/day'
 
 export const ISSUE_MAX_CHARS = 120
@@ -31,6 +33,10 @@ export function writeLog(kernel: V2Kernel, caller: Actor, input: LogIn, baseDir 
         : null
     const now = kernel.clock.now()
     const flat = input.text.replace(/\s+/g, ' ').trim()
+
+    const record = writtenOf(input)
+    if (record && 'ok' in record) return record
+    if (record) putRecord(kernel, record, { lineId, employeeId, requestId: input.request_id })
 
     if (input.kind === 'issue_open') {
         if (flat.length > ISSUE_MAX_CHARS) {

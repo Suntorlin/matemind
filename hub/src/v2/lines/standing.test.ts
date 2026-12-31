@@ -198,9 +198,12 @@ describe('read from the lines', () => {
 
     test('words that cannot be delivered are no work: 挂起, 暂停', async () => {
         const t = await desk(), x = await t.item('改首页')
+        const other = await t.employee('B', '店面设计师'), B = t.s.actorForSession(other.session.id)!
         await t.deliver(x.actor); await t.turn(x.sessionId)
         for (const [reason, out] of [['snooze', 'snoozed'], ['user', 'held']] as const) {
-            await t.hold(x.lineId, reason); await t.say(x.lineId, '再看看')
+            await t.hold(x.lineId, reason)
+            // The user themselves would end 挂起 by speaking (snoozeSpoke.test.ts); a colleague does not.
+            if (reason === 'snooze') await t.rt.usages.tell(B, { requestId: t.rid(), to: `line/${x.lineId}`, text: '再看看' }); else await t.say(x.lineId, '再看看')
             expect(t.rt.standings().of(t.s.line(x.lineId)!)).toEqual({ place: 'none', out, busy: false })
             await t.s.update(user, { requestId: t.rid(), lineId: x.lineId, action: 'resume' }); await t.s.drain()
             await t.turn(x.sessionId)

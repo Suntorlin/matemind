@@ -1,3 +1,4 @@
+import { asksBack } from '@matemind/protocol/v2'
 import type { Ask } from './desk'
 import type { Item, ItemDetail, Report } from './model'
 import { createMockSource } from './mock'
@@ -17,7 +18,8 @@ export function createCardSource(options: { latency?: number; /** Two more quest
     ]
     const ask = (id: string, r: number | null, question: string, options: string[], rec: number, createdAt: number, more: Partial<Ask> = {}): Ask => ({ id, question, why: null, options: options.map((label, n) => ({ id: `o${n}`, label, recommended: n === rec })), employeeId: 'p1', lineId: 'it-1', reportId: r === null ? null : reports[r]!.id, title: r === null ? '' : reports[r]!.title, lock: null, createdAt, ...more })
     let open: Ask[] = [
-        ask('q-pic', 2, '首图用哪张？', ['用 A 书架', '用 B 窗边'], 0, t.done),
+        ask('q-pic', 2, '首图用哪张？', [], 0, t.done, { background: '页面做好了，手机和电脑各走了一遍，从打开到报上名用 38 秒。还差首图没定。', pictures: [{ src: 'asset://A', alt: 'A 书架' }, { src: 'asset://B', alt: 'B 窗边' }],
+            options: [{ id: 'o0', label: '用 A 书架', recommended: true, name: '用 A 书架', note: '字放在左边' }, { id: 'o1', label: '用 B 窗边', recommended: false, name: '用 B 窗边', note: '人像在右边，手机上字会压到人' }] }),
         ask('q-phone', 1, '报名表要收手机号吗？', ['收', '不收'], 1, t.plan),
         ask('q-sms', 1, '开场前几点发短信提醒？', ['上午 9 点', '开场前 1 小时'], 0, t.plan),
         ...(options.more ? [ask('q-name', 0, '页面标题写「读书会」还是「共读夜」？', ['读书会', '共读夜'], 0, t.draft), ask('q-seat', 0, '一场最多收多少人？', ['20 人', '30 人'], 0, t.draft)] : []),
@@ -49,12 +51,14 @@ export function createCardSource(options: { latency?: number; /** Two more quest
             asks: async () => ok(open), asksLater: async () => ok([]),
             asksOfItem: async (_: string, l: string[]) => ok([...open.map((a) => ({ ...a, old: false, answer: null })), ...[...over.values()].map((o) => ({ ...o.ask, old: false, answer: o.answer ?? o.why ?? '' }))].filter((a) => a.reportId && l.includes(a.reportId))),
             askStates: async (ids: string[]) => ok(ids.map((id) => { const o = over.get(id); return !o ? { id, state: 'open' } : o.why ? { id, state: 'closed', lost: { why: o.why } } : { id, state: 'answered', answer: o.answer } })),
-            answerAsk: async (id: string, x: { optionId?: string; note?: string }) => {
+            answerAsk: async (id: string, x: { optionId?: string; note?: string; decided?: true }) => {
+                if (x.note && !x.decided && asksBack(x.note, find(open, id).options.map((o) => o.label))) return ok({ stillOpen: true, asked: true })
                 const a = find(open, id), answer = x.note ?? a.options.find((o) => o.id === x.optionId)?.label ?? ''
                 over.set(id, { ask: a, answer }); open = open.filter((y) => y !== a)
                 const sms = open.find((y) => y.id === 'q-sms')
                 if (id === 'q-phone' && answer === '不收' && sms) { over.set(sms.id, { ask: sms, why: '因为你选了「不收」，这题不用答了' }); open = open.filter((y) => y !== sms) }
                 await ok(null)
+                return undefined
             },
             reopenAsk: async (id: string) => { const o = over.get(id); if (o) { over.delete(id); open = [...open, o.ask] } await ok(null) },
             markAsks: async (ids: string[]) => { for (const id of ids) { const o = over.get(id); if (o) { over.delete(id); open = [...open, o.ask] } } return ok({ gone: [], decided: [] }) },

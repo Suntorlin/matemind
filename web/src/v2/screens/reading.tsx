@@ -5,9 +5,6 @@ import { Avatar, Contents, Fail, Headline, Load, NewTab, P, ReportView, useEmplo
 
 /** What the reading pages share: 过一遍, one item, one report. */
 
-/** Words that ask instead of deciding. When in doubt it is a question: a question never closes the decision. */
-export const isQuestion = (t: string) => /[？?]\s*$/.test(t.trim()) || /^(?:what|why|how|which|who|when|where|is|are|do|does|did|can|could|should|would|will)\b/i.test(t.trim()) || /(吗|呢|什么|多少)/.test(t.replace(/没什么|什么都/g, ''))
-
 export { askDecision } from './askDecision'
 
 export function By(props: { who: string | null; state?: AgentState; children?: ReactNode; end?: ReactNode }) {

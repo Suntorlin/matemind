@@ -9,10 +9,14 @@ import type { V2Kernel } from '../../kernel/ports'
 import type { GroupMentionRoute } from '../../../sync/groupService'
 import type { RoundProtocolSink, V2FactSink } from '../../../sync/syncEngine'
 import { untilFree } from '../../../store/locked'
+import { dangerParamsOf, excerptOf, type DangerParams } from '../../monitor/ran'
 import { renderRound } from '../render'
 import { getLinesRuntime } from '../runtime'
 import { quotaWaitOf } from '../quotaWait'
 import { V1SessionExecutor, type V1SessionLayer } from './v1Session'
+import { settleLateStart, timedOutStartOf, type SessionStart } from '../lateStart'
+import { giveBack, passOn, releaseOf, type SaidInSession } from '../released'
+import { endsWithIt } from '../breakOff'
 import { Sleeper, sleepModeOf, sleepOptionsOf, type SleepPort } from '../sleep'
 
 const COMMAND_MAX_CHARS = 200
@@ -32,10 +36,14 @@ function clipForJson(text: string, maxBytes: number, maxChars = Infinity): strin
     return text.slice(0, end)
 }
 
-/** The data of a tool_call event, cut so that the whole JSON fits: Chinese, quotes and line breaks take more bytes than characters. */
-export function toolCallData(sessionId: string, tool: string, command: string): { sessionId: string; tool: string; command: string } {
+/**
+ * The data of a tool_call event, cut so that the whole JSON fits: Chinese, quotes and line breaks take more bytes than characters.
+ * danger: with it a push or a release behind the cut comes to the front (monitor/ran.ts).
+ */
+export function toolCallData(sessionId: string, tool: string, command: string, danger?: () => DangerParams): { sessionId: string; tool: string; command: string } {
     const data = { sessionId, tool: clipForJson(tool, TOOL_MAX_BYTES), command: '' }
-    return { ...data, command: clipForJson(command, EVENT_DATA_MAX_BYTES - jsonBytes(data), COMMAND_MAX_CHARS) }
+    const clip = (text: string) => clipForJson(text, EVENT_DATA_MAX_BYTES - jsonBytes(data), COMMAND_MAX_CHARS), cut = clip(command)
+    return { ...data, command: danger && cut !== command ? clip(excerptOf(command, cut, danger())) : cut }
 }
 
 export interface V1SyncEngineLike extends V1SessionLayer {
@@ -45,6 +53,10 @@ export interface V1SyncEngineLike extends V1SessionLayer {
     isGroupMember(groupId: string, sessionId: string): boolean
     v2Employees(): { id: string; createdAt: number }[]
     v2SessionOwner(sessionId: string): { active: boolean; archived: boolean; employeeId: string | null; isMain: boolean; title: string | null } | null
+    /** How the session began. Without it no session is matched to a start that was given up (lateStart.ts). */
+    v2SessionStart?(sessionId: string): SessionStart | null
+    /** What the user typed into a session after this time (released.ts). */
+    v2SaidSince?(sessionId: string, since: number): SaidInSession[]
     /** True when the session is known to have ended (archived, or inactive for a while). */
     v2SessionEnded?(sessionId: string): boolean
     /** Is this machine online? A session for an offline machine waits for it (never another machine). */
@@ -97,6 +109,47 @@ export function connectLinesToV1(kernel: V2Kernel, engine: V1SyncEngineLike, opt
     }
     const adoptDelay = opts.adoptDelayMs ?? ADOPT_DELAY_MS
     const pendingAdopt = new Set<string>()
+    /** What was last said in the log about a session without a line: said once, not every 30 s. */
+    const logged = new Map<string, string>()
+    const note = (sid: string, text: string) => {
+        if (logged.get(sid) !== text) console.warn(`[lines] session ${sid} ${text}`)
+        logged.set(sid, text)
+    }
+    /** One after the other: two sessions may come for one line. */
+    let comers: Promise<unknown> = Promise.resolve()
+    const inTurn = <T>(fn: () => Promise<T>): Promise<T> => {
+        const next = comers.then(fn)
+        comers = next.catch(() => {})
+        return next
+    }
+    /** What the user said in a session no line has. */
+    const passWords = async (sid: string, lineId: string, since: number): Promise<void> => {
+        const sent = await passOn(s, lineId, engine.v2SaidSince?.(sid, since) ?? [])
+        if (sent) console.warn(`[lines] ${sent} message(s) the user wrote in session ${sid} went to line ${lineId} or its employee`)
+    }
+    /** A session that worked for a line before (released.ts). */
+    const released = async (sid: string): Promise<boolean> => {
+        const from = releaseOf(kernel.db, sid)
+        if (!from) return false
+        const why = await giveBack(s, from, sid)
+        note(sid, why ? `was let go by line ${from.lineId} and stays without one: ${why}` : `is back with line ${from.lineId}`)
+        if (why) await passWords(sid, from.lineId, from.at)
+        return true
+    }
+    const settleLate = async (sid: string): Promise<boolean> => {
+        const start = engine.v2SessionStart?.(sid)
+        if (!start?.machineId) return false
+        const onDefault = engine.defaultPlacement()?.machineId === start.machineId
+        const op = timedOutStartOf(kernel.db, start, onDefault ? [start.machineId, 'default'] : [start.machineId])
+        if (!op) return false
+        const how = await settleLateStart(s, op, sid, start.empty, {
+            begin: (operationId, sessionId) => executor.beginLate(operationId, sessionId),
+            end: (sessionId, agent) => void kernel.db.transaction(() => kernel.outbox.enqueue('lines.archive', { topic: 'lines.archive', agent, sessionId }))(),
+        })
+        note(sid, `came after its start ${op.id} (line ${op.line_id}) was given up: ${how}`)
+        if (how === 'left') await passWords(sid, op.line_id, 0)
+        return true
+    }
     const adopt = async (sid: string) => {
         pendingAdopt.delete(sid)
         if (s.store.lineBySession(sid)) return
@@ -104,6 +157,8 @@ export function connectLinesToV1(kernel: V2Kernel, engine: V1SyncEngineLike, opt
         if (!owner || !owner.active || owner.archived) return
         // Its line let it go and it is about to be ended (it handed its item over and says its last words): no plain session of the user.
         if (s.isEnding(sid)) return
+        // One a line had before, or a start of a line that was given up too early: it belongs to that line, never to the user.
+        if (!owner.employeeId && await inTurn(async () => !!s.store.lineBySession(sid) || await released(sid) || await settleLate(sid))) return
         if (owner.employeeId && owner.isMain) await rt.usages.ensureEmployeeMain(owner.employeeId, sid, owner.title ?? undefined)
         else if (!owner.employeeId) await rt.usages.adoptUserSession(sid, owner.title ?? undefined)
         // Other employee sessions (v1 clones and workers) get no line: v2 opens its own.
@@ -139,7 +194,13 @@ export function connectLinesToV1(kernel: V2Kernel, engine: V1SyncEngineLike, opt
             maybeAdopt(sid)
             rt.sessionAlive(sid, thinking)
         },
-        sessionEnded: (sid) => rt.sessionEnded(sid),
+        sessionEnded: (sid) => {
+            // Words the user wrote just before a session without a line ended.
+            const from = s.store.lineBySession(sid) ? null : releaseOf(kernel.db, sid)
+            if (from) void inTurn(() => passWords(sid, from.lineId, from.at)).catch((error) => console.warn('[lines] words were not passed on', error))
+            logged.delete(sid)
+            rt.sessionEnded(sid)
+        },
         // No keep-alive for 30 s: offline, and its runner is asked at once. A session the runner no longer lists
         // (kill -9, crash) is gone now; one it still lists stays (a network blip). Without an answer, tick's
         // sessionEndedProbe lets the line go after 5 minutes of silence.
@@ -187,6 +248,7 @@ export function connectLinesToV1(kernel: V2Kernel, engine: V1SyncEngineLike, opt
 
     if (engine.sleep) {
         const port = engine.sleep
+        s.backgroundProbe = async (sid) => endsWithIt(await port.check(sid))
         rt.sleeper = new Sleeper(kernel, rt, { ...port, machineOf: (sid) => port.machineOf(sid) ?? machineOfSession(sid) }, sleepModeOf(process.env.MATEMIND_IDLE_RELEASE), sleepOptionsOf(process.env.MATEMIND_IDLE_RELEASE_MINUTES))
     }
 
@@ -199,7 +261,7 @@ export function connectLinesToV1(kernel: V2Kernel, engine: V1SyncEngineLike, opt
     const fact = (event: Parameters<typeof ev.append>[0]) => void untilFree(() => ev.append(event)).catch((error) => console.warn('[lines] a fact was not written', error))
     engine.setV2FactSink({
         toolCall: (sid, tool, command, key) =>
-            fact({ type: 'tool_call', lineId: lineOf(sid), data: toolCallData(sid, tool, command), actor: 'system:v1', dedupeKey: `tool_call:${key}` }),
+            fact({ type: 'tool_call', lineId: lineOf(sid), data: toolCallData(sid, tool, command, () => dangerParamsOf(kernel.db)), actor: 'system:v1', dedupeKey: `tool_call:${key}` }),
         approvalWait: (sid, requestId, tool) =>
             fact({ type: 'approval_wait', lineId: lineOf(sid), data: { sessionId: sid, requestId, tool }, actor: 'system:v1', dedupeKey: `approval_wait:${sid}:${requestId}` }),
         accountState: (_sid, accountId, state, key, resetsAt) =>

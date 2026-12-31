@@ -143,4 +143,44 @@ describe('stories', () => {
         if (waited < 0) { await (t.s as any).release(user, { requestId: t.rid(), lineId: item.lineId }); for (let i = 0; i < 4; i++) await t.settle(MIN) }
         expect({ byItself: waited > 0, arrived: t.everHeard('现在做到哪了') }).toMatchObject({ arrived: true })
     })
+
+    /**
+     * 巡检的「还没开始看」该不该报，按会话的节奏重放。一格一分钟：t 用了工具，m 有动静（工具在跑、写了字），. 什么都没有。
+     * 从他的话开始排队那一分钟起，到有人取走为止。会话自己接着干（放在后台的命令跑完，它就醒来）时没有登记轮次，巡检当成没人动。
+     */
+    const HOUR = '.'.repeat(60)
+    test.each([
+        // 会话一直在干活：不许报，页面上是「在做」。
+        ['边写边跑', 'busy', `${'tmmm'.repeat(8)}t`, 0],
+        ['先停两分钟再开始', 'busy', `..${'tmmmmm'.repeat(6)}t`, 0],
+        ['长时间跑一个工具', 'busy', `${'tmmmmmmmmm'.repeat(3)}t`, 0],
+        ['一直在写字', 'busy', `t${'m'.repeat(29)}`, 0],
+        // 真的没人动：一张也不能少。
+        ['一直说忙，什么都没做', 'busy', HOUR, 1],
+        ['一轮完了还说忙', 'busy', `tt${'.'.repeat(25)}`, 1],
+        ['干到一半停住', 'busy', `${'tm'.repeat(8)}${'.'.repeat(35)}`, 1],
+        ['会话没起来', 'offline', '.'.repeat(26), 1],
+        // 工具挂住了，只剩心跳：35 分钟后话会塞给它，再过 35 分钟没进展就报。
+        ['一个工具一直挂着', 'busy', `t${'m'.repeat(75)}`, 1],
+    ] as const)('R13 %s', async (_, presence, rhythm, cards) => {
+        const t = await desk(at(1, 5, 12, 0)), item = await t.item(t.mainId, '英文版'), sid = item.sessionId; t.rt.sessionOffline(sid); await t.online()
+        t.db.exec('CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL, seq INTEGER NOT NULL)')
+        await t.turn(sid)
+        if (presence === 'busy') t.rt.sessionBusy(sid)
+        else { t.rt.sessionOffline(sid); t.runner.failSpawns = 99 }
+        await t.s.post(user as never, { requestId: 'w', to: [item.lineId], kind: 'message', text: '再看一眼', workLineId: item.lineId } as never)
+        const places = new Set<string>()
+        for (const [n, beat] of [...rhythm].entries()) {
+            const at = t.clock.now()
+            if (beat !== '.') t.db.query('INSERT INTO messages (id, session_id, content, created_at, seq) VALUES (?, ?, ?, ?, ?)').run(`m${n}`, sid, JSON.stringify({ role: 'agent', content: {} }), at, n)
+            if (beat === 't') t.kernel.events.append({ type: 'tool_call', lineId: item.lineId as never, data: { sessionId: sid, tool: 'Bash', command: '' }, actor: 'system:v1' })
+            await t.app.tick(t.clock.advance(MIN))
+            places.add((t.rt.standings().of(t.s.line(item.lineId)!) as { place: string }).place)
+        }
+        const told = t.db.query("SELECT count(*) AS n FROM inbox_items WHERE kind = 'fault' AND line_id = ? AND dedupe_key LIKE 'rule:line_stuck:%'").get(item.lineId) as { n: number }
+        expect({ told: told.n, stuck: places.has('stuck') }).toEqual({ told: cards, stuck: cards > 0 })
+    })
+
+    // 没标 waiting_on 就停下来等的分身，最后一句仍会当成交付代交。它不会再被关掉，之后还能自己交（unsaid.test）。
+    test.todo('在等却被代交：没标 waiting_on 的等待，不该当成交付', () => {})
 })

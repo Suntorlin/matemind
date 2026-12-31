@@ -15,6 +15,7 @@ import { lineContext, withRoot } from '../memory/tools'
 import { maskedWords, safeWords } from '../plan/history'
 import { GO_AHEAD, sharedTerms } from './words'
 export { sharedTerms } from './words'
+import type { Past } from './habits'
 import type { DeskInbox, DeskLines, DeskMemory, DeskPortsFactory, Ruling } from './ports'
 
 /** Most rules and most past decisions shown to the judge for one question. */
@@ -67,6 +68,15 @@ function linesPort(kernel: V2Kernel): DeskLines {
                 throw error
             }
         },
+        async tell(lineId, text, requestId) {
+            try {
+                await s().post({ kind: 'system', component: 'desk' }, { requestId, to: [lineId], kind: 'notice', text, workLineId: lineId, senderLabel: 'Matemind' })
+                return { ok: true as const }
+            } catch (error) {
+                if (error instanceof LineRefusal) return error.toRefusal()
+                throw error
+            }
+        },
         recall,
         async takeBack(queueId, requestId) {
             try {
@@ -92,7 +102,7 @@ function linesPort(kernel: V2Kernel): DeskLines {
         pauseReason: (lineId) => s().pauseReason(lineId),
         standings(lineIds) {
             const lines = lineIds.flatMap((id) => s().line(id) ?? []), at = getLinesRuntime(kernel).standings().load(lines)
-            return new Map(lines.map((l) => [l.id, at.of(l)] as const))
+            return new Map(lines.map((l) => { const of = at.helperOf(l); return [l.id, { ...at.of(l), ...(of === undefined ? {} : { helper: { of } }) }] as const }))
         },
     }
 }
@@ -155,6 +165,17 @@ function memoryPort(kernel: V2Kernel, service: MemoryService | undefined): DeskM
                 .map((r) => ({ ref: `decision:${r.id}`, text: `问的是「${r.question.trim().slice(0, 300)}」，用户说：${r.choice.trim()}` }))
             const rules = userRules(coordinatesOf(lineId)).filter((r) => saysStop(r.text))
             return [...said, ...rules].map((r) => ({ r, n: sharedTerms(question, r.text) })).filter((x) => x.n >= shared).sort((a, b) => b.n - a.n).slice(0, RULINGS.stops).map((x) => x.r)
+        },
+        decided() {
+            const rows = db.query("SELECT id, question, options, choice, source_ref, created_at FROM decision_records WHERE namespace = ? AND decided_by = 'user' ORDER BY created_at DESC LIMIT ?")
+                .all(namespace, RULINGS.decisionPool) as { id: string; question: string; options: string; choice: string; source_ref: string | null; created_at: number }[]
+            const latest = new Set<string>()
+            return rows.flatMap((r): Past[] => {
+                // Answered again: the newest record holds.
+                if (!standing(r.source_ref) || (r.source_ref?.startsWith('inbox:') && latest.has(r.source_ref))) return []
+                if (r.source_ref) latest.add(r.source_ref)
+                return [{ ref: `decision:${r.id}`, question: r.question, options: JSON.parse(r.options) as string[], choice: r.choice, at: r.created_at }]
+            })
         },
         muted(employeeId, key) {
             const row = db

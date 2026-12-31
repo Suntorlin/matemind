@@ -82,7 +82,7 @@ export interface LinePluginsPort {
 export interface AskGatePort {
     check(caller: Actor, input: { question: string; options: { id: string; label: string; recommended?: boolean }[]; force?: boolean; force_reason?: string; request_id: string }): Promise<Refusal | null>
     /** The question stands. What its employee reads when the user had said something in this item before; null: nothing. */
-    asked(caller: Actor, inboxItemId: string): Refusal | null
+    asked(caller: Actor, inboxItemId: string, input?: { question: string; options: { label: string }[] }): Refusal | null
     /** Takes an answered decision back everywhere it went: the line that read it, the memory it changed. */
     takeBack(inboxItemId: string): Promise<{ ok: true } | Refusal>
 }
@@ -94,7 +94,8 @@ export interface RoundNotesPort {
 
 /** The lines with a question to the user that is open and not put aside (desk context), for where an item stands. */
 export interface OpenAsksPort {
-    lines(): string[]
+    /** The lines that wait for the user now. `soon`: also those whose question goes to the user a little later (desk/fresh.ts). */
+    lines(soon?: 'soon'): string[]
 }
 
 /** Everything a context gets at boot. Built once in hub/src/v2/boot.ts. */

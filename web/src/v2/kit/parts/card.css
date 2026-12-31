@@ -17,6 +17,13 @@
 .m-cask--long { grid-template-columns: minmax(0, 1fr); padding-bottom: 12px; } .m-cask--long .m-cask__o { max-width: none; } .m-cask--long .m-opts { justify-content: flex-start; } .m-cask--long .m-opt { justify-content: flex-start; }
 .m-cask--over { display: block; padding-block: 0; } .m-cask--over .m-settled__a { white-space: normal; }
 
+/* On a card there is room: the pictures stand beside, and what an option costs behind its name. */
+@media (min-width: 761px) {
+  .m-cask--pics { grid-template-columns: minmax(0, 1fr) minmax(200px, 320px); align-items: start; } .m-cask--pics .m-cask__p { grid-area: 1 / 2 / span 2; padding-top: 4px; } .m-cask--pics .m-cask__o { grid-column: 1; }
+  .m-cask .m-askpics { grid-template-columns: minmax(0, 1fr); } .m-cask .m-askpics[data-n="2"], .m-cask .m-askpics[data-n="3"], .m-cask .m-askpics[data-n="4"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .m-cask .m-opt__n { display: inline; margin: 0; margin-inline-start: 8px; }
+}
+
 .m-reps { margin: 0 0 16px; } .m-cask__f { border: 0; background: none; text-align: start; cursor: pointer; } .m-ask > .m-cask__f { margin-top: -8px; }
 .m-reps__d { display: flex; align-items: stretch; gap: 8px; min-width: 0; } .m-reps__d > .m-note { align-self: center; flex: none; margin-inline-end: 4px; }
 .m-reps__t { display: flex; flex-direction: column; justify-content: center; flex: 0 1 auto; min-width: 88px; min-height: 48px; padding: 4px 12px; border: 0; border-radius: var(--radius-control); corner-shape: var(--corner); background: none; color: var(--fg-secondary); font-size: 14px; line-height: 20px; text-align: start; cursor: pointer; }

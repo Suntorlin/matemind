@@ -21,12 +21,6 @@ textarea.m-inline { display: block; padding-block: 12px; margin-block: -12px; re
 @media (max-width: 1100px) { .m-cols > aside:has(> .m-brief) { display: contents; } .m-cols > aside > .m-brief { order: -1; } .m-cols > aside:has(> .m-brief) > .m-section { margin-top: 0; } }
 .m-kept { display: inline-flex; align-items: center; gap: 12px; padding-inline-start: 36px; }
 
-/* The question at hand: one line with its options. */
-.m-now { display: flex; align-items: center; gap: 12px; min-height: 60px; margin-inline: -8px; padding: 8px; border-radius: var(--radius-chip); corner-shape: var(--corner); background: var(--bg-canvas); }
-.m-now + li { border-top-color: transparent; }
-.m-now__b { flex: 1 1 200px; min-width: 0; } .m-now__f { flex: 1 0 100%; }
-.m-now .m-opts { display: flex; flex: none; gap: 8px; } .m-now .m-opt { width: auto; min-width: 72px; justify-content: center; background: var(--bg-surface); white-space: nowrap; }
-.m-now:has(.m-now__f) { flex-wrap: wrap; } .m-now__more { display: flex; flex: none; margin-inline: -8px; } .m-now__more .m-iconbtn svg { width: 16px; height: 16px; color: var(--fg-secondary); }
 .m-ago { min-width: 52px; text-align: end; font-variant-numeric: tabular-nums; }
 .m-chip { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: var(--radius-full); corner-shape: round; background: var(--bg-fill); color: var(--fg-primary); font-size: 13px; font-weight: 500; }
 .m-chip--mark { height: 22px; padding: 0 8px; font-size: 12px; }
@@ -35,6 +29,10 @@ a.m-row:hover .m-chip { background: var(--bg-fill-hover); }
 .m-plan { min-height: 0; overflow: auto; overscroll-behavior: contain; }
 .m-plan__h { display: inline-flex; align-items: center; gap: 12px; color: var(--fg-primary); }
 .m-plan__c { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 32px; align-items: start; }
+.m-plan1 { max-width: 720px; margin-inline: auto; }
+.m-plan1 > .m-said { color: var(--fg-primary); } .m-plan1 > .m-said span { padding: 0; }
+.m-plan1__to { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; min-height: var(--row-h); margin-top: 16px; }
+.m-plan1 > .m-carries { padding: 0 0 8px 36px; }
 .m-said { padding-top: 8px; font-size: 15px; line-height: 28px; color: var(--fg-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
 .m-said span { padding: 4px; border-radius: 6px; -webkit-box-decoration-break: clone; box-decoration-break: clone; transition: background .16s, color .16s; }
 .m-said [role="button"] { cursor: pointer; }
@@ -88,8 +86,6 @@ ul.m-heard__m { padding-inline-start: 52px; list-style: disc; } .m-heard__m li::
   /* The night shares the first line with 问小哈, so the title under it needs no free place for the icon. */
   .m-askentry + .m-page .m-cols > aside > .m-brief { margin-inline-end: 40px; padding-inline: 12px; } .m-main:has(.m-cols > aside > .m-brief) > .m-askentry { top: 18px; }
   .m-askentry + .m-page .m-cols:has(> aside > .m-brief) .m-barhead::after { content: none; }
-  /* Options that do not fit side by side take another line; no label is cut. */
-  .m-now { flex-wrap: wrap; gap: 8px 12px; } .m-now .m-opts { order: 1; flex: 1 0 100%; flex-wrap: wrap; } .m-now .m-opt { flex: 1 0 auto; min-width: 0; max-width: 100%; }
   .m-row--tall .m-chip:not(.m-chip--mark) { display: none; } .m-ago { min-width: 36px; } .m-row__end:has(.m-ago) { gap: 8px; }
   .m-plan__c { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .m-said { padding-top: 0; }
@@ -105,5 +101,3 @@ ul.m-heard__m { padding-inline-start: 52px; list-style: disc; } .m-heard__m li::
   .m-heard__m { grid-column: 2 / 6; padding: 0 12px 8px 0; } ul.m-heard__m { padding-inline-start: 16px; }
   .m-layer .m-sheet--search { padding: 8px; }
 }
-/* The box of 都不是，我说…… takes the whole line under the question. */
-.m-now:has(.m-sayown) { flex-wrap: wrap; } .m-now:has(.m-sayown) .m-opts { order: 1; flex: 1 0 100%; flex-wrap: wrap; }

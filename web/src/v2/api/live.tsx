@@ -20,7 +20,7 @@ const VIEWS: Record<Hint['type'], [gap: number, views: string[]][]> = {
     report: [[SOON, ['report', 'reportsHere', 'asks', 'asksOfItem', 'conversation']]],
     marks: [[SOON, ['home', 'open', 'items', 'item']]],
     group: [[SOON, ['open', 'items', 'groups']]],
-    ask: [[SOON, [...HOME, 'item', 'asksLater', 'asksOfItem']], [RUNTIME, ['overview']]],
+    ask: [[SOON, [...HOME, ...ITEM, 'asksLater', 'asksOfItem', 'employees']], [RUNTIME, ['overview']]],
     memory: [[SOON, ['memory', 'memorySearch', 'memoryEntry']]],
     employee: [[SOON, ['employees', 'employee']]],
     schedule: [[SOON, ['schedules']]],

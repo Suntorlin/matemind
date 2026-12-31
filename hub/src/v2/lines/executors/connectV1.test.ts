@@ -3,6 +3,7 @@ import { Database } from 'bun:sqlite'
 import { bootV2 } from '../../boot'
 import { VirtualClock } from '../../kernel/clock'
 import { getLinesRuntime, linesModule } from '../module'
+import { SEED_DANGER } from '../../monitor/ran'
 import { connectLinesToV1, toolCallData, type V1SyncEngineLike } from './connectV1'
 import { EVENT_DATA_MAX_BYTES } from '@matemind/protocol/v2'
 
@@ -114,6 +115,13 @@ describe('toolCallData', () => {
             for (const kept of [data.command, data.tool]) expect(Buffer.from(kept).toString()).toBe(kept)
             expect(data.command.length >= 195 || bytes(data) > EVENT_DATA_MAX_BYTES - 12).toBe(true)
         }
+    })
+
+    test('a release behind the cut is kept, and nothing else changes', () => {
+        const danger = () => SEED_DANGER, note = `echo "${'改了什么'.repeat(80)}" >> log`
+        expect(toolCallData(SID, 'Bash', `${note}\ngit push origin main`, danger).command).toBe('…; git push origin main')
+        expect(toolCallData(SID, 'Bash', note, danger)).toEqual(toolCallData(SID, 'Bash', note))
+        expect(bytes(toolCallData(SID, 'Bash', `${note}; git push origin "${'分支'.repeat(200)}"`, danger))).toBeLessThanOrEqual(EVENT_DATA_MAX_BYTES)
     })
 
     test('an emoji on the 200th character is left out, not halved', () => {

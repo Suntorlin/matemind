@@ -47,6 +47,8 @@ export class PlanRunner {
         private readonly store: PlanStore,
         /** The list of files with their places, as a message carries it. */
         private readonly describeFiles: (ids: string[]) => string,
+        /** One message may be several things (one.ts). */
+        private readonly split = true,
     ) {}
 
     /** viewed: the page the user looked at while they wrote (whole.ts). */
@@ -301,6 +303,8 @@ export class PlanRunner {
         const segments = message?.segments ?? []
         // The only thing in the message has all of it, also the 「这版不错」 in front.
         const words = (message && isWhole(message) ? segments.join('') : part.segments.map((i) => segments[i] ?? '').join('')).trim()
+        // The words as they were written, and nothing under them.
+        if (words && !this.split && !part.points.length) return words
         const points = part.points.length ? part.points : [part.title]
         const list = points.length > 1 ? points.map((p, i) => `${i + 1}. ${p}`).join('\n') : points[0]!
         if (!words) return points.length > 1 ? `${part.title}\n\n${list}` : list

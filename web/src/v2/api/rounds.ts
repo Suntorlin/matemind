@@ -82,3 +82,23 @@ export function reportsOf(r: Round): { key: string; title: string }[] {
     }
     return out
 }
+
+/**
+ * What a page shows first: the last words that say how it stands. Words said on the way count only when there is nothing else, and what
+ * is not about the user's words on the page never does. shown: the page keeps to this one, also when a newer one is there.
+ * failed: the newest thing on the page is a failure; it stands over `top`, which is still the last that was said.
+ */
+export function newestOf(a: Ag[], shown?: string): { top?: Ag; failed?: Ag; rest: Ag[]; first?: Ag } {
+    const all = a.filter((t) => t.text.trim() || t.error), till = shown ? all.findIndex((t) => t.id === shown) : -1, seen = till < 0 ? all : all.slice(0, till + 1)
+    const ends = seen.filter((t) => !t.aside), end = ends.at(-1) ?? seen.findLast((t) => t.aside !== 'other'), top = end?.error ? ends.findLast((t) => !t.error) ?? end : end, failed = end !== top ? end : undefined
+    const rest = all.filter((t) => t !== top && t !== failed)
+    return { top, failed, rest, first: rest.find((t) => !t.aside && !t.late) ?? rest.find((t) => !t.aside) ?? rest[0] }
+}
+
+/** What was said about the user's words on the page, with the reports it brought. */
+export const aboutAsked = (r: Round): Round => ({ ...r, a: r.a.filter((t) => t.aside !== 'other') })
+
+/** The report that goes with the words on top: their own, else the last one that is about the user's words. None: the reports here are about something else. */
+export function leadReport(r: Round, top?: Ag): string | undefined {
+    return (top && reportsOf({ q: null, a: [top] }).at(-1) || reportsOf(aboutAsked(r)).at(-1))?.key
+}

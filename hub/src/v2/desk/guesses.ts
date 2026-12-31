@@ -4,6 +4,9 @@
  * is answered with that option as if the user had pressed it. In doubt it stays, with their words on it
  * and the option picked beforehand; they are not asked to press. No judge is called.
  *
+ * What their words did not settle is said while they are there: the employee ends its reply with one line that names the question and the words
+ * that would settle it. Often the user is talking in the item while a question hangs.
+ *
  * The other order: they had said it in this item before the question came. The card is made as always; its employee gets their
  * words back with it and marks the one that answers it (asked, earlier). No judge is called. A mark on words from before never closes anything.
  */
@@ -18,10 +21,14 @@ import { parseAskId } from './asks'
 import { rewordedOnly } from './older'
 import { needsOwnWord, settles, type Settles } from './settles'
 import { refusal } from './util'
-import { GO_AHEAD, changesMind, hasWords, passedOn, sentenceOf, sharedTerms, unsure, withoutFiles } from './words'
+import { GO_AHEAD, changesMind, hasWords, passedOn, pickedOnPage, sentenceOf, sharedTerms, unsure, withoutFiles } from './words'
 
 /** At most this many questions go with the words, and each is cut: the note goes with every message of the user while they are open. */
 const NOTE = { asks: 4, question: 60, option: 24 } as const
+/** An option longer than this is not something to say back: then the card is the way. */
+const SAY_BACK = 30
+/** Why words did not settle it, for the employee. */
+const NOT_SETTLED: Record<string, string> = { unsure: '他在问、带了条件，或者说得不肯定', changed: '他后来又说了别的', other: '他的话没有点名这个选项', which: '还有别的题也对得上这句话' }
 /** The user's words from before a question, as its employee gets them back. */
 const EARLIER = { words: 6, chars: 300, option: 40 } as const
 /** ask_guesses.why of a mark on words from before the question. */
@@ -40,6 +47,8 @@ export type Shadow = { askId: string; question: string; quote: string; option: s
 const cut = (text: string, max: number) => { const t = text.replace(/\s+/g, ' ').trim(); return t.length > max ? `${t.slice(0, max - 1)}…` : t }
 /** This option of the question, in the words of now, is the one of the guess. */
 const same = (question: string, label: string, g: Guess) => rewordedOnly({ question, options: [label] }, { question: g.question, choice: g.option_label, closed: false })
+/** No step in it that needs the user's own word (settles.ts). */
+const lockFree = (a: Ask) => !a.lock && !needsOwnWord(a)
 /** Short, and the same for as long as the question stands: its employee copies it. */
 export const askCode = (askId: string) => payloadHash(askId).slice(0, 6)
 
@@ -61,13 +70,19 @@ export class Guesses {
         return out
     }
 
+    /** They wrote in this item, or in this dialogue of an employee, since then. */
+    spokeSince(lineId: string, since: number): boolean {
+        return this.kernel.db.query(`SELECT 1 FROM line_queue q JOIN line_commands c ON c.id = q.command_id WHERE q.destination_line_id IN (SELECT value FROM json_each(?)) AND q.created_at >= ? AND ${OWN_FROM_START} LIMIT 1`).get(JSON.stringify([...new Set([lineId, ...this.itemOf(lineId)])]), since) !== null
+    }
+
     /** What the user can answer in this line: questions of it and of those under it that were there before the words. */
     private answerable(lineId: string, saidAt: number): Ask[] {
         return this.open().filter((a) => a.lineId && a.options.length > 0 && a.createdAt <= saidAt && this.itemOf(a.lineId).includes(lineId))
     }
 
+    /** Not words from a session that was let go (released.ts): they came now, but were said before, maybe before the question was there. They answer no card. */
     said(roundId: string): { id: string; text: string; at: number }[] {
-        return (this.kernel.db.query(`SELECT q.id, q.text, q.created_at AS at FROM line_queue q JOIN line_commands c ON c.id = q.command_id WHERE q.round_id = ? AND ${OWN} ORDER BY q.created_at, q.rowid`).all(roundId) as { id: string; text: string; at: number }[]).map((m) => ({ ...m, text: ownWords(m.text) }))
+        return (this.kernel.db.query(`SELECT q.id, q.text, q.created_at AS at FROM line_queue q JOIN line_commands c ON c.id = q.command_id WHERE q.round_id = ? AND ${OWN} AND c.request_id NOT LIKE 'released:%' ORDER BY q.created_at, q.rowid`).all(roundId) as { id: string; text: string; at: number }[]).map((m) => ({ ...m, text: ownWords(m.text) }))
     }
 
     /** Goes along with a round that carries words of the user, while questions are open. Empty else. */
@@ -77,8 +92,27 @@ export class Guesses {
         return [
             '用户还有题没定。他的话明确答了哪一题，就用 ask_answered 标出来，quote 照抄他那句。话说得明确，系统就按他说的定，他不用再点；你照着接着做。没答、带条件、只是在问，或分不清是哪题，就不标。没有这个工具就跳过。',
             '他明确说不做了、或者他自己做，让哪一题没有必要再答，就标那一题，option 填 99：题会收起来，不等于他同意了什么。',
-            ...asks.slice(0, NOTE.asks).map((a) => `- ${askCode(a.id)} ${cut(a.question, NOTE.question)} ${a.options.map((o, i) => `${i + 1}=${cut(o.label, NOTE.option)}`).join('；')}`),
+            '他这句没有把题定下来，就在这次回复的最后单独写一行：「还等你定：题目。回「选项」就行」。只带一道，挑和他这句最相关的；写着「在卡上点」的，请他在卡上点。上次回复带过同一道、他没理，就不再带。',
+            ...this.nearest(asks, last!.text).map((a) => `- ${askCode(a.id)} ${cut(a.question, NOTE.question)} ${a.options.map((o, i) => `${i + 1}=${cut(o.label, NOTE.option)}`).join('；')}${a.options.some((_, i) => this.sayBack(a, i)) ? '' : '（在卡上点）'}`),
         ].join('\n')
+    }
+
+    /** With more open than fit: those the words are about, then the newest. Else the one they came closest to can be cut off. */
+    private nearest(asks: Ask[], words: string): Ask[] {
+        const near = new Map(asks.map((a) => [a, sharedTerms(withoutFiles(words), [a.question, ...a.options.map((o) => o.label)].join('\n'))]))
+        return asks.length <= NOTE.asks ? asks : [...asks].sort((a, b) => near.get(b)! - near.get(a)! || b.createdAt - a.createdAt).slice(0, NOTE.asks)
+    }
+
+    /** The words that would settle this question when the user says them back: the option as it stands. Null: only a press does. */
+    private sayBack(ask: Ask, option: number): string | null {
+        const label = ask.options[option]!.label.replace(/\s*[(（][\s\S]*$/, '').trim()
+        return label && label.length <= SAY_BACK && settles(ask, option, { sentence: label, rest: '', later: [] }, this.beside(ask, ask.createdAt)).ok ? label : null
+    }
+
+    /** The other open questions of the item that stood there at that time. */
+    private beside(ask: Ask, at: number): Ask[] {
+        const item = this.itemOf(ask.lineId!)
+        return this.open().filter((a) => a.id !== ask.id && a.createdAt <= at && a.lineId && this.itemOf(a.lineId).some((id) => item.includes(id)))
     }
 
     /**
@@ -150,24 +184,35 @@ export class Guesses {
         if (!ask) return refusal('not_found', `No open question ${input.ask} for these words.`, 'It may be decided already. Leave it.')
         const option = ask.options[input.option - 1]
         if (!option) return refusal('invalid_input', `Question ${input.ask} has ${ask.options.length} options.`, 'Use the number of one of them.')
-        const { sentence, rest } = sentenceOf(from.text, quote), at = this.settles(ask, input.option - 1, from, sentence, rest)
+        const page = lockFree(ask) ? pickedOnPage(from.text, ask.question, ask.options.map((o) => o.label)) : null
+        const { sentence, rest } = page ? { sentence: page.line, rest: '' } : sentenceOf(from.text, quote), at = page && page.option !== input.option - 1 ? { ok: false as const, why: 'other' as const } : this.settles(ask, input.option - 1, from, sentence, rest, quote, !!page)
         this.keep(ask, from, option, at.ok ? sentence : quote, at.ok ? 'close' : 'keep', at.ok ? null : at.why, caller, lineId)
         const went = at.ok ? this.answer(ask, option.id, { queueId: from.id, sentence, lineId }) : null
-        if (!went) return { ok: true, question: ask.question, option: option.label }
-        // Not the plain answer: the CLI of today writes 「the question stays open until the user presses it」 under that one.
-        return refusal('conflict', `已经定了，不用再标：「${cut(ask.question, 80)}」按用户的话「${cut(sentence, 80)}」选了「${cut(option.label, 80)}」，和他点了卡一样。`, went === 'here' ? '不会再发一条决定给你。照这个接着做；做过的不用重做。' : '系统已经把这个决定发给提问的那边，由它接着做。')
+        // Neither is the plain answer: the CLI of today writes 「the question stays open until the user presses it」 under that one, and nothing of what to say.
+        if (!went) return this.stays(ask, input.option - 1, at.ok ? null : at.why)
+        return refusal('conflict', `已经定了，不用再标：「${cut(ask.question, 80)}」按用户的话「${cut(sentence, 80)}」选了「${cut(option.label, 80)}」，和他点了卡一样。`,
+            `在这次回复里写一句：「按你这句定了：${cut(option.label, 40)}，可撤回」。${went === 'here' ? '不会再发一条决定给你。照这个接着做；做过的不用重做。' : '系统已经把这个决定发给提问的那边，由它接着做。'}`)
+    }
+
+    /** Their words are on the card and the option is picked beforehand; it is theirs to decide still. why null: they took an answer back before, or it was settled meanwhile. */
+    private stays(ask: Ask, option: number, why: string | null): Refusal {
+        const label = cut(ask.options[option]!.label, 80), say = why ? this.sayBack(ask, option) : null
+        const reason = why?.startsWith('lock:') ? '花钱、删除、对外、推送、权限和生产数据，要他点名做什么' : NOT_SETTLED[why ?? ''] ?? '这题他撤回过，只能由他点'
+        return refusal('conflict', `记下了，不用再标。「${cut(ask.question, 80)}」还没定，卡上替他预选了「${label}」：${reason}。`,
+            `不要当成他同意了。在这次回复的最后单独写一行：「还等你定：${cut(ask.question, 60)} ${say ? `回「${say}」就行，或者在卡上点` : '请在卡上点'}」。`)
     }
 
     /** What the words say on their own, with all the user wrote in the item since and the other questions they could mean. */
-    private settles(ask: Ask, option: number, from: { id: string; text: string; at: number }, sentence: string, rest: string): Settles {
+    private settles(ask: Ask, option: number, from: { id: string; text: string; at: number }, sentence: string, rest: string, quote: string, onPage: boolean): Settles {
         // Also words that still wait for the next turn: the last thing they said counts.
         const later = this.spoken({ ...ask, createdAt: from.at - 1 }, 'since').filter((m) => m.id !== from.id && m.at >= from.at).map((m) => withoutFiles(m.text))
         // Not their own words, or maybe not: passed on, quoted from a report, or a long text that may be pasted.
         const text = withoutFiles(from.text)
         if (passedOn(text) || /引用|^\s*>/.test(sentence) || (text.length > 300 && needsOwnWord(ask))) return { ok: false, why: 'unsure' }
         if (this.settledSince(ask, from.at)) return { ok: false, why: 'changed' }
-        const item = this.itemOf(ask.lineId!), others = this.open().filter((a) => a.id !== ask.id && a.createdAt <= from.at && a.lineId && this.itemOf(a.lineId).some((id) => item.includes(id)))
-        return settles(ask, option, { sentence, rest: withoutFiles(rest), later }, others)
+        // They pressed this option for this question. Only what they wrote since could change it.
+        if (onPage) return later.some(changesMind) ? { ok: false, why: 'changed' } : { ok: true }
+        return settles(ask, option, { sentence, rest: withoutFiles(rest), later, quote }, this.beside(ask, from.at))
     }
 
     /** Adds to each question whether the user spoke in its item since, and what was read in it. */

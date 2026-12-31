@@ -123,7 +123,7 @@ export function Composer(props: { onSend: (input: ComposerInput) => Promise<unkn
             <AttachmentChips files={files.files} onRemove={files.remove} onRetry={files.retry} />
             <textarea ref={area} rows={1} value={shown} aria-label="交代事情" onFocus={() => setNear(true)}
                 onChange={(e) => { if (speech.listening) speech.cancel(); setWaits(false); setText(e.target.value) }}
-                placeholder={dropping ? '松手就加进来' : speech.listening ? '在听，说完点一下' : '说一件事，或者一口气说很多件'}
+                placeholder={dropping ? '松手就加进来' : speech.listening ? '在听，说完点一下' : '说一件事'}
                 onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); files.add(e.clipboardData.files) } }}
                 onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() } }} />
             {waits ? <div className="m-prompt__waits m-note" role="status">先存着，连上就发<TextButton onClick={() => setWaits(false)}>先不发</TextButton></div> : null}

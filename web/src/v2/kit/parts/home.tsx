@@ -14,19 +14,6 @@ export function BriefCard(props: { title: string; to: string; stats: StatOf[]; t
     return <A to={props.to} className="m-brief"><Xiaoha size={28} /><span className="m-brief__t">{props.title}</span>{some ? <Stats list={props.stats} /> : <span className="m-brief__p">{props.text}</span>}</A>
 }
 
-/** The one question at hand in a list: who, the question, why, and its short options on the same line. Phone: the options go under it. */
-export function NowRow(props: { lead: ReactNode; title: string; note?: string; /** Before the note, where no width cuts it off. */ mark?: ReactNode; options: ReactNode; more?: ReactNode; foot?: ReactNode }) {
-    return (
-        <li className="m-now">
-            {props.lead}
-            <div className="m-now__b"><h2 className="m-rowtitle m-clamp2">{props.title}</h2>{props.note || props.mark ? <p className="m-note m-clamp1" title={props.note}>{props.mark}{props.mark && props.note ? ' ' : null}{props.note}</p> : null}</div>
-            {props.options}
-            {props.more}
-            {props.foot ? <div className="m-now__f">{props.foot}</div> : null}
-        </li>
-    )
-}
-
 /** A time at the end of a row, as wide in every row, so the counts before it stand in a column. */
 export function Ago(props: { children: ReactNode }) {
     return <span className="m-ago">{props.children}</span>

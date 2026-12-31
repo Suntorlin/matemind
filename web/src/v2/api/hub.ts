@@ -2,7 +2,7 @@ import type { EmployeePlugin } from '@matemind/protocol/v2'
 import { fromHub, hubInEnglish, inTwo, tell } from '@/i18n/runtime'
 import { READ_MS, Silent, WRITE_MS, answered } from '@/lib/silence'
 import type { Work } from './steps'
-import { API_V2_BASE, DANGER_RULE, HANG_RULES, REOPENS, V2_ROUTES, cannotRun, modelName, type GoneAsk, type ItemStanding, type SaidBefore, type V2Body, type V2Response, type V2RouteName } from '@matemind/protocol/v2'
+import { API_V2_BASE, DANGER_RULE, HANG_RULES, LINE_KINDS, REOPENS, V2_ROUTES, cannotRun, modelName, type GoneAsk, type ItemStanding, type SaidBefore, type V2Body, type V2Response, type V2RouteName } from '@matemind/protocol/v2'
 import type {
     AgentState,
     Attachment,
@@ -183,6 +183,7 @@ export function lineStatusLine(s: ItemSummaryV2): string {
     if (at.out === 'noted') return `先记下，归${s.employeeName ?? '主管'}，还没开工`
     if (at.place === 'given') return !delivered ? s.line.status === 'blocked' ? '在等你' : '答完了，等你说' : s.lastDelivery ? `交了：${firstLine(s.lastDelivery.text, 24)}，等你看` : '交了，等你看'
     if (at.out === 'seen') return '看过了'
+    if (at.out === 'over' && s.line.kind === 'main') return '收起来了，说一句就回来'
     if (at.out === 'passed') return '交给派它的员工了'
     if (at.place === 'none') return delivered ? '交了，等你看' : '' // 挂起, and nothing of it had to be stopped
     if (s.line.status === 'opening') return '正在开工'
@@ -221,12 +222,12 @@ function itemSide(s: ItemSummaryV2): Item['side'] {
     if (out === 'over') return 'done'
     if (out === 'seen' || out === 'passed') return 'seen'
     // 挂起 and 暂停 take it off the four (screens: isSnoozed, isPaused). What it is under that says what can be done with it.
-    return out === 'noted' || s.line.status === 'opening' ? 'note' : s.paused ? 'team' : 'given'
+    return out === 'noted' || (s.line.status === 'opening' && s.line.kind !== 'main') ? 'note' : s.paused ? 'team' : 'given'
 }
 const STATE_OF: Record<Item['side'], AgentState> = { ask: 'wait', stuck: 'stuck', given: 'wait', team: 'busy', note: 'done', done: 'done', seen: 'done' }
 
 /** 归档 is no more. What was put away with it and never closed reads as closed; 重启 lets the mark go. */
-const putAway = (i: Item, archived: boolean): Item => (archived && i.side !== 'done' ? { ...i, side: 'done', state: 'done', status: '关了' } : i)
+const putAway = (i: Item, archived: boolean): Item => (archived && i.side !== 'done' && !i.resident /* the hub looks if words came after it */ ? { ...i, side: 'done', state: 'done', status: '关了' } : i)
 
 /** mains: employee id → its main line. */
 function toItem(s: ItemSummaryV2, mains?: Map<string, string>): Item {
@@ -235,7 +236,8 @@ function toItem(s: ItemSummaryV2, mains?: Map<string, string>): Item {
     const last = s.schedule && s.lastDelivery && side !== 'team' ? s.lastDelivery.createdAt : s.lastActivityAt
     return {
         id: s.line.id,
-        title: isMachineTitle(s.title) ? untitledLine(s.line.kind, s.employeeName ?? '') : cleanTitle(cutBackground(s.title).text),
+        title: isMachineTitle(s.title) ? untitledLine(s.line.kind, s.employeeName ?? '') : s.line.kind === 'main' ? fromHub(s.title) : cleanTitle(cutBackground(s.title).text),
+        ...(s.line.kind === 'main' ? { resident: true as const } : {}),
         status: lineStatusLine(s),
         employeeId: s.employeeId,
         state: s.line.status === 'failed' ? 'stuck' : isHeld(s) && side !== 'done' ? 'off' : STATE_OF[side],
@@ -250,12 +252,13 @@ function toItem(s: ItemSummaryV2, mains?: Map<string, string>): Item {
         updatedAt: last,
         when: when(last),
         createdAt: s.line.createdAt,
-        reopens: s.line.status !== 'failed' && REOPENS.includes(s.line.kind),
+        reopens: s.line.status !== 'failed' && (REOPENS.includes(s.line.kind) || s.line.kind === 'main'),
         handedIn: s.line.status === 'closed' || (s.line.status === 'delivered' && (at.place === 'given' || at.out === 'seen' || at.out === 'passed')) || undefined,
         ...(s.asleep ? { asleep: true } : {}),
         // The time is over and nothing came: that is why it is here, not what it said before.
         last: at.waits && at.place === 'given' ? waitWords(at.waits, true) : s.conclusion ?? (s.lastDelivery ? cleanTitle(firstLine(s.lastDelivery.text, 80)) : undefined),
         ...(s.schedule ? { schedule: s.schedule } : {}),
+        ...(s.helper ? { helper: s.helper } : {}),
         migrated: (s as { legacyRef?: string | null }).legacyRef ? true : undefined,
         // A parent that is not the owner's main line = handed over. The hub moves the parent with the owner now (T9), so the same
         // parent says nothing: isHanded then reads the owner. Moved work on a draft hold cannot be told until the hub says it.
@@ -279,8 +282,9 @@ function toDeliveryRef(d: DeliveryV2): DeliveryRef {
 /** The question alone, of 「哪种风格？选好后我再动笔…」. */
 const headline = (text: string) => { const line = text.trim().split('\n')[0]!, m = /^(.{3,}?[？?])(.*)$/.exec(line); return m && !/[？?]/.test(m[2]!) && !/^\s*[（(」』”"]/.test(m[2]!) ? m[1]! : line }
 
+/** Undefined: no question, or one the user has nothing more to do with (不用定了, or it was taken back), which has no answer to show. */
 function inboxDecision(i: InboxItemV2): Decision | undefined {
-    if (i.kind !== 'decision') return undefined
+    if (i.kind !== 'decision' || i.status === 'dismissed' || (i.status === 'done' && !i.payload.answer)) return undefined
     return {
         id: i.id,
         // The background its employee wrote behind the question is not the question.
@@ -557,12 +561,15 @@ function apartFromHanded<T extends { id: string; role: string; text: string; ses
     return out
 }
 /** names: employee id → name, for what another employee sent. */
-export function toTurns(all: Array<{ id: string; role: string; text: string; sessionId?: string | null; from?: string | null; fromEmployeeId?: string | null; createdAt: number; attachments: Array<{ name: string; size: number }>; waiting?: boolean; job?: boolean; failed?: boolean; colleague?: boolean }>, employeeId: string, optionLabels?: Map<string, string>, names?: Map<string, string>, reports: { id: string; title: string; at: number[] }[] = [], given: { id: string; text: string; at: number; /** 小哈 answered: its id. */ by?: string }[] = [], /** When this one asked the user something, on a card. */ asked: number[] = []): Turn[] {
+export function toTurns(all: Array<{ id: string; role: string; text: string; sessionId?: string | null; from?: string | null; fromEmployeeId?: string | null; createdAt: number; attachments: Array<{ name: string; size: number }>; waiting?: boolean; job?: boolean; failed?: boolean; colleague?: boolean; roundId?: string | null; about?: { rounds: string[]; toUser: boolean } }>, employeeId: string, optionLabels?: Map<string, string>, names?: Map<string, string>, reports: { id: string; title: string; at: number[] }[] = [], given: { id: string; text: string; at: number; /** 小哈 answered: its id. */ by?: string }[] = [], /** An item, not the dialogue of an employee about many things. */ oneThing = true): Turn[] {
     const turns: Turn[] = [], times: number[] = []
     // Whom this one talks to now, when it is not the user.
     let peer: string | null = null
     // The round was started by a hand-in or a notice, not by the user.
     let late = false
+    // The rounds of the user's words this page is about, and whether the round that speaks is about something else. A page without words of the user has nothing to be about.
+    let asked = new Set<string>(), other = false
+    const hears = (m: { id: string; text: string; roundId?: string | null }) => { asked = new Set([...(goesOn(m.text) ? asked : []), m.roundId ?? m.id]); other = false }
     let carried = 0, before = 0
     // Who had the item then: before the words that handed it over, the one named there. A session belongs to one employee, the one it was started for.
     const items = apartFromHanded(all), had: string[] = [], whoseSession = new Map<string, string>()
@@ -573,8 +580,10 @@ export function toTurns(all: Array<{ id: string; role: string; text: string; ses
         if (h) { if (sid && !whoseSession.has(sid)) whoseSession.set(sid, h.to); holder = h.from }
     }
     items.forEach((m, i) => { if (m.sessionId) { if (!whoseSession.has(m.sessionId)) whoseSession.set(m.sessionId, had[i]!); had[i] = whoseSession.get(m.sessionId)! } })
+    const others: boolean[] = []
     for (const [n, m] of items.entries()) {
         while (times.length < turns.length) times.push(before)
+        if (n) others[n - 1] = other
         before = m.createdAt
         // A decision that waits stands at its question on the right, with 撤回. As a page of its own it would hide the last report.
         if (m.waiting && /^《[^\n]*?》我定了：/.test(m.text)) continue
@@ -606,6 +615,13 @@ export function toTurns(all: Array<{ id: string; role: string; text: string; ses
             // What this one says then is a step too when it answers the other one. When the other one only hands in, or the user spoke
             // as well, the words are for the user: the answer to what they asked is most often there.
             peer = mine || gave ? null : who
+            if (mine) hears(m)
+            else {
+                // From before the hub knew it: in an item all but a notice is taken to be about the item; the dialogue of an employee can be about anything.
+                const { rounds = [], toUser = oneThing && heads.some((x) => x.head && x.head[1] !== 'notice') } = m.about ?? {}
+                // It asks the user, or hands in to them: that counts too, unless it is known to be about other words of theirs.
+                other = asked.size > 0 && !rounds.some((r) => asked.has(r)) && (rounds.length > 0 || !toUser)
+            }
             late = gave && !mine
             continue
         }
@@ -614,7 +630,7 @@ export function toTurns(all: Array<{ id: string; role: string; text: string; ses
         if (m.role === 'user' || (m.role === 'system' && /^(?:\[user\]\s*)?\[decision\]/.test(m.text)) || (m.role === 'line' && (!m.from || TRIGGER.test(m.text)))) {
             const parts = unwrapEnvelope(said, optionLabels)
             peer = null
-            late = false
+            late = false; hears(m)
             parts.forEach((part, i) => {
                 // The list of files may also stand between the words and what was put under them.
                 const { text: own, background } = cutBackground(part), [text, more] = background ? splitFiles(own) : [own, []]
@@ -624,12 +640,15 @@ export function toTurns(all: Array<{ id: string; role: string; text: string; ses
         }
         if (peer && m.role === 'agent' && !m.failed && !noAnswer(m.text)) { turns.push({ id: m.id, role: 'peer', who: peer, way: 'told', text: m.text }); continue }
         // Another employee, or the system: a question to this one, so it opens a page like the user's own, and says who asks.
-        if (m.role === 'line') { late = false; turns.push({ id: m.id, role: 'me', ...cutBackground(unwrapEnvelope(said, optionLabels).join('\n\n')), files, from: (m.fromEmployeeId && names?.get(m.fromEmployeeId)) || '另一位员工' }); continue }
+        if (m.role === 'line') { late = false; hears(m); turns.push({ id: m.id, role: 'me', ...cutBackground(unwrapEnvelope(said, optionLabels).join('\n\n')), files, from: (m.fromEmployeeId && names?.get(m.fromEmployeeId)) || '另一位员工' }); continue }
         const why = m.role === 'agent' ? noAnswer(m.text, m.failed) : null
-        turns.push({ id: m.id, role: 'agent', employeeId: m.from ?? had[n]!, when: when(m.createdAt), text: why ? '' : m.text, blocks: [], memories: carried, state: why ? 'stuck' : 'done', ...(why ? { error: why, raw: m.text } : {}), ...(late ? { late: 'more' as const } : {}) })
+        turns.push({ id: m.id, role: 'agent', employeeId: m.from ?? had[n]!, when: when(m.createdAt), text: why ? '' : m.text, blocks: [], memories: carried, state: why ? 'stuck' : 'done', ...(why ? { error: why, raw: m.text } : {}), ...(late ? { late: true as const } : {}), ...(late && other ? { aside: 'other' as const } : {}) })
         carried = 0
     }
+    others.push(other)
     while (times.length < turns.length) times.push(before)
+    // Words with more words right behind them were said on the way; so was what the tools of a session put into the dialogue.
+    turns.forEach((t, i) => { if (t.role === 'agent' && !t.error && (turns[i + 1]?.role === 'agent' || TOOL_WORDS.test(t.text))) t.aside ??= 'step' })
     // A report stands with the answer of the question it was written for, also when the words do not name it.
     for (const r of reports) for (const at of new Set(r.at)) {
         const next = turns.findIndex((t, i) => opens(t) && times[i]! > at), end = next < 0 ? turns.length : next
@@ -642,24 +661,23 @@ export function toTurns(all: Array<{ id: string; role: string; text: string; ses
         // 小哈 answered the first question. An employee hears that question only when the user says more, so then it is newer than its answer.
         const first = g.by && !turns.slice(0, Math.max(next, 0)).some((t) => t.role === 'me') ? turns.findIndex((t) => t.role === 'me') : -1
         const end = first >= 0 ? first + 1 : next < 0 ? turns.length : next, start = turns.slice(0, end).findLastIndex(opens) + 1
-        if (saysIt(turns.slice(start, end).map((t) => t.text).join('\n'), g.text)) {
-            const by = turns.slice(start, end).findLast((t) => t.role === 'agent' && t.late && saysIt(t.text, g.text))
-            if (by?.role === 'agent') by.late = 'news'
-            continue
-        }
-        turns.splice(end, 0, { id: `given:${g.id}`, role: 'agent', employeeId: g.by ?? had[items.findLastIndex((m) => m.createdAt <= g.at)] ?? employeeId, when: when(g.at), text: g.text, blocks: [], memories: 0, state: 'done' })
+        if (saysIt(turns.slice(start, end).map((t) => t.text).join('\n'), g.text)) continue
+        turns.splice(end, 0, { id: `given:${g.id}`, role: 'agent', employeeId: g.by ?? had[items.findLastIndex((m) => m.createdAt <= g.at)] ?? employeeId, when: when(g.at), text: g.text, blocks: [], memories: 0, state: 'done', ...(others[items.findLastIndex((m) => m.createdAt <= g.at)] || RAW_ROUND.test(g.text) ? { late: true as const, aside: 'other' as const } : {}) })
         times.splice(end, 0, g.at)
     }
-    const seen = new Set<string>()
-    turns.forEach((t, i) => {
-        const links = [...t.text.matchAll(/\/share\/r\/([A-Za-z0-9_-]{16,})/g)].map((m) => m[1]!), fresh = links.some((l) => !seen.has(l))
-        for (const l of links) seen.add(l)
-        if (t.role !== 'agent' || !t.late) return
-        if (t.error || fresh || t.blocks.length || asked.some((at) => at > (times[i - 1] ?? 0) && at <= times[i]! + 60_000)) t.late = 'news'
-    })
     // The employee who goes on is given the answer of 小哈 too: it stands on the page already.
     return turns.filter((t) => t.role !== 'peer' || !given.some((g) => g.by && g.text.trim() === t.text.trim()))
 }
+
+/** The user asks how it goes, or says yes to what is there, and nothing else: that is about what was said before it. */
+const HOW_IS_IT = /^.{0,16}(?:如何了|怎么样了|咋样了|好了[吗没么]|好了没有|完了[吗没么]|完成了[吗没么]|上线了[吗没么]|有了吗|进展|进度|有结论|有结果|还没好|没好[吗啊])[^\n]{0,14}$/
+const SAYS_YES = /^(?!.*(?:不|别|[？?]))(?=.{1,24}$).*(?:上线|继续|接着|就这个|就按|推送|合并|发布|做吧|可以|好的|同意|确定)/
+const goesOn = (text: string) => { const t = cutBackground(text).text.replace(/^\[\w+\]\s*/, '').trim(); return HOW_IS_IT.test(t) || SAYS_YES.test(t) }
+
+/** The words that started a round, handed in as if they were the answer. */
+const RAW_ROUND = /^\s*\[(?:trigger|notice|result|deliver|tell|ask|message)\]\s+(?:from|line\/)/
+/** Not said by anybody: a picture that was read, and what a hook answered. */
+const TOOL_WORDS = /^\s*(?:\[Image: original \d|Stop hook feedback:)/
 
 /** A round starts here: words of the user, or of another employee to this one. */
 const opens = (t: Turn) => (t.role === 'me' && !t.waiting) || (t.role === 'peer' && t.way !== 'told')
@@ -703,10 +721,10 @@ export function domainName(d: string): string {
     return /^[a-z]/.test(t) ? t[0].toUpperCase() + t.slice(1) : t
 }
 
-/** A title that is an id, not words: 「main」「key」「key:shop-ops」「shop-ops」「run_2」. */
+/** A title that is an id, not words: 「main」「key:shop-ops」「shop-ops」「run_2」, or the kind of the line, which the hub sends when it has no words (「session」). */
 export function isMachineTitle(t: string | null | undefined): boolean {
     const x = (t ?? '').trim()
-    return !x || /^(main|key)$/.test(x) || /^[a-z][a-z0-9]*(?:[-_:.][a-z0-9]+)+$/.test(x)
+    return !x || (LINE_KINDS as readonly string[]).includes(x) || /^[a-z][a-z0-9]*(?:[-_:.][a-z0-9]+)+$/.test(x)
 }
 
 /**
@@ -1091,11 +1109,11 @@ export function createHubSource(link: HubLink): DataSource & { follow: Follow } 
         return read ? read.title : call('itemGet', { params: { lineId: id } }).then((x) => x.item.title).catch(() => null)
     }
 
-    /** The newest questions, answered or not. A new one makes only the list of open ones old (reads.ts), so both are read. */
+    /** The newest questions, open or answered. Which ones are open the list of open ones says: a new one makes only that list old (reads.ts), and one that was put off is not in it. */
     const decisions = async (): Promise<InboxItemV2[]> => {
-        const [all, open] = await Promise.all([call('inboxList', { query: { status: 'all', kind: 'decision', limit: 100 } }), call('inboxList', { query: { status: 'open', limit: 200, per: 'kind' } }).catch(() => ({ items: [] as InboxItemV2[] }))])
-        const has = new Set(all.items.map((i) => i.id))
-        return [...open.items.filter((i) => i.kind === 'decision' && !has.has(i.id)), ...all.items]
+        const [all, open] = await Promise.all([call('inboxList', { query: { status: 'all', kind: 'decision', limit: 100 } }), call('inboxList', { query: { status: 'open', limit: 200, per: 'kind' } }).catch(() => null)])
+        const asked = open?.items.filter((i) => i.kind === 'decision'), has = new Set(asked?.map((i) => i.id))
+        return [...(asked ?? []), ...all.items.filter((i) => !has.has(i.id) && (!asked || i.status === 'done' || i.status === 'dismissed'))]
     }
 
     const nowFromDecision = (i: InboxItemV2): NowBlock | null => {
@@ -1269,12 +1287,12 @@ export function createHubSource(link: HubLink): DataSource & { follow: Follow } 
         async openItems() { return dressed(allItems('active')) },
         async items() {
             const items = await dressed(everyItem())
-            const n = (side: Item['side']) => items.filter((i) => i.side === side && !i.paused).length, held = items.filter((i) => i.side === 'team' && i.paused).length
+            const rows = items.filter((i) => !i.helper), n = (side: Item['side']) => rows.filter((i) => i.side === side && !i.paused).length, held = rows.filter((i) => i.side === 'team' && i.paused).length
             return {
                 // Paused items are not 在做 (else all of them read as 员工在做).
                 summary: `${n('ask')} 件要你定 · ${n('stuck')} 件卡住 · ${n('given')} 件交给你看 · ${n('team')} 件在做${held ? ` · ${held} 件暂停` : ''}`,
                 items,
-                doneCount: items.filter((i) => i.side === 'done').length,
+                doneCount: rows.filter((i) => i.side === 'done').length,
             }
         },
         async item(id): Promise<ItemDetail> {
@@ -1398,16 +1416,19 @@ export function createHubSource(link: HubLink): DataSource & { follow: Follow } 
             // 小哈 has the question of the user, so it does not wait for anybody to see it.
             const quick = !!item && isQuick(item.item), xiaoha = item?.deliveries.some((d) => d.sourceRef?.startsWith('quick:overseer')) ? await overseer() : undefined
             const turns = toTurns([...talk.items, ...msgs.items.filter((m) => m.waiting).map((m) => (quick ? { ...m, waiting: false } : m))], employeeId, optionLabels, staff, written.map((r) => ({ id: r.id, title: r.title, at: [r.writtenAt!, r.updatedAt] })),
-                (item?.deliveries ?? []).filter((d) => !d.reportId && d.lineId === id).map((d) => ({ id: d.id, text: d.text, at: d.createdAt, ...(d.sourceRef?.startsWith('quick:overseer') ? { by: xiaoha } : {}) })), asks.map((x) => x.createdAt))
+                (item?.deliveries ?? []).filter((d) => !d.reportId && d.lineId === id).map((d) => ({ id: d.id, text: d.text, at: d.createdAt, ...(d.sourceRef?.startsWith('quick:overseer') ? { by: xiaoha } : {}) })), item?.item.line.kind !== 'main' && item?.item.line.kind !== 'key')
             // How each answer came about hangs on the last words of its round.
             const at = new Map([...talk.items.map((m) => [m.id, m.createdAt] as const), ...(item?.deliveries ?? []).map((d) => [`given:${d.id}`, d.createdAt] as const)]), works = keepWork(id, msgs.work)
-            for (const w of works) if (w.until !== null) { const t = turns.findLast((x) => x.role === 'agent' && !!at.get(x.id) && at.get(x.id)! >= w.since && at.get(x.id)! <= w.until! + 5_000); if (t?.role === 'agent') t.work = w }
+            for (const w of works) if (w.until !== null) { const t = turns.findLast((x) => x.role === 'agent' && !!at.get(x.id) && at.get(x.id)! >= w.since && at.get(x.id)! <= w.until! + 5_000); if (t?.role === 'agent') { t.work = w; if (t.aside === 'step' && !TOOL_WORDS.test(t.text)) delete t.aside } }
             // Open decisions of this line hang under the last answer.
             const lastAgent = [...turns].reverse().find((t) => t.role === 'agent')
             if (lastAgent && lastAgent.role === 'agent') for (const a of asks) { const d = inboxDecision(a); if (d) lastAgent.blocks.push({ kind: 'ask', decision: d }) }
             const st = !item ? 'done' : item.item.line.kind === 'main' || item.item.line.kind === 'key' ? lineState(item.item.line.status, isHeld(item.item)) : toItem(item.item).state
             // Busy also after it handed in: then the status of the line stays 「交了」 while it works on what the user said next.
             const last = turns.at(-1), busy = msgs.busy ?? (item?.item.line.status === 'running' && last?.role === 'me')
+            // The round that runs has not come to its end: what it said so far was said on the way.
+            const runs = works.at(-1)
+            if (busy && runs?.until === null) for (const t of turns) if (t.role === 'agent' && !t.error && (at.get(t.id) ?? 0) >= runs.since && !t.id.startsWith('given:')) t.aside ??= 'step'
             // It stands after what it works on, in front of the words that wait their turn. Left out while words waited, the page of the
             // running one said 「还没答」 and stood still, as if the new words had broken it off.
             const queue = turns.findIndex((t) => t.role === 'me' && t.waiting), here = queue < 0 ? turns.length : queue
@@ -1526,7 +1547,7 @@ export function createHubSource(link: HubLink): DataSource & { follow: Follow } 
         async memory(): Promise<MemoryOverview> {
             const [book, inbox, n, cards] = await Promise.all([call('memoryBook'), decisions().then((items) => ({ items })), names(), call('employeeList').then((r) => r.items).catch(() => [] as Resp<'employeeList'>['items'])])
             const asks: MemoryAsk[] = inbox.items
-                .filter((i): i is Extract<InboxItemV2, { kind: 'decision' }> => i.kind === 'decision' && i.payload.source.startsWith('memory:') && i.status !== 'dismissed')
+                .filter((i): i is Extract<InboxItemV2, { kind: 'decision' }> => i.kind === 'decision' && i.payload.source.startsWith('memory:') && !!inboxDecision(i))
                 .map((i) => {
                     const d = inboxDecision(i)!
                     // payload.source = 'memory:<conflict|promote|facet_value|layer|domain>:<id>'
@@ -1625,7 +1646,11 @@ export function createHubSource(link: HubLink): DataSource & { follow: Follow } 
         async dangers(itemId) {
             const r = await call('inboxList', { query: { status: 'all', limit: 100, per: 'kind', rule: DANGER_RULE, under: itemId } })
             // An older hub does not know the filter and answers with everything.
-            return r.items.filter((i) => i.kind === 'fault' && i.payload.ruleKey === DANGER_RULE).map((i) => ({ id: i.id, what: i.title.replace(/^(?:危险命令：|Dangerous command: )/, ''), employeeId: i.employeeId, item: i.lineId ? r.itemOf?.[i.lineId] ?? i.lineId : null, when: when(i.updatedAt), ...(i.count > 1 ? { times: i.count } : {}) }))
+            return r.items.flatMap((i) => {
+                if (i.kind !== 'fault' || i.payload.ruleKey !== DANGER_RULE) return []
+                const said = i.payload.target.startsWith('record:') ? /^依据：([\s\S]*?)\n退回：([\s\S]*)$/.exec(i.payload.detail) : null, unsaid = r.unsaid?.[i.id]
+                return [{ id: i.id, what: i.title.replace(/^(?:危险命令：|Dangerous command: )/, ''), employeeId: i.employeeId, item: i.lineId ? r.itemOf?.[i.lineId] ?? i.lineId : null, when: when(i.updatedAt), ...(i.count > 1 ? { times: i.count } : {}), ...(said ? { record: { why: said[1]!, back: said[2]! } } : {}), ...(unsaid ? { unsaid } : {}) }]
+            })
         },
         async notAsked(itemId) {
             const { items } = await call('askHeld', { query: {} })

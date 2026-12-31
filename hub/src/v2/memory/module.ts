@@ -1,11 +1,13 @@
 /**
  * memory context module: write pipeline, registries, injection, hybrid search, recall booking,
- * nightly tidy, morning report, generated MEMORY.md.
+ * nightly tidy, generated MEMORY.md.
  */
 import { join } from 'node:path'
 import { BACKGROUND_MARK, type CoordinateSet, type EmbeddingPort, type JudgePort, type MemoryEntry, type MemoryStatus, type OutboxPayload, type Refusal, type StoredEvent } from '@matemind/protocol/v2'
 
 import type { V2Kernel, V2Module, V2Wiring } from '../kernel/ports'
+import { getLinesRuntime } from '../lines/runtime'
+import type { LineScheduler } from '../lines/scheduler'
 import { resolveJevApiKey } from './adapters/jev'
 import { lastingSentences, onlyAsks, readAnswer, withoutCard, worthKeeping } from './answer'
 import { carryOver } from './carry'
@@ -24,12 +26,20 @@ import { HOW_TO_NOTE } from './quoted'
 import { publicEntry } from './search'
 import { NO_CONFIG, readStartConfig, type StartConfig } from './start'
 import { MemoryService, parseScope } from './service'
+import { isUnjudged } from './unjudged'
 import { listDomains, memoryNode, memoryTree } from './tree'
 import { MemoryV2Store } from './store'
 import { lineContext, memorySearchTool, memoryWriteTool, noteOnCard, offlineJudge, withRoot } from './tools'
 
-/** The budget of the paid memory calls. Override: MATEMIND_V2_MEMORY_BUDGET_USD. */
-export const MEMORY_BUDGET_USD = Number(process.env.MATEMIND_V2_MEMORY_BUDGET_USD ?? 8)
+/** What the memory may spend on paid APIs in one day, from midnight to midnight on this machine. Override: MATEMIND_V2_MEMORY_BUDGET_USD. */
+export const MEMORY_BUDGET_USD = Number(process.env.MATEMIND_V2_MEMORY_BUDGET_USD ?? 0.5)
+/** The main line that hears when the day's budget is used up: the one of the supervisor (主管). Override: MATEMIND_V2_MEMORY_BUDGET_LINE. */
+export const budgetLine = (scheduler: Pick<LineScheduler, 'supervisorId' | 'store'>, ns: string): string | null => {
+    const set = process.env.MATEMIND_V2_MEMORY_BUDGET_LINE, boss = set ? null : scheduler.supervisorId()
+    return set || (boss ? scheduler.store.slotLine(ns, boss, 'main') : null)
+}
+/** The same words all day: the request id lets them through once a day, also after a restart. */
+export const BUDGET_USED_UP = '记忆模块今天的付费额度用完了，明天零点恢复。在那之前：用户的话不判断要不要记（记录写「unjudged」），他在卡上的选择只留记录、不记成规矩，交付用上了哪些记忆不统计，员工记的长笔记不留，新记忆不查重，搜索只按字面，重复的提问也认不出来。用户的话零点后用 hub/scripts/v2-memory-unjudged.ts 补判断。额度由 MATEMIND_V2_MEMORY_BUDGET_USD 定。'
 /** Local hour of the nightly tidy. */
 export const NIGHTLY_HOUR = Number(process.env.MATEMIND_V2_MEMORY_NIGHTLY_HOUR ?? 3)
 const RENDER_EVERY_MS = 2 * 60_000
@@ -59,7 +69,7 @@ export function createMemoryModule(options: MemoryModuleOptions = {}): V2Module 
             const apiKey = isDrill() || frozen ? null
                 : options.apiKey === undefined ? (process.env.MATEMIND_V2_MEMORY_OFFLINE === '1' ? null : resolveJevApiKey()) : options.apiKey
             const ledgerStore = new MemoryV2Store(kernel.db, kernel.namespace, now)
-            const ledger = new SpendLedger(ledgerStore, MEMORY_BUDGET_USD)
+            const ledger = new SpendLedger(ledgerStore, MEMORY_BUDGET_USD, () => new Date(now()).setHours(0, 0, 0, 0))
             const judge = apiKey ? new JevJudge(apiKey, ledger) : frozen ? frozenJudge : offlineJudge()
             const embedder = apiKey ? new OpenRouterEmbedder(apiKey, ledger) : null
             wiring.provide('judge', judge)
@@ -183,6 +193,19 @@ export function createMemoryModule(options: MemoryModuleOptions = {}): V2Module 
                 // Not waited for: a slow judge must not hold up the tick of everybody else. It runs once at a time and fails quietly.
                 void service.checkConflicts()
             })
+            // Used up means that nothing is judged for the rest of the day. A notice waits for a line that sleeps.
+            let lastBudget = 0, told = ''
+            wiring.onTick('memory.budget', async (at) => {
+                const day = localDay(at)
+                if (at - lastBudget < 60_000 || told === day) return
+                lastBudget = at
+                if (ledger.spent() < ledger.capUsd) return
+                await safely(async () => {
+                    const { scheduler } = getLinesRuntime(kernel), line = budgetLine(scheduler, kernel.namespace)
+                    if (line) await scheduler.post({ kind: 'system', component: 'memory' }, { requestId: `memory_budget:${day}`, to: [line], kind: 'notice', workLineId: line, senderLabel: 'Matemind', text: BUDGET_USED_UP })
+                    told = day
+                })
+            })
             let lastBackfill = 0
             wiring.onTick('memory.embed', async (at) => {
                 if (at - lastBackfill < 60_000) return
@@ -197,7 +220,7 @@ export function createMemoryModule(options: MemoryModuleOptions = {}): V2Module 
                 if (claimed.changes === 0) return
                 const started = Date.now()
                 try {
-                    const { steps } = await runNightly(service, { since: at - 24 * 3600_000 })
+                    const { steps } = await runNightly(service)
                     const ok = steps.every((step) => step.ok)
                     kernel.db.query("UPDATE memory_jobs SET status = ?, stats = ?, finished_at = ? WHERE job = 'nightly' AND day = ?")
                         .run(ok ? 'done' : 'failed', JSON.stringify(steps), kernel.clock.now(), day)
@@ -403,8 +426,9 @@ async function handleEvent(service: MemoryService, kernel: V2Kernel, event: Stor
 }
 
 /**
- * Outbox topic memory.ingest: a delivery (sourceRef "delivery:<id>") marks which recalled memories were
- * used and goes through the write pipeline. Idempotent on the outbox id (memory_changes actor "outbox:<id>").
+ * Outbox topic memory.ingest: a delivery (sourceRef "delivery:<id>") marks which recalled memories were used (one
+ * question to the judge, about $0.0001). It goes through the write pipeline only when start-memory.json says so
+ * (deliveryLessons); else its record says why not. Idempotent on the outbox id (memory_changes actor "outbox:<id>").
  * A failing judge or budget does not throw (the pipeline falls back), so the outbox does not loop.
  */
 export async function ingest(service: MemoryService, kernel: V2Kernel, payload: OutboxPayload<'memory.ingest'>, outboxId: string): Promise<'done' | 'already' | 'skipped'> {
@@ -420,7 +444,7 @@ export async function ingest(service: MemoryService, kernel: V2Kernel, payload: 
         service.store.change(null, 'ingest', actor, { sourceRef: payload.sourceRef, skipped: 'unsupported source' })
         return 'skipped'
     }
-    const delivery = kernel.db.query('SELECT id, line_id, text FROM deliveries WHERE id = ?').get(id) as { id: string; line_id: string; text: string } | null
+    const delivery = kernel.db.query('SELECT id, line_id, text, created_at FROM deliveries WHERE id = ?').get(id) as { id: string; line_id: string; text: string; created_at: number } | null
     if (!delivery) {
         service.store.change(null, 'ingest', actor, { sourceRef: payload.sourceRef, skipped: 'no such delivery' })
         return 'skipped'
@@ -428,10 +452,12 @@ export async function ingest(service: MemoryService, kernel: V2Kernel, payload: 
     const lineId = payload.lineId ?? delivery.line_id
     const used = await service.markUsed(lineId, { resultText: delivery.text }).catch(() => [] as string[])
     const line = lineContext(kernel.db, kernel.namespace, lineId)
-    const outcomes = line && delivery.text.trim().length >= 20 && !(line.employeeId && service.settings().ownNotes.has(line.employeeId))
-        ? await service.write({ text: delivery.text.slice(0, 6000), origin: 'agent', coordinates: line.coordinates, sourceRefs: [payload.sourceRef, `line:${lineId}`], actor: `line:${lineId}` })
+    const { deliveryLessons, ownNotes } = service.settings()
+    const skipped = !deliveryLessons ? 'lessons from deliveries are switched off' : !line ? 'no such line' : delivery.text.trim().length < 20 ? 'too short' : line.employeeId && ownNotes.has(line.employeeId) ? 'its employee takes notes itself' : null
+    const outcomes = line && !skipped
+        ? await service.write({ text: delivery.text.slice(0, 6000), origin: 'agent', coordinates: line.coordinates, sourceRefs: [payload.sourceRef, `line:${lineId}`], actor: `line:${lineId}`, at: delivery.created_at })
         : []
-    service.store.change(null, 'ingest', actor, { sourceRef: payload.sourceRef, used: used.length, outcomes: outcomes.map((outcome) => outcome.action) })
+    service.store.change(null, 'ingest', actor, { sourceRef: payload.sourceRef, used: used.length, outcomes: outcomes.map((outcome) => outcome.action), ...(skipped ? { skipped } : {}) })
     for (const outcome of outcomes) {
         if ('id' in outcome) kernel.events.append({ type: 'memory_written', lineId: lineId as never, data: { memoryId: outcome.id, action: outcome.action }, actor: `line:${lineId}` })
     }
@@ -441,14 +467,15 @@ export async function ingest(service: MemoryService, kernel: V2Kernel, payload: 
 /**
  * A message the user wrote into a line (sourceRef "message:<line_queue.id>", AD-21: line_queue read-only).
  * Only the user's own rows count (line_commands.actor_id = 'user', kind <> 'notice'). A cheap gate first:
- * only a lasting rule or preference goes on, as the user's words (active, undoable in the morning report).
+ * only a lasting rule or preference goes on, as the user's words (active, undoable).
  */
 export async function ingestUserMessage(service: MemoryService, kernel: V2Kernel, messageId: string): Promise<'done' | 'skipped' | 'already'> {
-    // One message is ingested once, whichever way it arrives (user_message event or memory.ingest).
+    // One message is ingested once, whichever way it arrives (user_message event or memory.ingest). One that no judge read may come again.
     const actor = `message:${messageId}`
-    if (kernel.db.query("SELECT 1 FROM memory_changes WHERE actor = ? AND action = 'ingest_message' LIMIT 1").get(actor)) return 'already'
-    const message = kernel.db.query(`SELECT q.text, q.work_line_id, c.request_id FROM line_queue q JOIN line_commands c ON c.id = q.command_id
-        WHERE q.id = ? AND c.actor_id = 'user' AND q.kind <> 'notice'`).get(messageId) as { text: string; work_line_id: string; request_id: string } | null
+    const before = kernel.db.query("SELECT detail FROM memory_changes WHERE actor = ? AND action = 'ingest_message' ORDER BY rowid DESC LIMIT 1").get(actor) as { detail: string } | null
+    if (before && !isUnjudged(before.detail)) return 'already'
+    const message = kernel.db.query(`SELECT q.text, q.work_line_id, q.created_at, c.request_id FROM line_queue q JOIN line_commands c ON c.id = q.command_id
+        WHERE q.id = ? AND c.actor_id = 'user' AND q.kind <> 'notice'`).get(messageId) as { text: string; work_line_id: string; created_at: number; request_id: string } | null
     // What Matemind added under the words is not what the user said, and neither is the card they wrote on.
     if (message) message.text = withoutCard(message.text.split(BACKGROUND_MARK)[0]!)
     if (!message || message.text.trim().length < 8) {
@@ -464,12 +491,13 @@ export async function ingestUserMessage(service: MemoryService, kernel: V2Kernel
         service.store.change(null, 'ingest_message', actor, { skipped })
         return 'skipped'
     }
-    let lasting = 0
+    let lasting = 0, unjudged: string | null = null
     try {
         const [gate] = await kernel.judge.ask([{ id: 'lasting', type: 'yes_no', candidate: message.text.slice(0, 1500), instructions: 'Does `candidate`, a message the user typed to an agent, state a preference, rule or correction that should still guide agents in future, unrelated tasks? Task instructions, status checks and approvals do not count.' }])
         lasting = gate?.probabilities.yes ?? 0
-    } catch {
-        lasting = 0 // judge down or budget used up: do not guess that a message is a rule
+    } catch (error) {
+        // Judge down or budget used up: do not guess that a message is a rule, and do not write down that it is none.
+        unjudged = error instanceof Error ? error.message.slice(0, 200) : String(error)
     }
     let outcomes: string[] = []
     const line = lineContext(kernel.db, kernel.namespace, message.work_line_id)
@@ -478,14 +506,14 @@ export async function ingestUserMessage(service: MemoryService, kernel: V2Kernel
     if (!own && lasting >= JUDGE.lasting + 0.1) {
         const words = service.reads ? message.text : lastingSentences(message.text)
         const coordinates = line?.coordinates ?? withRoot({}, kernel.db, kernel.namespace)
-        const written = answer ? [await service.writeAnswer(answer, { coordinates, sourceRefs: [`message:${messageId}`, `report_answer:${message.request_id.slice(4)}`, `line:${message.work_line_id}`], actor: 'user' })].flatMap((outcome) => outcome ?? [])
-            : !words ? [] : await service.write({ text: words.slice(0, 1500), origin: 'user_said', coordinates, sourceRefs: [`message:${messageId}`, `line:${message.work_line_id}`], actor: 'user' })
+        const written = answer ? [await service.writeAnswer(answer, { coordinates, sourceRefs: [`message:${messageId}`, `report_answer:${message.request_id.slice(4)}`, `line:${message.work_line_id}`], actor: 'user', at: message.created_at })].flatMap((outcome) => outcome ?? [])
+            : !words ? [] : await service.write({ text: words.slice(0, 1500), origin: 'user_said', coordinates, sourceRefs: [`message:${messageId}`, `line:${message.work_line_id}`], actor: 'user', at: message.created_at })
         outcomes = written.map((outcome) => outcome.action)
         for (const outcome of written) {
             if ('id' in outcome) kernel.events.append({ type: 'memory_written', lineId: message.work_line_id as never, data: { memoryId: outcome.id, action: outcome.action }, actor: 'user' })
         }
     }
-    service.store.change(null, 'ingest_message', actor, { lasting: Number(lasting.toFixed(2)), outcomes, ...(own ? { own } : {}) })
+    service.store.change(null, 'ingest_message', actor, { ...(unjudged === null ? { lasting: Number(lasting.toFixed(2)), judged: true } : { unjudged }), outcomes, ...(own ? { own } : {}) })
     return 'done'
 }
 

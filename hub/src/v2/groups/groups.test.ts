@@ -17,7 +17,7 @@ const PEOPLE = [['V', '橱窗编辑', '负责短视频和封面'], ['W', '网站
 async function app() {
     const store = new Store(':memory:'), db = store.database, clock = new VirtualClock(Date.UTC(2026, 11, 23, 1))
     for (const [id, name] of PEOPLE) store.employees.insert({ id, namespace: 'default', name, emoji: null, status: 'active', homePath: name, machineId: 'm1', directory: '/tmp', agent: 'claude', model: null, permissionMode: null, accountGroup: null, timezone: 'Asia/Tokyo', dailyResetHour: 4, compactThreshold: 0.75, webhookSlug: null })
-    const v2 = await bootV2({ db, clock, modules: [inboxModule, createIdentityModule({ files: { read: (home, f) => (f === 'SOUL.md' ? `- 我是谁：${PEOPLE.find((p) => p[1] === home)?.[2]}` : null) } }), linesModule, groupsModule, createPlanModule()] })
+    const v2 = await bootV2({ db, clock, modules: [inboxModule, createIdentityModule({ files: { read: (home, f) => (f === 'SOUL.md' ? `- 我是谁：${PEOPLE.find((p) => p[1] === home)?.[2]}` : null) } }), linesModule, groupsModule, createPlanModule({ split: true })] })
     db.run('PRAGMA foreign_keys = ON')
     for (const [id, position] of [['S', 'supervisor'], ['X', 'overseer']]) db.query(`INSERT OR REPLACE INTO employee_roles (namespace, employee_id, position, updated_at) VALUES ('default', ?, ?, 0)`).run(id!, position!)
     const runner = new FakeRunner(), s = getLinesRuntime(v2.kernel).scheduler

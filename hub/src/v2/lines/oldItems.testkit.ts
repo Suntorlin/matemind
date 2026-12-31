@@ -6,6 +6,7 @@ import type { Database } from 'bun:sqlite'
 import { LINE_KIND_REGISTRY, type ItemStanding } from '@matemind/protocol/v2'
 import type { V2Kernel } from '../kernel/ports'
 import { lastProgress, stuckAfterMs } from '../monitor/stuck'
+import { Helpers } from './helpers'
 import { XIAOHA_NOTE, safeLine, type Conclusion } from './conclusion'
 import { toConversation } from './conversation'
 import { asBefore, hasOpenCard, runOf } from './runReports'
@@ -163,9 +164,25 @@ function conclusionOf(db: Database, lineId: string): Conclusion | null {
 
 export function oldItems(kernel: V2Kernel, rt: LinesRuntime) {
     const s = rt.scheduler, db = kernel.db, standings = () => new Standings(kernel, s)
+    /** What employees sent out by themselves counts in the item it was sent out for. Each line is looked at anew. */
+    const isOver = (l: LineRow) => l.status === 'closed' || l.status === 'failed'
+    const whole = (l: LineRow): LineRow[] => {
+        const open = isOver(l) ? [] : (db.query(`SELECT id FROM work_lines WHERE status NOT IN ('closed','failed') ORDER BY created_at, rowid`).all() as { id: string }[]).filter((x) => { const h = new Helpers(db, kernel.namespace); return h.is(x.id) && h.rowOf(x.id) === l.id })
+        return [...s.store.subtree(l.id), ...open.flatMap((x) => s.store.subtree(x.id))]
+    }
+    const helperOf = (l: LineRow, at: Standings): string | null | undefined => {
+        const h = new Helpers(db, kernel.namespace)
+        if (!h.is(l.id)) return undefined
+        if (isOver(l)) return null
+        const id = h.rowOf(l.id), row = id ? s.line(id) : null
+        if (!row || row.kind === 'main' || at.of(row, whole(row)).out === 'over') return null
+        const since = (db.query(`SELECT created_at AS at FROM line_rounds WHERE destination_line_id = ? AND status = 'completed' ORDER BY finished_at DESC, rowid DESC LIMIT 1`).get(l.id) as { at: number } | null)?.at ?? 0
+        const given = Math.max(0, ...s.store.deliveriesOf(l.id).map((d) => d.created_at))
+        return at.of(l, whole(l)).place === 'given' && given < since ? null : row.id
+    }
     const itemSummary = (l: LineRow, at = standings()) => {
         const spec = s.store.spec(l.id)
-        const all = s.store.subtree(l.id), sub = all.slice(1), { busy, ...standing } = at.of(l, all)
+        const all = whole(l), helper = helperOf(l, at), sub = all.slice(1), { busy, ...standing } = at.of(l, all)
         const run = l.upstream === 'schedule' ? runOf(db, l.id) : null
         const kids = { n: sub.length, a: sub.filter((k) => ['opening', 'running', 'blocked'].includes(k.status)).length } // one that handed in helps no more
         const last = s.store.deliveriesOf(l.id).at(-1) ?? null
@@ -187,6 +204,7 @@ export function oldItems(kernel: V2Kernel, rt: LinesRuntime) {
             conclusion: conclusionOf(db, l.id)?.text ?? null,
             lastActivityAt: Math.max(l.updated_at, activity ?? 0, last?.created_at ?? 0),
             legacyRef: spec?.legacy_ref ?? null,
+            ...(helper !== undefined ? { helper: { of: helper } } : {}),
             ...(run ? { schedule: { id: run.scheduleId, name: run.name, reports: run.reports, quiet: run.quiet, at: run.at } } : {}),
         }
     }

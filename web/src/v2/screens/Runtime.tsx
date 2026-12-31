@@ -7,6 +7,7 @@ import { useNumbers } from './numbers'
 import { Stuck, homeOf } from './Home'
 import { useItemActions } from './itemActions'
 import { Release } from './release'
+import { OpRecord } from './opRecord'
 import { totals } from './Overview'
 
 /** 运行情况, one line a thing: what the user must do, what is stuck, 遗留问题, what runs, what is off, the machines; what happened stands next to it. */
@@ -66,7 +67,7 @@ function Now(props: { s: Sorted; unread: boolean }) {
             <Things title="开着的员工" unit="位" list={awake} trial={trial} />
             <Things title="暂停的员工" unit="位" list={asleep} trial={trial} />
             <Things title="单独暂停的" list={held} trial={trial} />
-            <Dangers />
+            <Records />
             {machines.length || accounts.length ? (
                 <Section title="机器和账号">
                     <Gear icon={IconMachine} label="在线的机器" items={machines.map((m) => ({ id: m.id, name: m.name, ok: m.online, title: `${m.online ? '在线' : '不在线'}${m.sessions ? `，开着 ${m.sessions} 个会话` : ''}` }))} />
@@ -143,16 +144,11 @@ function Issue(props: { e: InboxEntry }) {
     )
 }
 
-/** 危险命令 that were run. It is a record: nothing to press, a row opens where it was run. */
-function Dangers() {
-    const q = useDangers(), items = useItems().data?.items ?? [], people = useEmployeeMap()
-    if (q.isError) return <p className="m-note">危险命令的记录没取到。</p>
-    if (!q.data?.length) return null
-    return (
-        <Section title="危险命令" note={`最近 ${q.data.length} 条，只作记录`}>
-            <Cut items={q.data} label="危险命令" unit="条">{(d) => { const name = people.get(d.employeeId ?? '')?.name; return <Row key={d.id} small who={d.employeeId} title={d.what} note={items.find((i) => i.id === d.item)?.title ?? (name ? `${name}的对话` : undefined)} end={d.times ? `${d.times} 次，${d.when}` : d.when} to={d.item ? P.item(d.item) : undefined} /> }}</Cut>
-        </Section>
-    )
+/** 操作记录. */
+function Records() {
+    const q = useDangers(), items = useItems().data?.items ?? []
+    if (q.isError) return <p className="m-note">操作记录没取到。</p>
+    return q.data?.length ? <OpRecord list={q.data} titleOf={(id) => items.find((i) => i.id === id)?.title} /> : null
 }
 
 const clock = (at: number) => new Date(at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })

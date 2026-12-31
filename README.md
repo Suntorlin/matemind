@@ -15,7 +15,7 @@ The first mate for your AI coding agents.
 
 <sub>Recorded in the live demo. All data is made up.</sub>
 
-> **English and Chinese.** Matemind starts in the language of your browser. Change it in Me → Settings → Language. In English, two parts are not ready yet: a request is not split up (all of it goes to the supervisor, who hands it out), and phone notifications are in Chinese.
+> **English and Chinese.** Matemind starts in the language of your browser. Change it in Me → Settings → Language. In English, two parts are not ready yet: Matemind finds an employee only when you write the name (all else goes to the supervisor, who hands it out), and phone notifications are in Chinese.
 
 ## What is Matemind
 
@@ -31,9 +31,9 @@ Matemind runs on your own machines. You control it from a phone or a browser.
 
 **You think of something and do not want to manage it**
 
-Write one line and go on with your day. An employee takes it. Work that fits nobody goes to the supervisor.
+Write one line and go on with your day. An employee takes it and starts at once. Work that fits nobody goes to the supervisor.
 
-<img alt="One line in the box, above the inbox" src="docs/assets/screenshots/scene-say-en.png">
+<img alt="The box above the inbox, and a note that says who got the work" src="docs/assets/screenshots/scene-say-en.png">
 
 </td><td width="50%" valign="top">
 
@@ -82,7 +82,7 @@ Say who does what and when. If a run fails, the page says why.
 | You want | Matemind does |
 |---|---|
 | Less to manage | One box for everything. Each item has one owner, and a supervisor for the rest. |
-| Fewer questions | Only five kinds of things reach the inbox. Each question comes with options. |
+| Fewer questions | Only four kinds of things reach the inbox. Each question says what it is about and what each option costs. |
 | To trust the result | Reports with evidence. Mark a passage, write a note, send it back. |
 | Work that does not stop | It sees stuck work, tries one repair, and tells you once if that does not help. |
 | Not to repeat yourself | Rules with your own words, for everybody, one employee or one topic. |
@@ -94,7 +94,7 @@ Say who does what and when. If a run fails, the page says why.
 
 #### Say what you want
 
-- **One box.** Write one thing, or many things in one message. Matemind splits them into items and shows the plan. You change the plan before the work starts.
+- **One box.** One message is one item, for one employee. The work starts at once. A message under the box says who got it: take it back, or give it to somebody else. To get several items from one message, and a plan to check first, start the hub with `MATEMIND_V2_SPLIT_WORK=1`.
 - **Items.** Each piece of work is an item with one owner. You can put a new item aside for later, pause it, or give it to another employee.
 - **Supervisor**, named 主管 on a new install. Work that you give to nobody goes to the supervisor. The supervisor does it, or gives it to the right employee.
 - **Employees.** Add an employee with a name and one sentence about the job. Each employee has a folder, rules and a memory. An employee can split work into clones that run at the same time.
@@ -102,11 +102,13 @@ Say who does what and when. If a run fails, the page says why.
 
 #### Decide less
 
-- **Inbox.** Only five kinds of things reach you: decisions, finished work, a broken rule, a fault that Matemind could not repair, and the daily digest.
-- **Decisions with options.** An agent asks with the `ask_user` tool. You get options, and one of them can be the recommendation. When none of them fits, you write your own answer. It goes back to the session that waits.
+- **Inbox.** Only four kinds of things reach you: decisions, finished work, a broken rule, and a fault that Matemind could not repair. When the matter of a fault is over, its card goes away.
+- **Decisions with options.** An agent asks with the `ask_user` tool. You see what it is about, the pictures, and what each option is good for or costs. One option can be the recommendation. When none of them fits, you write your own answer. It goes back to the session that waits. When you only ask something back, the question stays open. A new question in a report waits 15 minutes, because agents often correct a report right after it is out.
 - **Review one by one.** Go through all open decisions: the report on the left, the decision on the right.
 - **Reports.** Agents write reports. You can mark a passage, write a note, and send all notes back in one message. A report can have a public share link that works without a login.
 - **Handover.** In the morning you see what was finished overnight, what was decided without you, and what was sent back.
+- **Stop.** Start a message in an item with 「停」. The employee ends the step that runs, stops, and reads your words next. An English “stop” is an ordinary message for now.
+- **Record of actions.** Me → Activity lists the pushes, releases, merges and other risky commands that agents ran. It says which ones have no reason written down.
 - **Gallery.** Put good reports on a wall. Show one to other people with its share link.
 
 #### Keep watch

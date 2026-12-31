@@ -37,6 +37,32 @@ describe('ItemsPage', () => {
         expect(screen.queryByRole('region', { name: '做完的' })).toBeNull()
     })
 
+    it('what an employee sent out by itself has no row and is in no number', async () => {
+        const one = many(1)[0]!, base = { ...one, side: 'team' as const, state: 'busy' as const, status: '在做', paused: false, migrated: undefined }
+        renderPage(<ItemsPage />, withItems([{ ...base, id: 'x', title: '做一个发布片' }, { ...base, id: 'h', title: '模板', helper: { of: 'x' } }, { ...base, id: 'o', title: '自己开的', side: 'done', state: 'done', helper: { of: null } }]))
+        expect(await screen.findByText('做一个发布片')).toBeTruthy()
+        expect(within(screen.getByRole('region', { name: '在做的' })).getAllByRole('listitem')).toHaveLength(1)
+        expect(screen.queryByText('模板')).toBeNull()
+        expect(screen.queryByRole('region', { name: '做完的' })).toBeNull()
+    })
+
+    it('the dialogue of an employee: 关闭 asks nothing and can be taken back; no 重命名, no 合成, and 挂起 does not stop the employee', async () => {
+        const closeItem = vi.fn(async () => {}), reopenItem = vi.fn(async () => {}), snoozeWork = vi.fn(async () => {}), markItems = vi.fn(async () => {}), title = '在吗（和推广策划的对话）'
+        renderPage(<ItemsPage />, withItems([{ ...many(1)[0]!, id: 'm', title, side: 'team', state: 'busy', status: '在做', paused: false, migrated: undefined, running: true, resident: true, reopens: true }], { closeItem, reopenItem, snoozeWork, markItems }))
+        const menu = async () => fireEvent.contextMenu(await screen.findByText(title))
+        await menu()
+        expect(screen.getAllByRole('menuitem').map((x) => x.textContent)).toEqual(['挂起', '置顶', '多选', '关闭'].map((x) => expect.stringContaining(x)))
+        fireEvent.click(screen.getByRole('menuitem', { name: /挂起/ }))
+        fireEvent.click(await screen.findByRole('menuitem', { name: /两天后/ }))
+        await waitFor(() => expect(markItems).toHaveBeenCalled())
+        expect(snoozeWork).not.toHaveBeenCalled()
+        await menu()
+        fireEvent.click(screen.getByRole('menuitem', { name: /关闭/ }))
+        await waitFor(() => expect(closeItem).toHaveBeenCalledWith('m'))
+        fireEvent.click(await screen.findByRole('button', { name: '重启' }))
+        await waitFor(() => expect(reopenItem).toHaveBeenCalled())
+    })
+
     it('a row opens the item itself', async () => {
         renderPage(<ItemsPage />)
         expect((await screen.findByText('读书会第一期')).closest('a')?.getAttribute('href')).toBe('/items/i-x')

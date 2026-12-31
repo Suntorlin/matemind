@@ -9,6 +9,8 @@ import { Button, ContextMenu, Fail, Field, IconApart, IconCheck, IconClock, Icon
 
 const RESTARTED = '重启了，说一句就接着做'
 export const isPaused = (i: Item) => (i.side === 'team' && !!i.paused) || (i.side === 'note' && i.pauseReason === 'user')
+/** What has a row on 事项. Not what an employee sent out by itself: that is on the page of the employee. */
+export const withRow = (items: Item[]) => items.filter((i) => !i.helper)
 export const isBusy = (i: Item) => i.side === 'team' && !i.paused
 /**
  * Handed over, but not started: on trial the hub changes the owner and keeps the hold. Read from what the hub returns, so
@@ -49,10 +51,10 @@ const keepAsked = () => { try { localStorage.setItem(ASKED, '1') } catch { /* no
 /** 重启 cannot bring back all of it. */
 const forGood = (i: Item) => flat([i]).some((m) => m.side !== 'done' && !m.reopens)
 /** 关闭 asks once when it breaks off work or takes several with it. What 重启 cannot bring back asks always. */
-const asksFirst = (i: Item) => forGood(i) || ((isBusy(i) || !!i.running || !!i.bunch) && !wasAsked())
+const asksFirst = (i: Item) => !i.resident && (forGood(i) || ((isBusy(i) || !!i.running || !!i.bunch) && !wasAsked()))
 const isNote = (i: Item) => i.side === 'note' && i.pauseReason !== 'user'
-/** Work that can stand still for a while: handed over and not done. A thing only written down stands still already. */
-export const canPause = (i: Item) => i.side !== 'done' && !isNote(i) && !i.paused && !i.quick
+/** Work that can stand still for a while: handed over and not done. A thing only written down stands still already. The dialogue of an employee does not: that would stop all their work. */
+export const canPause = (i: Item) => !i.resident && i.side !== 'done' && !isNote(i) && !i.paused && !i.quick
 export const canGoOn = (i: Item) => i.side !== 'done' && !!i.paused && (!isNote(i) || isStopped(i))
 /** Handed over and then stopped by somebody else than the user (维护, 试用): it stood under 「等放开」 with nothing to press. */
 const isStopped = (i: Item) => i.side === 'note' && !!i.pauseReason && i.pauseReason !== 'user' && !isUnstarted(i.pauseReason)
@@ -161,10 +163,10 @@ export function useItemActions(options: { onSelect?: (i: Item) => void; onLeave?
         ...(canGoOn(i) && !isSnoozed(i) ? [{ label: goOnWord(i), icon: <IconRun />, onPick: () => actions.resume(i) }] : []),
         ...(i.side === 'given' && !isSnoozed(i) ? [{ label: '知道了', icon: <IconCheck />, onPick: () => actions.see(i) }] : []),
         { label: i.pinned ? '取消置顶' : '置顶', icon: <IconPin />, onPick: () => actions.pin(i) },
-        { label: '重命名', icon: <IconRename />, onPick: () => setNaming(i) },
+        ...(i.resident ? [] : [{ label: '重命名', icon: <IconRename />, onPick: () => setNaming(i) }]),
         ...(options.onSelect ? [{ label: '多选', icon: <IconCheck />, onPick: () => options.onSelect!(i) }] : []),
         ...(i.group && i.group.summaryLineId !== i.id ? [{ label: '从这件里拿出来', icon: <IconApart />, onPick: () => actions.leave(i) }] : i.group === null && options.onSelect ? [{ label: '合成一件事', icon: <IconJoin />, onPick: () => { options.onSelect!(i); toast('再选几件，点下面的「合成一件事」') } }] : []),
-        ...(i.side !== 'done' ? [{ label: '关闭', icon: <IconDone />, onPick: () => actions.close([i]), gap: true }] : i.reopens ? [{ label: '重启', icon: <IconRedo />, onPick: () => actions.restart([i]), gap: true }] : []),
+        ...(i.side !== 'done' ? [{ label: '关闭', icon: <IconDone />, onPick: () => actions.close([i]), gap: true }] : i.reopens && !i.resident ? [{ label: '重启', icon: <IconRedo />, onPick: () => actions.restart([i]), gap: true }] : []),
     ]
     const node: ReactNode = (
         <>

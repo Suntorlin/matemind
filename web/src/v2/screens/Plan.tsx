@@ -7,6 +7,7 @@ import { nameFor } from '../api/together'
 import type { Attachment } from '../api/model'
 import { Avatar, Body, Button, Carries, Empty, Fail, FullScreen, HeardRow, IconClip, JoinLine, ListRow, InlineEdit, P, Pick, Row, Rows, Said, SearchBox, Sheet, Stat, TextButton, Whole, Xiaoha, clearToast, plain, putBack, toast, useEmployeeMap, useGo, useStaffChoices, orAgain, why, type ComposerInput } from '../kit'
 import { isRead, useDisown } from './apart'
+import { PlanOne } from './PlanOne'
 import { RunPick, runWords } from './RunPick'
 
 /** One part and what became of it. */
@@ -65,7 +66,7 @@ type Swap = { lineId: string; title: string; employeeId: string | null }
 type Open = { plan: Plan; from: Sent; begun: Begun[]; made: Made; keep: (parts: PlanPart[], groups: PlanGroup[]) => void; done: () => void; leave: () => void }
 
 /**
- * Text in, work out. One thing starts at once, with 换人 and 撤回 in the toast. Several things open the plan first.
+ * Text in, work out. One thing starts at once, with 换人 and 撤回 in the toast. Several things (MATEMIND_V2_SPLIT_WORK=1) open the plan first.
  * send() settles when the work started; it rejects when the user leaves the plan, so the box keeps the words.
  */
 export function useCompose() {
@@ -171,11 +172,17 @@ export function useCompose() {
         }
         await new Promise<void>((done, leave) => setOpen({ plan: p, from: input, begun, made, keep: (parts, groups) => keep(parts, !begun.length, groups), done: () => { kept.delete(source); done() }, leave: () => leave(new Error('left the plan')) }))
     }
+    const left = (n: number) => {
+        const o = open!
+        setOpen(null)
+        // It looked sent: the page had come and gone.
+        if (n || !o.begun.length) { o.leave(); toast(o.begun.length ? `还有 ${n} 件没交代，字还在框里` : '还没交代出去，字还在框里') } else o.done()
+    }
+    const over = (parts: PlanPart[], r: PlanRun, groups: PlanGroup[]) => { const o = open!; setOpen(null); o.done(); void say(o, parts, r, true, groups); go(P.home) }
     const layer = (
         <>
-            {open ? <PlanScreen plan={open.plan} begun={() => open.begun.map((b) => b.part.id)} attachments={open.from.attachments} onKeep={open.keep} onSome={(parts, r, groups) => void say(open, parts, r, false, groups)}
-                onExit={(left) => { setOpen(null); if (left || !open.begun.length) { open.leave(); /* It looked sent: the page had come and gone. */ toast(open.begun.length ? `还有 ${left} 件没交代，字还在框里` : '还没交代出去，字还在框里') } else open.done() }}
-                onDone={(parts, r, groups) => { setOpen(null); open.done(); void say(open, parts, r, true, groups); go(P.home) }} /> : null}
+            {open ? open.plan.whole ? <PlanOne plan={open.plan} attachments={open.from.attachments} onKeep={open.keep} onExit={left} onDone={over} />
+                : <PlanScreen plan={open.plan} begun={() => open.begun.map((b) => b.part.id)} attachments={open.from.attachments} onKeep={open.keep} onSome={(parts, r, groups) => void say(open, parts, r, false, groups)} onExit={left} onDone={over} /> : null}
             {swap ? <SwapSheet swap={swap} onClose={() => setSwap(null)} /> : null}
         </>
     )

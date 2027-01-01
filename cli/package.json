@@ -1,7 +1,7 @@
 {
   "name": "matemind",
   "version": "0.16.0",
-  "description": "The first mate for your AI coding agents: understands what you want, splits it into tasks, and gives you the bottom line.",
+  "description": "The first mate for your AI coding agents: say what you want; they do the work and bring you what needs your call.",
   "author": "Kirill Dubovitskiy & weishu",
   "license": "AGPL-3.0-only",
   "type": "module",

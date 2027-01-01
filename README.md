@@ -5,7 +5,9 @@
 
 English | [简体中文](README.zh-CN.md)
 
-**Say what you want. Matemind splits it up, keeps watch, and gives you the bottom line.**
+# Many sessions. One agency.
+
+**Say what you want. Your agents do the work and bring you what needs your call.**
 
 The first mate for your AI coding agents.
 

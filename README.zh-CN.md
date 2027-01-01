@@ -5,7 +5,9 @@
 
 [English](README.md) | 简体中文
 
-**你只管说要什么。Matemind 帮你拆、帮你盯、给你结论。**
+# Many sessions. One agency.
+
+**你只管说要什么。你的 AI 员工去做，要你拿主意的再来找你。**
 
 你的 AI 编程团队的大副。
 

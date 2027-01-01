@@ -10,6 +10,7 @@ on:
         paths:
             - 'web/**'
             - 'shared/**'
+            - 'docs/assets/film/**'
             - '.github/workflows/demo.yml'
     workflow_dispatch:
 

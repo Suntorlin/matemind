@@ -39,9 +39,10 @@ precacheAndRoute(self.__WB_MANIFEST)
 
 // Deep links (/sessions/<id>...) open the app shell even with no network; server-rendered and API
 // paths are left alone. /cdn-cgi/ is Cloudflare's: its login comes back through it, and an app page there loses the login.
+// A film (.mp4, the demo site has one) is a file to play, not a page of the app.
 // Resolved against the scope so a build under a sub-path (VITE_BASE_URL) finds its own shell.
 registerRoute(new NavigationRoute(createHandlerBoundToURL(new URL('index.html', self.registration.scope).pathname), {
-    denylist: [/^\/cdn-cgi\//, /^\/api\//, /^\/share\//, /^\/socket\.io\//, /^\/health/, /^\/sw\.js$/, /^\/manifest\.webmanifest$/]
+    denylist: [/^\/cdn-cgi\//, /^\/api\//, /^\/share\//, /^\/socket\.io\//, /^\/health/, /^\/sw\.js$/, /^\/manifest\.webmanifest$/, /\.mp4$/]
 }))
 
 // Hashed build files never change: whatever was not precached is kept after its first download.

@@ -11,9 +11,9 @@ The first mate for your AI coding agents.
 
 **[Try the live demo →](https://suntorlin.github.io/matemind/)** It runs in your browser with demo data; no install, no AI calls. <!-- public-safety: allow -->
 
-![Say what you want, go through what waits, read the report and pick one](docs/assets/screenshots/demo-en.gif)
+[![Play the film: many sessions, one agency (12 seconds, with sound)](docs/assets/film/cover.png)](https://suntorlin.github.io/matemind/film/matemind.mp4) <!-- public-safety: allow -->
 
-<sub>Recorded in the live demo. All data is made up.</sub>
+<sub>Press the picture to play the film: 12 seconds, with sound.</sub>
 
 > **English and Chinese.** Matemind starts in the language of your browser. Change it in Me → Settings → Language. In English, two parts are not ready yet: Matemind finds an employee only when you write the name (all else goes to the supervisor, who hands it out), and phone notifications are in Chinese.
 
@@ -23,6 +23,10 @@ You talk to a small team of AI employees. Each employee runs real agent sessions
 You see only the two ends: a box where you say what you want, and an inbox with what needs you.
 
 Matemind runs on your own machines. You control it from a phone or a browser.
+
+![Say what you want, go through what waits, read the report and pick one](docs/assets/screenshots/demo-en.gif)
+
+<sub>Recorded in the live demo. All data is made up.</sub>
 
 ## When it helps
 

@@ -11,9 +11,9 @@
 
 **[在线体验演示 →](https://suntorlin.github.io/matemind/)** 在浏览器里直接运行，使用演示数据，不用安装，也不调用 AI。 <!-- public-safety: allow -->
 
-![说一句，马上开工，再过一遍要你定的](docs/assets/screenshots/demo.gif)
+[![播放宣传片：Many sessions. One agency.（12 秒，有声音）](docs/assets/film/cover.png)](https://suntorlin.github.io/matemind/film/matemind.mp4) <!-- public-safety: allow -->
 
-<sub>录自在线演示，数据都是编的。</sub>
+<sub>点图片播放宣传片：12 秒，有声音。</sub>
 
 > **中文和英文。** Matemind 第一次打开时用浏览器的语言，在 我 → 设置 → 语言 里改。英文还有两处没做好：只有写出员工的名字，才会直接派给他，其余的先给主管，由他再分；手机通知还是中文。
 
@@ -23,6 +23,10 @@
 你只看两头：一个输入框，说你要什么；一个收件箱，放着需要你的事。
 
 Matemind 跑在你自己的机器上。你用手机或浏览器控制它。
+
+![说一句，马上开工，再过一遍要你定的](docs/assets/screenshots/demo.gif)
+
+<sub>录自在线演示，数据都是编的。</sub>
 
 ## 什么时候用得上
 

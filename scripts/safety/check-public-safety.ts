@@ -147,6 +147,9 @@ const PATH_RULES: { rule: string; re: RegExp }[] = [
     },
 ]
 
+/** The one recording made to be public: the film in the README. Any other recording is still blocked. */
+const PUBLIC_RECORDING = 'docs/assets/film/matemind.mp4'
+
 /** Content scanning skips generated and third-party files. */
 const SKIP_CONTENT = [/(^|\/)bun\.lock$/, /(^|\/)package-lock\.json$/, /^docker\/workspace-desktop\/usr-share\//, /\.(png|jpe?g|webp|gif|ico|woff2?|ttf|otf|mp4|webm|zip|gz|wasm|exe)$/i]
 
@@ -171,6 +174,7 @@ function scanLine(where: string, line: string, out: Finding[], kinds: Kind[] = [
 
 function scanPath(path: string, out: Finding[]): void {
     for (const { rule, re } of PATH_RULES) {
+        if (rule === 'recording' && path === PUBLIC_RECORDING) continue
         if (re.test(path)) out.push({ where: path, rule, text: path })
     }
 }
@@ -309,6 +313,8 @@ function selfTest(): void {
         ['test-results/x/error-context.md', true],
         ['web/dist.prev-163901/index.html', true],
         ['.env.local', true],
+        ['docs/assets/film/matemind.mp4', false],
+        ['docs/assets/film/other.mp4', true],
         ['web/public/icon.png', false],
         ['cli/src/claude/utils/__fixtures__/a.jsonl', false],
         ['.env.example', false],

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { setWords } from '@/i18n/runtime'
 import { fromEnglish } from './scheduleEnglish'
 import { momentWords, ONCE, readRequest, readTiming, scheduleWhen } from './scheduleTime'
@@ -7,7 +7,8 @@ const TOKYO = 'Asia/Tokyo', NOW = Date.parse('2026-12-23T01:00:00Z') // Wednesda
 const cron = (text: string) => { const t = readTiming(text, TOKYO, NOW); return 'error' in t ? `!${t.error}` : t.cron }
 
 describe('a schedule in English', () => {
-    beforeAll(() => setWords({})); afterAll(() => setWords(null))
+    // The page writes the year of a date that is not in this year, by the clock of the machine. Here that clock stands at NOW.
+    beforeAll(() => { vi.useFakeTimers({ toFake: ['Date'], now: NOW }); setWords({}) }); afterAll(() => { vi.useRealTimers(); setWords(null) })
     it('reads what people write', () => {
         const wrong = ([
             ['every day at 9', '0 9 * * *'], ['Every day at 9am', '0 9 * * *'], ['daily at 9:30', '30 9 * * *'], ['9am', '0 9 * * *'], ['every day at noon', '0 12 * * *'], ['every day at 12am', '0 0 * * *'], ['every evening at 8', '0 20 * * *'], ['every morning at 9', '0 9 * * *'], ['every day at 9 in the evening', '0 21 * * *'],

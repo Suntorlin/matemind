@@ -75,7 +75,7 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 640 } })
 const lockup = readFileSync(A + 'matemind-lockup-dark.svg', 'utf8')
 await page.setContent(`<html><body style="margin:0;background:#0e0e10;font-family:Geist,-apple-system,system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;height:640px;color:#a1a1aa">
 <div style="width:720px;height:134px">${lockup.replace('<svg ', '<svg width="100%" height="100%" ')}</div>
-<div style="margin-top:56px;font-size:31px;line-height:1.5;text-align:center">Say what you want. Matemind splits it up,<br/>keeps watch, and gives you the bottom line.</div>
+<div style="margin-top:56px;font-size:31px;line-height:1.5;text-align:center"><b style="color:#fafafa">Many sessions. One agency.</b><br/>Say what you want. Your agents do the work<br/>and bring you what needs your call.</div>
 <div style="position:absolute;bottom:40px;font-size:21px;color:#71717a">github.com/Suntorlin/matemind</div></body></html>`)
 await page.screenshot({ path: A + 'matemind-social.png' })
 await browser.close()

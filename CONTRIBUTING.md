@@ -38,7 +38,7 @@ Please include:
 
 ## Feature requests
 
-Open an issue with the problem you want solved, who has it, and any idea for a solution. Matemind's focus is in [docs/brand/BRAND.md](docs/brand/BRAND.md): understand the user, split the work, keep watch, give the bottom line.
+Open an issue with the problem you want solved, who has it, and any idea for a solution. Matemind's focus is in [docs/brand/BRAND.md](docs/brand/BRAND.md): understand the user, hand out the work, keep watch, give the bottom line.
 
 ## Getting started
 

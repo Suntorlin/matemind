@@ -8,7 +8,7 @@ Single source for the name, the words and the identifiers. Every rename and ever
 |---|---|
 | Product name | **Matemind** (capital M only; never "MateMind", "MATEMIND" in prose) |
 | Short name in speech | Mate ("ask Mate") — prose only, never an identifier |
-| Meaning | *first mate* + *mastermind*. You are the captain; Matemind is the first mate who understands you, splits the work for the crew (your AI agents), keeps watch and reports back |
+| Meaning | *first mate* + *mastermind*. You are the captain; Matemind is the first mate who understands you, hands the work to the crew (your AI agents), keeps watch and reports back |
 | Planned site | https://matemind.ai (planned, not yet bought — do not promise it works) |
 | Repository | https://github.com/Suntorlin/matemind |
 
@@ -16,7 +16,7 @@ Single source for the name, the words and the identifiers. Every rename and ever
 
 Matemind does not orchestrate agents. It understands the user.
 
-1. **The user is the centre.** Matemind learns what you want, your standards and how you decide, and splits a request into tasks you can hand off.
+1. **The user is the centre.** Matemind learns what you want, your standards and how you decide, and hands your request to the right agent.
 2. **Agents are the crew.** Claude Code, Codex, Cursor, Gemini, OpenCode do the work. Matemind does not compete with them.
 3. **Matemind adds what agents lack:** observability, data and reports, and review — so you need to read less and decide less.
 
@@ -24,8 +24,9 @@ Matemind does not orchestrate agents. It understands the user.
 
 | Use | Text |
 |---|---|
-| Tagline (EN) | Say what you want. Matemind splits it up, keeps watch, and gives you the bottom line. |
-| Tagline (ZH) | 你只管说要什么。Matemind 帮你拆、帮你盯、给你结论。 |
+| Tagline (EN and ZH) | Many sessions. One agency. Always in English, never translated or changed. |
+| Line under it (EN) | Say what you want. Your agents do the work and bring you what needs your call. |
+| Line under it (ZH) | 你只管说要什么。你的 AI 员工去做，要你拿主意的再来找你。 |
 | One-liner (EN) | The first mate for your AI coding agents. |
 | One-liner (ZH) | 你的 AI 编程团队的大副。 |
 | Easter egg | When a task is accepted, the UI may answer "Aye, captain." (EN only). Never required to understand the product. |
@@ -74,7 +75,7 @@ Keep every existing copyright line and licence text. Add, never remove.
 
 ### The mark: ink-brush sail
 
-Three curved brush strokes form a sail full of wind; one sunset-coloured swash under it is the bottom line. The sail is what you want, the three strokes are the work Matemind splits it into, the swash is the conclusion it brings back.
+Three curved brush strokes form a sail full of wind; one sunset-coloured swash under it is the bottom line. The sail is what you want, the three strokes are the work your agents do, the swash is the conclusion they bring back.
 
 - **Curve:** the three strokes share one leading edge that bulges outward, and each stroke arches a little.
 - **Brush:** slightly uneven edges; near the tail of each stroke a few thin "flying white" streaks (dry brush) let the paper show through. The swash presses down on the left and lifts off on the right.

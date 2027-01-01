@@ -8,7 +8,7 @@ Matemind is the first mate for your AI coding agents. It runs Claude Code, Codex
 
 ### What does the name mean?
 
-Matemind = *first mate* + *mastermind*. You are the captain. Your AI agents are the crew. Matemind is the first mate: it understands you, splits the work, keeps watch and reports back.
+Matemind = *first mate* + *mastermind*. You are the captain. Your AI agents are the crew. Matemind is the first mate: it understands you, hands out the work, keeps watch and reports back.
 
 Matemind is derived from [hapi](https://github.com/tiann/hapi) and [haqi](https://github.com/jasonczc/haqi). See [Why Matemind](./why-matemind.md).
 

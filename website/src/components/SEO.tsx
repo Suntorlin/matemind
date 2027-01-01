@@ -13,7 +13,7 @@ export function SEO({ title, description, image, url }: SEOProps) {
   const currentLang = i18n.language;
   
   const siteTitle = "Matemind - The first mate for your AI coding agents";
-  const defaultDescription = "Say what you want. Matemind splits it up, keeps watch, and gives you the bottom line. It runs Claude Code, Codex, Cursor, Gemini and OpenCode on your machine and reports back to your phone.";
+  const defaultDescription = "Many sessions. One agency. Say what you want. Your agents do the work and bring you what needs your call. Matemind runs Claude Code, Codex, Cursor, Gemini and OpenCode on your machine and reports back to your phone.";
   const siteUrl = "https://matemind.ai"; // Planned site
   const defaultImage = "/images/og-image.png"; // We need to create this or use an existing one
 

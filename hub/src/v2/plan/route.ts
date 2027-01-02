@@ -158,7 +158,9 @@ const NOT_BEFORE = new RegExp('(?:' + [
 ].join('|') + ')\\s*@?\\s*$')
 /** 「X 就别管了」「X 不用做」. Not 「让 X 别用红色」: that tells X how. */
 const NOT_AFTER = /^\s*(?:那边|那里|这边)?\s*(?:你)?(?:就|先|也|都|这次|暂时)*(?:别|甭|不用|不要|不必|不需要)(?:再|来|去)*(?:管|接|碰|掺和|参与|插手|上手|动手|来做|来弄|弄了|做了|弄这|做这|干了|来了)/
-const LISTED = /^\s*(?:和|跟|与|或者?|还有|以及|、)\s*(?:让|找|给|交给)?\s*$/
+const LISTED = /^\s*(?:和|跟|与|或者?|还有|以及|、|,?\s*(?:and|or)\s)\s*(?:让|找|给|交给)?\s*$/i
+/** 「Don't ask X」. */
+const NOT_BEFORE_EN = /\b(?:do\s+not|don['’]?t|never|not\s+to)\s+(?:ask|tell|have|let|get|(?:give|hand|assign)\s+(?:it|this|that)\s+to)\s+$/i
 
 /** Who the user said must not do it. */
 export function refusedEmployees(text: string, employees: readonly PlanEmployee[]): Set<string> {
@@ -168,7 +170,7 @@ export function refusedEmployees(text: string, employees: readonly PlanEmployee[
         const before = text.slice(0, at)
         const told = /(?:让|叫|请|告诉|跟)\s*$/.test(before)
         // 「别给 A 和 B」: the no covers the whole list.
-        const no: boolean = NOT_BEFORE.test(before) || (NOT_AFTER.test(text.slice(at + name.length)) && !told) || (last?.no === true && LISTED.test(text.slice(last.end, at)))
+        const no: boolean = NOT_BEFORE.test(before) || NOT_BEFORE_EN.test(before) || (NOT_AFTER.test(text.slice(at + name.length)) && !told) || (last?.no === true && LISTED.test(text.slice(last.end, at)))
         if (no) out.add(e.id)
         last = { end: at + name.length, no }
     }
@@ -177,13 +179,19 @@ export function refusedEmployees(text: string, employees: readonly PlanEmployee[
 
 const TOLD = /(?:让|叫|找|请|交给|派给|给|@)\s*$/
 /**
+ * 「Ask X to …」, 「give it to X」. have, let and get have other uses (「I have Cloudy on my phone」), so they count only where an order
+ * begins. Not 「Ask X's users」.
+ */
+const TOLD_EN = /(?:\b(?:ask|tell)|(?:^|[.!?;,\n]\s*|\b(?:and|then|please|you)\s+)(?:have|let|get)|\b(?:give|hand|assign)\s+(?:it|this|that)\s+to)\s+$/i
+const isTold = (text: string, at: number, end: number) => TOLD.test(text.slice(0, at)) || (TOLD_EN.test(text.slice(0, at)) && !/^['’]s\b/i.test(text.slice(end)))
+/**
  * The words without names that only say who: 「让 Oven Planner Owner 看下网关」 is not about the item
  * 「Oven Planner 年度检修」. A Latin name that nobody is told is often the product, so it stays.
  */
 export function withoutNames(text: string, employees: readonly PlanEmployee[]): string {
     const refused = refusedEmployees(text, employees)
     let out = text
-    for (const { e, name, at } of mentions(text, employees).reverse()) if (e.position !== 'overseer' && (/^[㐀-鿿]/.test(name) || refused.has(e.id) || TOLD.test(text.slice(0, at)))) out = `${out.slice(0, at)} ${out.slice(at + name.length)}`
+    for (const { e, name, at } of mentions(text, employees).reverse()) if (e.position !== 'overseer' && (/^[㐀-鿿]/.test(name) || refused.has(e.id) || isTold(text, at, at + name.length))) out = `${out.slice(0, at)} ${out.slice(at + name.length)}`
     return out
 }
 
@@ -227,7 +235,7 @@ export function namedEmployee(text: string, employees: readonly PlanEmployee[]):
     const refused = refusedEmployees(text, employees)
     const hits = mentions(text, pool).filter(({ e }) => !refused.has(e.id))
     // 「让 A 做，参考 B 那版」: the one after 让 wins.
-    const told = hits.find(({ at }) => TOLD.test(text.slice(0, at)))
+    const told = hits.find(({ name, at }) => isTold(text, at, at + name.length))
     if (told) return told.e
     const opens = addressed(text, pool).find((e) => !refused.has(e.id))
     if (opens) return opens

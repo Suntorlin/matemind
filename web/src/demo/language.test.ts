@@ -8,7 +8,7 @@ const at = (address: string) => window.history.replaceState(null, '', address)
 const browser = (language: string) => vi.spyOn(window.navigator, 'language', 'get').mockReturnValue(language)
 
 beforeEach(() => { localStorage.clear(); at('/'); vi.stubEnv('VITE_DEMO', '1') })
-afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); setWords(null); at('/') })
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); setWords(null); at('/') })
 
 describe('the language of the demo', () => {
     it('a link asks for one: it goes before the browser, and stays on the next page', () => {
@@ -36,8 +36,8 @@ describe('the language of the demo', () => {
         expect(pickedLanguage()).toBe('zh-CN')
     })
     it('no storage: the address carries the pick', () => {
-        vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('blocked') })
-        vi.spyOn(localStorage, 'getItem').mockImplementation(() => { throw new Error('blocked') })
+        const shut = () => { throw new Error('blocked') }
+        vi.stubGlobal('localStorage', { getItem: shut, setItem: shut })
         browser('zh-CN')
         switchLanguage('en', () => undefined)
         expect(window.location.search).toBe('?lang=en')

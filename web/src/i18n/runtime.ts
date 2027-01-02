@@ -9,11 +9,13 @@ export const setWords = (d: Dictionary | null) => { words = d; said = null }
 export const inEnglish = () => words !== null
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-/** 「{0} 件」 → 「{0|item|items}」: the value picks the form, and is not written; 「{0} {0|item|items}」 writes both. {0:day}: 一 → Mon. */
+/** A label inside a sentence: 「Loading report」. A name keeps its capital. */
+const mid = (v: string) => (/^(?:Claude|Codex|Gemini|Git|GitHub|Matemind|Xiaoha|I)\b/.test(v) ? v : v.charAt(0).toLowerCase() + v.slice(1))
+/** 「{0} 件」 → 「{0|item|items}」: the value picks the form, and is not written; 「{0} {0|item|items}」 writes both. {0:day}: 一 → Mon. {0:mid}: Report → report. */
 const fill = (text: string, args: unknown[]) =>
-    text.replace(/\{(\d+)(?::(day)|\|([^|}]*)\|([^}]*))?\}/g, (_, i: string, day?: string, one?: string, many?: string) => {
+    text.replace(/\{(\d+)(?::(day|mid)|\|([^|}]*)\|([^}]*))?\}/g, (_, i: string, as?: string, one?: string, many?: string) => {
         const v = args[Number(i)]
-        return day ? DAYS['日一二三四五六'.indexOf(String(v))] ?? String(v) : one === undefined ? String(v) : Number(v) === 1 ? one : many!
+        return as === 'mid' ? mid(String(v)) : as ? DAYS['日一二三四五六'.indexOf(String(v))] ?? String(v) : one === undefined ? String(v) : Number(v) === 1 ? one : many!
     })
 
 export function t(key: string, ...args: unknown[]): string {

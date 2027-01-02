@@ -38,7 +38,7 @@ button.m-rule:hover { background: var(--bg-fill); }
 .m-facts { flex: 1 1 320px; display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: 13px; line-height: 20px; }
 .m-facts > div { display: inline-flex; align-items: center; gap: 8px; min-width: 0; } .m-facts dt { flex: none; color: var(--fg-secondary); } .m-facts svg { display: block; width: 14px; height: 14px; }
 .m-facts .m-link { margin-block: -12px; font-size: 13px; text-decoration: underline; text-underline-offset: 4px; }
-.m-rule__acts { flex: none; display: flex; align-items: center; gap: 24px; font-size: 13px; } .m-rule__acts .m-link { font-size: 13px; }
+.m-rule__acts { flex: 0 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 24px; font-size: 13px; } .m-rule__acts .m-val { min-width: 0; white-space: normal; text-align: start; } .m-rule__acts .m-link { font-size: 13px; }
 .m-rule__acts .m-iconbtn { margin-inline: -12px; color: var(--fg-secondary); } .m-rule__acts .m-iconbtn svg { transform: none; width: 18px; height: 18px; } .m-rule__acts .m-iconbtn[aria-pressed="true"] { color: var(--fg-primary); } .m-rule__acts .m-iconbtn[aria-pressed="true"] svg { fill: currentColor; }
 .m-rule__old { overflow-wrap: anywhere; }
 

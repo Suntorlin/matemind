@@ -44,8 +44,8 @@ export function RemoveStaff(props: { e: Employee; onClose: () => void }) {
 
 /** 「写周报」等 3 件事和 2 个定时 */
 function open(d: Leaving): string {
-    const n = d.items.length
-    return [n ? `「${plain(d.items[0]!.title, 20)}」${n > 1 ? `等 ${n} 件事` : '这件事'}` : '', d.schedules ? `${d.schedules} 个定时` : ''].filter(Boolean).join('和')
+    const n = d.items.length, title = plain(d.items[0]?.title, 20), things = n > 1 ? `「${title}」等 ${n} 件事` : n ? `「${title}」这件事` : '', times = d.schedules ? `${d.schedules} 个定时` : ''
+    return things && times ? `${things}和${times}` : things || times
 }
 
 /** What becomes of each kind of thing. A kind he has none of is not listed. */

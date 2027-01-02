@@ -394,7 +394,7 @@ function Side(props: { open: ReturnType<typeof useOpen>; /** With the title of t
     const { list, lost, waiting, advise, busy, go } = props.open
     return (
         <>
-            {props.head ? <div className="m-sidehead"><h2 className="m-heading">要你定的</h2><Advice open={waiting} onTake={advise} busy={busy} /></div> : <Advice open={waiting} onTake={advise} busy={busy} />}
+            {props.head ? <div className="m-sidehead"><h2 className="m-heading">{inTwo('要你定的', 'To decide')}</h2><Advice open={waiting} onTake={advise} busy={busy} /></div> : <Advice open={waiting} onTake={advise} busy={busy} />}
             <HeldNote line={props.line} />
             {list.some((o) => o.old && !o.decision.answer) ? <p className="m-note">旧系统迁来的报告，有的你可能已经定过</p> : null}
             {lost.list.map((l) => <Slot key={l.ask.id} here={false} turn={0}><LostQuestion lost={l} line={props.line} on="收起" quiet onClose={() => lost.close(l.ask.id)} onTold={() => lost.close(l.ask.id)} /></Slot>)}

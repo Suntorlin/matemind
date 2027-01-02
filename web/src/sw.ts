@@ -23,8 +23,15 @@ type PushPayload = {
 
 // Activate new SW immediately and control existing pages to avoid stale bundles.
 self.skipWaiting()
+let replaces = false
+self.addEventListener('install', () => { replaces = !!self.registration.active })
 self.addEventListener('activate', (event) => {
-    event.waitUntil(self.clients.claim())
+    event.waitUntil(self.clients.claim().then(async () => {
+        if (import.meta.env.VITE_DEMO !== '1' || !replaces) return
+        // The demo site: an older version did not keep all files that it needs to start. Its page stays empty after a release and
+        // cannot load itself again, so this worker does it. Not awaited: the page waits for this event to end.
+        for (const page of await self.clients.matchAll({ type: 'window' })) void page.navigate(page.url).catch(() => undefined)
+    }))
 })
 
 // Allow workbox-window / virtual:pwa-register to trigger immediate activation.
@@ -46,8 +53,9 @@ registerRoute(new NavigationRoute(createHandlerBoundToURL(new URL('index.html', 
 }))
 
 // Hashed build files never change: whatever was not precached is kept after its first download.
+const ASSETS = new URL('assets/', self.registration.scope).pathname
 registerRoute(
-    ({ url }) => url.pathname.startsWith('/assets/'),
+    ({ url }) => url.pathname.startsWith(ASSETS),
     new CacheFirst({
         cacheName: 'assets-runtime',
         plugins: [new ExpirationPlugin({ maxEntries: 200, maxAgeSeconds: 60 * 60 * 24 * 30 })]

@@ -29,6 +29,7 @@ import { demoPicture } from './picturesMock'
 import { formatSize } from './size'
 import { BACKGROUND_MARK, type ItemGroup } from '@matemind/protocol/v2'
 import { cutBackground, withGroups } from './together'
+import { inEnglish } from '@/i18n/runtime'
 
 /*
  * Demo data. Employee names are real Matemind employees; items and numbers are examples.
@@ -505,7 +506,7 @@ export function createMockSource(options: { latency?: number; /** See createDesk
         return ok(m)
     }
 
-    const desk = createDeskMock({ employees: s.employees.map((e) => e.id), reports: s.reports.map((r) => r.id), items: s.items.map((i) => i.id) }, ok, s.groups, options.whole)
+    const desk = createDeskMock({ employees: s.employees.map((e) => e.id), reports: s.reports.map((r) => r.id), items: s.items.map((i) => i.id) }, ok, s.groups, options.whole, () => s.employees.filter((e) => e.position !== 'overseer'))
     const source: DataSource = {
         kind: 'mock',
         ...desk,
@@ -746,7 +747,7 @@ export function createMockSource(options: { latency?: number; /** See createDesk
         async dispatch(input) {
             const e = empById(input.employeeId)
             if (!e) throw new SourceError(noSuch('这位员工'), 'not_found')
-            const title = input.text.length > 18 ? `${input.text.slice(0, 18)}…` : input.text
+            const room = inEnglish() ? 48 : 18, title = input.text.length > room ? `${input.text.slice(0, room).trimEnd()}…` : input.text
             let item: ItemDetail
             if (input.itemId) {
                 item = itemById(input.itemId)
@@ -1037,6 +1038,12 @@ export function createMockSource(options: { latency?: number; /** See createDesk
             s.schedules.push(x)
             return clone(x)
         },
+    }
+    // Work that starts is a new item: what was there before stays as it is, and 撤回 takes away only the new one.
+    source.runPlan = async (parts, files) => {
+        const r = await desk.runPlan(parts, files)
+        for (const p of parts) if (p.kind === 'do' && !p.lineId && p.employeeId) r.started.find((x) => x.partId === p.id)!.lineId = (await source.dispatch({ text: p.title, employeeId: p.employeeId, attachments: files })).itemId
+        return r
     }
     // 汇总 and 关闭 touch the items too, which only this file has.
     source.updateGroup = async (id, change) => {

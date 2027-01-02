@@ -7,7 +7,7 @@ import { b64, claudeAccounts, DIRS, FILES, gallery, machine, NOW, numstatLine, s
 type Answer = { status: number; body: unknown }
 const json = (body: unknown, status = 200): Answer => ({ status, body })
 const git = (stdout: string) => json({ success: true, stdout, exitCode: 0 })
-const no = () => json({ error: '演示里没有这一步，装好 Matemind 就能用' }, 403)
+const no = (status = 403) => json({ error: '演示里没有这一步，装好 Matemind 就能用' }, status)
 
 const flags = { claudeLoginShell: false, codexReportPromptEnabled: true, previewEnabled: true, alwaysYolo: false }
 let accounts = claudeAccounts
@@ -54,7 +54,7 @@ function read(url: URL): Answer {
         case '/api/gallery/candidates/buckets': return json({ buckets: [] })
         case '/api/voice/dictation': return json({ available: false })
         case '/api/companion/journal': return json({ entries: [] })
-        default: return json({ error: 'not in the demo' }, 404)
+        default: return no(404)
     }
 }
 

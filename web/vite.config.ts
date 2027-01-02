@@ -121,7 +121,9 @@ export default defineConfig({
                     'assets/index-*.js',
                     'assets/main-*.js',
                     'assets/*.css',
-                    'assets/app-*.js'
+                    'assets/app-*.js',
+                    // The demo does not start without these. A release takes the old ones off the server.
+                    ...(process.env.VITE_DEMO === '1' ? ['assets/{install,mock,en,enHub,enDemo}-*.js'] : [])
                 ]
             },
             devOptions: {

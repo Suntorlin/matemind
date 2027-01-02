@@ -1,4 +1,6 @@
 import { asksBack } from '@matemind/protocol/v2'
+import { inTwo } from '@/i18n/runtime'
+import { namedOf, refusedOf } from './demoNames'
 import { SourceError } from './source'
 import type { DeskSource, HeldAsk, ItemGroup, PlanPart } from './desk'
 import type { Ask, Handover, MemoryStages, Overview } from './desk'
@@ -31,7 +33,7 @@ export const DESK_REPORTS: Report[] = [
     ]),
 ]
 /** Demo desk data for /preview.html and tests. Long, uneven and incomplete on purpose, like the real reports. */
-export function createDeskMock(ids: { employees: string[]; reports: string[]; items: string[] }, wait: <T>(v: T) => Promise<T>, groups: ItemGroup[] = [], /** As a hub answers by default: one message is one thing. */ whole = false): DeskSource {
+export function createDeskMock(ids: { employees: string[]; reports: string[]; items: string[] }, wait: <T>(v: T) => Promise<T>, groups: ItemGroup[] = [], /** As a hub answers by default: one message is one thing. */ whole = false, /** Who can be named in the words. */ staff: () => { id: string; name: string }[] = () => []): DeskSource {
     const e = (i: number) => ids.employees[i % ids.employees.length] ?? null, now = Date.now()
     const ask = (id: string, i: number, question: string, why: string | null, options: string[], rec: number, title: string, lock: Ask['lock'] = null, hours = 2): Ask => ({
         id, question, why, options: options.map((label, n) => ({ id: `o${n}`, label, recommended: n === rec })), employeeId: DESK_REPORTS[i]?.employeeId ?? e(i), lineId: ids.items[i] ?? null, reportId: id.startsWith('report:') ? ids.reports[i] ?? null : null, title, lock, createdAt: now - hours * H,
@@ -42,7 +44,7 @@ export function createDeskMock(ids: { employees: string[]; reports: string[]; it
             options: [{ id: 'o0', label: '用 A', recommended: false, note: '信息最全，但远看只看得见前两行', name: '用 A' }, { id: 'o1', label: '用 B', recommended: true, note: '停下来看的人多；代价：没有写书名', name: '用 B' }, { id: 'o2', label: '用 C', recommended: false, note: '能看出有四本书，但颜色多', name: '用 C' }] },
         ask('report:home:0', 1, '云朵首页换成新版吗？', '推荐换。12 个人试用，新版 10 个人在 5 秒内看懂，现在的版本是 4 个。', ['换成新版', '先不换'], 0, '云朵首页新版：看懂的人变多，城市列表变难找', null, 5),
         ask('report:home:1', 1, '老用户也一起换吗？', '推荐先不换。他们习惯先看城市列表。', ['一起换', '先只给新来的人'], 1, '云朵首页新版：看懂的人变多，城市列表变难找', null, 5),
-        ask('report:home:2', 1, '1 月 2 日对所有人上线吗？', '推荐上。到时候有 10 天的数。', ['上', '再等等'], 0, '云朵首页新版：看懂的人变多，城市列表变难找', 'publish', 5),
+        ask('report:home:2', 1, '1 月 2 日对所有人上线吗？', '推荐上。到时候有 10 天的数。', [inTwo('上', 'Yes'), '再等等'], 0, '云朵首页新版：看懂的人变多，城市列表变难找', 'publish', 5),
         ask('inbox:perm', 2, '给 Cloudy 上线权限吗？', '推荐只给「云朵桌面版」这一个项目。它碰不到别的网站。', ['只给云朵桌面版', '先不给'], 0, '雷雨提醒页做完了，卡在上线权限', 'access', 8),
         { ...ask('report:plan:0', 3, '客人在下单完成页最后点的不是取货码，下一版先改哪一处？这里会影响后面两周的排期', null, ['先把取货码放大，其余不动，看三天数据', '下单完成页整个重做，一次改完再上', '两件一起做，晚两天', '先不改，再看一周'], 0, '下单完成页点击热图：三成的人点了图，不是按钮', null, 26), maybeOld: { reportId: 'r-plan-2', title: '下单完成页改版：取货码已经放大' } },
         ask('inbox:ads', 4, '给云朵再投 200 美元吗？', '推荐先投 100。投放带来的人，第二天回来的比例还没看到。', ['先投 100', '投 200', '不投了'], 0, '云朵推广第一周：一个人 1.90 美元', 'money', 30),
@@ -55,7 +57,7 @@ export function createDeskMock(ids: { employees: string[]; reports: string[]; it
     ].map(([question, how, reason], i) => ({ id: `h${i}`, question, how, reason: reason as HeldAsk['reason'], employeeId: e(i), at: now - (i + 3) * H }))
     const take = (id: string) => { const a = open.find((x) => x.id === id); if (!a) throw new SourceError('这件事已经定过了', 'not_found'); open = open.filter((x) => x !== a); gone.set(id, a); return a }
     /** By their place in EMPLOYEES of mock.ts; who fits nobody goes to 主管. */
-    const names: [RegExp, number, string][] = [[/封面|海报|插画/, 5, '插画和海报归它'], [/书讯|促销/, 3, '书讯和促销归它'], [/页面|排版|按钮/, 1, '页面和视觉归它'], [/上线|网站|分享/, 2, '云朵桌面版归它']], boss = 7
+    const names: [RegExp, number, string][] = [[/封面|海报|插画|\b(?:cover|poster|illustration|drawing)s?\b/i, 5, '插画和海报归它'], [/书讯|促销|\b(?:newsletter|promotion|sale)s?\b/i, 3, '书讯和促销归它'], [/页面|排版|按钮|\b(?:page|layout|button)s?\b/i, 1, '页面和视觉归它'], [/上线|网站|分享|\b(?:launch|website|share)\b/i, 2, '云朵桌面版归它']], boss = 7
     return {
         asks: () => wait(open),
         asksOfItem: async (itemId, reports) => wait([...open, ...gone.values()].filter((a) => a.reportId && (reports.includes(a.reportId) || (a.lineId === itemId && itemId !== '-'))).map((a) => ({ ...a, old: false, answer: gone.has(a.id) ? said.get(a.id) ?? '定过了' : null }))),
@@ -78,18 +80,18 @@ export function createDeskMock(ids: { employees: string[]; reports: string[]; it
         muteAsk: async (id) => { const a = open.find((x) => x.id === id); if (a?.lock) throw new SourceError('这类事永远要你点头', 'forbidden'); take(id); return wait({ memoryId: 'm-new', rule: `${a!.question.replace(/[？?]$/, '')}：按推荐的做，做完告诉我` }) },
         plan: async (text, employeeId) => {
             const segments = text.split(/(?<=[。；;！!？?\n])|(?=然后|另外|还有|对了)/).map((x) => x.trim()).filter((x) => x.replace(/[。；;！!，,\s]/g, '').length > 1)
-            const parts: PlanPart[] = []
+            const parts: PlanPart[] = [], called = whole && !employeeId ? namedOf(text, staff()) : null, no = refusedOf(text, staff())
             segments.forEach((seg, i) => {
                 const t = seg.replace(/^(然后|另外|还有|对了)[，,]?/, '').replace(/[。；;！!，,]$/, '')
                 const base = { id: `p${i}`, title: t, points: [], employeeId: null, reason: '', lineId: null, segments: [i] }
-                if (/^(整体|总体)?.{0,4}(不错|挺好|很好|可以)$/.test(t)) parts.push({ ...base, kind: 'ack' })
-                else if (/[？?吗呢]$/.test(t)) parts.push({ ...base, kind: 'question' })
-                else if (/^(以后|都要|不要再|永远)/.test(t)) parts.push({ ...base, kind: 'rule' })
+                if (/^(整体|总体)?.{0,4}(不错|挺好|很好|可以)$|^(?:(?:looks|very) )?(?:good|nice|great)(?: work)?\.?$|^thanks?(?: you)?\.?$/i.test(t)) parts.push({ ...base, kind: 'ack' })
+                else if (/[？?吗呢]$/.test(t) && !/^(?:can|could|would|will) you\b/i.test(t)) parts.push({ ...base, kind: 'question' })
+                else if (/^(以后|都要|不要再|永远|from now on\b|always\b|never\b)/i.test(t)) parts.push({ ...base, kind: 'rule' })
                 else {
-                    const hit = names.find(([re]) => re.test(t)), who = employeeId ?? e(hit?.[1] ?? boss)
+                    const hit = names.find(([re, i]) => re.test(t) && !no.has(e(i) ?? '')), named = called ?? namedOf(t, staff()), who = employeeId ?? named ?? e(hit?.[1] ?? boss)
                     const same = parts.find((p) => p.kind === 'do' && p.employeeId === who)
                     if (same) { same.points = [...(same.points.length ? same.points : [same.title]), t]; same.title = `${same.points[0]}，等 ${same.points.length} 处`; same.segments.push(i) }
-                    else parts.push({ ...base, kind: 'do', employeeId: who, reason: employeeId ? '你指定的' : hit?.[2] ?? '没有对上哪位员工，先给主管' })
+                    else parts.push({ ...base, kind: 'do', employeeId: who, reason: employeeId ? '你指定的' : named ? '你点了名' : hit?.[2] ?? '没有对上哪位员工，先给主管' })
                 }
             })
             if (whole && parts.length) {

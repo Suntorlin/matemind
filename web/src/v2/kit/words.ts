@@ -1,15 +1,23 @@
-import { isOurs } from '@/i18n/runtime'
+import { inEnglish, isOurs } from '@/i18n/runtime'
 
 /**
  * The words pages use. One term per thing (PRD §三): 事项、员工、报告、规矩、要你定.
  * Never on screen outside 我 › 运行情况: 会话、分身、线、主线、hub、scope, raw ids, cron, error codes.
  */
 
+/** Cut to fit. A Chinese character is as wide as two letters, so a short English phrase gets twice the room, and is cut between words. */
+function cut(t: string, max: number): string {
+    if (!inEnglish() || max >= 80 || /[一-鿿]/.test(t)) return t.length > max ? `${t.slice(0, max)}…` : t
+    if (t.length <= max * 2) return t
+    const s = t.slice(0, max * 2 + 1), at = s.lastIndexOf(' ')
+    return `${(at > max ? s.slice(0, at) : s.slice(0, -1)).replace(/[\s,.:;·]+$/, '')}…`
+}
+
 /** First line as a short plain phrase, without markdown marks. */
 export function plain(text: string | null | undefined, max = 80): string {
     const line = (text ?? '').split('\n').find((l) => l.trim()) ?? ''
     const t = line.replace(/!\[[^\]]*]\([^)]*\)/g, '').replace(/\[([^\]]+)]\([^)]*\)/g, '$1').replace(/^[#>\-*\s]+/, '').replace(/[*_`]+/g, '').trim()
-    return t.length > max ? `${t.slice(0, max)}…` : t
+    return cut(t, max)
 }
 
 /** A note under a title is only worth a line when it adds something the title does not say. */

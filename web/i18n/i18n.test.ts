@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { missing } from './list'
+import { isDemo, missing, sentences } from './list'
 import { transform } from './transform'
 import { en } from '../src/i18n/en'
+import { enDemo } from '../src/i18n/enDemo'
 import { enHub } from '../src/i18n/enHub'
 import { fromHub, hubInEnglish, isOurs, setHubWords, setWords, t } from '../src/i18n/runtime'
 
@@ -15,6 +16,15 @@ describe('the English of the pages', () => {
     })
 })
 
+describe('the English of the demo site', () => {
+    // cardMock.ts is a page for developers (/preview.html), not part of the demo.
+    it('has every sentence of the made-up data', () => expect([...sentences()].filter(([key, at]) => isDemo(at.split(':')[0]!) && !at.includes('cardMock') && !(key in en) && !(key in enDemo)).map(([key, at]) => `${at} ${key}`)).toEqual([]))
+    it('has the same values in both languages, and no Chinese left', () => {
+        expect(Object.entries(enDemo).filter(([zh, text]) => holes(zh) !== holes(text))).toEqual([])
+        expect(Object.values(enDemo).filter((text) => /[　-〿一-鿿＀-￯]/.test(text))).toEqual([])
+    })
+})
+
 describe('the lookup', () => {
     afterEach(() => setWords(null))
     it('Chinese as it is written; English with the values in their places', () => {
@@ -22,6 +32,8 @@ describe('the lookup', () => {
         setWords({ '{0} 件': '{0} {0|item|items}', '周{0}': '{0:day}', 好: 'Good', '没存上：{0}': 'Not saved: {0}' })
         expect([t('{0} 件', 1), t('{0} 件', 2), t('周{0}', '一'), t('好'), t('没有的')]).toEqual(['1 item', '2 items', 'Mon', 'Good', '没有的'])
         expect([isOurs('Good'), isOurs('Not saved: no network'), isOurs('Cannot read properties of undefined'), isOurs('3 items')]).toEqual([true, true, false, false])
+        setWords({ '正在取{0}': 'Loading {0:mid}' })
+        expect([t('正在取{0}', 'Report'), t('正在取{0}', 'Claude accounts')]).toEqual(['Loading report', 'Loading Claude accounts'])
     })
 })
 

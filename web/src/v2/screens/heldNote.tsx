@@ -1,3 +1,4 @@
+import { inTwo } from '@/i18n/runtime'
 import { useItems, usePauseItem } from '../api/hooks'
 import { Button, plain, spaced, toast, useEmployeeName, orAgain, why } from '../kit'
 
@@ -11,7 +12,7 @@ export function HeldNote(props: { line: string | null | undefined; /** With its 
     const free = () => pause.mutateAsync([item.id, false]).then(() => toast(spaced(`放开了，${name}现在就去看`)), (e: unknown) => toast(`没放开：${why(e)}`, ...orAgain(e, '再试', free)))
     return (
         <div className="m-heldnote">
-            <p className="m-note">{props.named ? `「${plain(item.title, 20)}」` : '这件事'}{spaced(`暂停着，你定的${name}还看不到，放开后才会照着做。`)}</p>
+            <p className="m-note">{spaced(`${props.named ? `「${plain(item.title, 20)}」` : inTwo('这件事', 'This item')}暂停着，你定的${name}还看不到，放开后才会照着做。`)}</p>
             <Button small onClick={() => void free()} busy={pause.isPending}>放开</Button>
         </div>
     )

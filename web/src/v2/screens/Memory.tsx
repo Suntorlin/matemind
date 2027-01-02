@@ -254,7 +254,8 @@ function Keeper(props: { m: Entry; fact: boolean; domains: Map<string, string>; 
     const { m, fact } = props, staff = useEmployeeMap(), edit = useEditMemory()
     const verb = fact ? '用' : '守', who = ownerOf(m), domain = m.coordinates?.domain
     const rest = Object.keys(m.coordinates ?? {}).filter((k) => !['user', 'employee', 'domain'].includes(k))
-    const mixed = (who && domain) || rest.length ? `只有${who ? staff.get(who)?.name ?? inTwo('员工', 'the employee') : '你'}做${rest.length ? '这件事' : ` ${domainOf(m)} `}时${verb}` : null
+    const only = who ? staff.get(who)?.name ?? inTwo('员工', 'the employee') : '你'
+    const mixed = rest.length ? `只有${only}做这件事时${verb}` : who && domain ? `只有${only}做 ${domainOf(m)} 时${verb}` : null
     const now = mixed ? 'now' : who ? `e:${who}` : domain ? `d:${domain}` : 'team'
     const options: Choice[] = [
         ...(mixed ? [{ value: 'now', label: mixed }] : []),

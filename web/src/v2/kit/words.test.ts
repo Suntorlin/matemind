@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { setWords } from '@/i18n/runtime'
 import { createHubSource } from '../api/hub'
 import { SourceError } from '../api/source'
-import { orAgain, why } from './words'
+import { orAgain, plain, why } from './words'
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
@@ -31,4 +32,11 @@ describe('why it failed', () => {
         expect(why(new SourceError('最多写 200 个字'))).toBe('最多写 200 个字')
         expect(why(new SourceError('hub 还没做好这一块（501）'))).toBe('服务器还没有这个功能')
     })
+})
+
+it('a short phrase in English has twice the room and ends with a whole word; Chinese is cut as before', () => {
+    setWords({ x: 'x' })
+    expect([plain('Ask the landlord about the lease', 16), plain('Switch the Cloudy home page to the new one?', 16), plain('冬季橱窗的三张海报，推荐第二张', 6)]).toEqual(['Ask the landlord about the lease', 'Switch the Cloudy home page to…', '冬季橱窗的三…'])
+    setWords(null)
+    expect(plain('Ask the landlord about the lease', 16)).toBe('Ask the landlord…')
 })

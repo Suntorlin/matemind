@@ -84,7 +84,7 @@ ul.m-heard__m { padding-inline-start: 52px; list-style: disc; } .m-heard__m li::
   body:has(.m-prompt[data-open]):not(:has(.m-over)) .m-toast { top: calc(12px + var(--safe-top) / var(--app-font-scale, 1)); bottom: auto; }
   body:has(.m-over) .m-toast { bottom: calc(72px + env(safe-area-inset-bottom)); }
   /* The night shares the first line with 问小哈, so the title under it needs no free place for the icon. */
-  .m-askentry + .m-page .m-cols > aside > .m-brief { margin-inline-end: 40px; padding-inline: 12px; } .m-main:has(.m-cols > aside > .m-brief) > .m-askentry { top: 18px; }
+  .m-askentry + .m-page .m-cols > aside > .m-brief { margin-inline-end: 40px; padding-inline: 12px; } .m-askentry + .m-page .m-brief .m-stats1 { gap: 12px; } .m-main:has(.m-cols > aside > .m-brief) > .m-askentry { top: 18px; }
   .m-askentry + .m-page .m-cols:has(> aside > .m-brief) .m-barhead::after { content: none; }
   .m-row--tall .m-chip:not(.m-chip--mark) { display: none; } .m-ago { min-width: 36px; } .m-row__end:has(.m-ago) { gap: 8px; }
   .m-plan__c { grid-template-columns: minmax(0, 1fr); gap: 16px; }

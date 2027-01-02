@@ -1,3 +1,5 @@
+import { inEnglish } from '@/i18n/runtime'
+
 /**
  * The pictures in the reports of the demo desk, drawn here so that they show what the report says about them:
  * poster A has ten words, B one person and five words, C four books. Shapes only, no photo and no brand.
@@ -26,7 +28,7 @@ const umbrella = (x: number, y: number, s: number) => `<g transform="translate($
 
 const PICTURES: Record<string, () => string> = {
     'cover-A': () => svg(720, 960, `<rect width="720" height="960" fill="#f4ead6"/><rect x="36" y="36" width="648" height="888" fill="none" stroke="#a3322a" stroke-width="8"/>${words(['冬天到了', '来店里', '读新书'], 84, 110, 552, 168, '#a3322a', 1.3)}<path d="M84 800H636" stroke="#a3322a" stroke-width="6"/>${book(84, 826, 0.6, '#a3322a')}`),
-    'cover-B': () => svg(720, 960, `<rect width="720" height="960" fill="#17324d"/><circle cx="360" cy="600" r="330" fill="#f6b95c" opacity=".16"/><circle cx="360" cy="600" r="240" fill="#f6b95c" opacity=".2"/>${snow(26, 720, 420)}${words(['来读一本书'], 72, 92, 576, 150, '#fff3d6')}${person}`),
+    'cover-B': () => svg(720, 960, `<rect width="720" height="960" fill="#17324d"/><circle cx="360" cy="600" r="330" fill="#f6b95c" opacity=".16"/><circle cx="360" cy="600" r="240" fill="#f6b95c" opacity=".2"/>${snow(26, 720, 420)}${words(inEnglish() ? ['Come in,', 'read a book'] : ['来读一本书'], 72, 92, 576, 150, '#fff3d6')}${person}`),
     'cover-C': () => svg(720, 960, `<rect width="720" height="960" fill="#fff"/>${[['#e4572e', '#ffd9a0'], ['#2a9d8f', '#e9f5db'], ['#7353ba', '#f3d9fa'], ['#f2b705', '#264653']].map(([bg, c], i) => `<g transform="translate(${(i % 2) * 348 + 24} ${Math.floor(i / 2) * 392 + 24})"><rect width="324" height="368" fill="${bg}"/>${book(66, 118, 1.6, c)}</g>`).join('')}${words(['四本新书'], 24, 812, 672, 92, '#1d1d1f')}`),
     sizes: () => svg(960, 540, `<rect width="960" height="540" fill="#17324d"/>${[120, 76, 46, 26].map((s, i) => `<text x="60" y="${[150, 268, 356, 420][i]}" font-size="${s}" font-weight="700" fill="#fff3d6">${'来读一本书'}</text>`).join('')}`),
     'home-now': () => phone(`${words(['云朵天气'], 196, 118, 328, 44, '#26323b')}${row(260, '东京', '6°')}${row(340, '大阪', '8°')}${row(420, '札幌', '-3°')}${row(500, '福冈', '10°')}${row(580, '仙台', '2°')}<rect x="196" y="640" width="328" height="190" rx="24" fill="#eef3f6"/>${umbrella(300, 668, 0.9)}`),

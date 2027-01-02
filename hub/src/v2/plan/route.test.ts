@@ -30,6 +30,19 @@ describe('who does it', () => {
         expect((await dos('让橱床编辑把标题改短'))[0]).toMatchObject({ employeeId: 'video', reason: '你点了名' })
         expect(namedEmployee('不要让数据分析师做', team().employees)).toBeNull()
     })
+    test('a) a name in English words: 「Ask X to …」, 「X, …」; a product of the same name is no address', () => {
+        const staff = [emp('draw', 'Illustrator', 'Posters'), emp('promo', 'Promo Planner', 'Newsletter'), emp('app', 'Cloudy', 'Weather app')], who = (t: string) => namedEmployee(t, staff)?.id ?? null
+        const said: Record<string, string | null> = {
+            'Illustrator, make a poster': 'draw', 'Ask Illustrator to make a poster': 'draw', 'Could you ask Promo Planner to make a poster?': 'promo', 'Have Illustrator make a poster': 'draw', 'Tell Cloudy to launch': 'app',
+            'Make a poster and give it to Promo Planner': 'promo', 'Don’t ask Illustrator, make a poster': null, "Don't let Illustrator do it, ask Promo Planner": 'promo', 'Do not ask Illustrator or Promo Planner': null,
+            'Change the Cloudy home page': null, "Ask Cloudy's users what they think": null, 'I have Cloudy on my phone': null,
+        }
+        expect(Object.fromEntries(Object.keys(said).map((t) => [t, who(t)]))).toEqual(said)
+    })
+    test('a) asked by name in English: it goes to them, and the reason says so', async () => {
+        const ctx = team({ employees: [...team().employees, emp('draw', 'Illustrator', 'Posters')] })
+        expect((await dos('Ask Illustrator to make a poster', ctx))[0]).toMatchObject({ employeeId: 'draw', reason: '你点了名' })
+    })
     test('b) an item in progress goes on instead of a new one', async () => {
         const ctx = team({ lines: [{ id: 'L1', title: '竞品价格对比表', about: '', employeeId: 'data', updatedAt: 1 }] })
         expect((await dos('竞品价格对比表再加两家', ctx))[0]).toMatchObject({ employeeId: 'data', lineId: 'L1', reason: '它手上正在做「竞品价格对比表」' })
